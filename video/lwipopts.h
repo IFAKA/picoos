@@ -17,6 +17,8 @@
 #define TCP_MSS 1460
 #define TCP_WND (16 * TCP_MSS)
 #define TCP_SND_BUF (8 * TCP_MSS)
+#define TCP_TMR_INTERVAL 50 /* retransmit ticks of 100 ms, not 500: a lost packet on a weak link is resent sooner */
+#define TCP_MAXRTX 6
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_DHCP 1
 #define LWIP_DNS 1
