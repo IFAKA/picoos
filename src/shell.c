@@ -524,9 +524,9 @@ static int ask_query(void)
     term_puts("\x1b[H\x1b[2Jsearch YouTube: ");
     for (;;) {
         int c = term_key();
-        if (c == '\r' || c == '\n')
+        if (c == KEY_ENTER || c == '\r' || c == '\n')
             break;
-        if ((c == 127 || c == 8) && len) {
+        if ((c == KEY_BACKSPACE || c == 127 || c == 8) && len) {
             len--;
             term_puts("\b \b");
         } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.query) {
