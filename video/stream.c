@@ -24,10 +24,10 @@ static char url[3500],host[128]; static const char *path;
 static char head[2048]; static unsigned hlen; static int body,tries;
 static unsigned got,total; static absolute_time_t heard;
 
-static void end(const char *why){ /* leave the reason on screen, then back to picoos */
-    lcd_bar(1,1,0xF800);
-    for(int i=0;i<8;i++){printf("video failed: %s\n",why); sleep_ms(1000); check_quit();}
-    back_to_os();
+static void end(const char *why){ /* leave the reason on screen for 3 s, then back to the list (or picoos) */
+    lcd_bar(1,1,0xF800); status(why);
+    for(int i=0;i<3;i++){printf("video failed: %s\n",why); sleep_ms(1000); check_quit();}
+    back_after_error();
 }
 static void drop(void){
     if(!pcb)return;

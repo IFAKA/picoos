@@ -15,3 +15,4 @@ void lcd_bar(int done,int total,int colour);
 void stream_seek(unsigned byte); /* core 0, while core 1 is parked: continue from this byte of the file */
 void stream_idle(void); /* core 0: nothing is wrong, the player is paused */
 void status(const char *); /* a short word on the screen above the picture; "" clears it */
+void back_after_error(void); /* back to the list if there is one, else to picoos */

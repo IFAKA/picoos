@@ -165,6 +165,7 @@ void lcd_bar(int done,int total,int colour){ /* progress along the bottom; colou
     for(int i=0;i<w*h;i++)spi_write_blocking(spi0,px,2);
     gpio_put(CS,1);
 }
+void back_after_error(void){if(can_return)back_to_list(); back_to_os();}
 void back_to_os(void){
     watchdog_hw->scratch[0]=0; watchdog_reboot(0,0,100); for(;;)tight_loop_contents();
 }
