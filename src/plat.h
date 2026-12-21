@@ -75,10 +75,10 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
 /* Plays a video from its https:// link. Starts
  * the video player in place of the OS, so it returns only on failure. */
-int plat_video(const char *url, const char *query, int page); /* query, page: the list to come back to ("" = none) */
+int plat_video(const char *url, const char *query, int page, const char *list); /* query, page: the list to come back to ("" = none) */
 
 /* True once after the player sent us back to the list: gives its search words and page. */
-int plat_resume(char *query, size_t n, int *page);
+int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
 
 /* Asks the computer on USB to search YouTube (page 0, 1, ... of 8 results). out gets up to 8 lines "title<TAB>link\n".
  * Returns the number of lines, 0 if none, negative on failure. */

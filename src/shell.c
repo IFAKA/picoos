@@ -26,6 +26,7 @@ static struct {
 /* yt: search words typed, words joined, the answer's lines */
 static struct {
     char query[OS_LINE_MAX], list[1200];
+    int shown; /* the list already holds this page (came back from the player) */
 } yt;
 
 size_t shell_ram(void)
@@ -547,9 +548,16 @@ static int pick_video(int *page_at, char *url, size_t n)
         return 0;
     for (int page = *page_at;;) {
         *page_at = page;
-        term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
-        term_flush();
-        int found = plat_search(query, page, yt.list, sizeof yt.list);
+        int found = 0;
+        if (yt.shown) {
+            for (const char *q = yt.list; (q = strchr(q, '\n')); q++)
+                found++;
+            yt.shown = 0;
+        } else {
+            term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
+            term_flush();
+            found = plat_search(query, page, yt.list, sizeof yt.list);
+        }
         if (found <= 0) {
             term_puts(found ? "yt: no answer (run picoos on the computer)\n" : "yt: nothing more found\n");
             if (found || !page)
@@ -569,12 +577,13 @@ static int pick_video(int *page_at, char *url, size_t n)
             char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
             if (!tab || !end || tab > end)
                 return 0;
-            *tab = *end = '\0';
+            *tab = '\0'; /* the list stays whole: it is saved when a video starts */
             char row[8];
             snprintf(row, sizeof row, "%d ", i + 1);
             term_puts(row);
             term_text(p);
             term_putc('\n');
+            *tab = '\t';
             links[i] = tab + 1;
             p = end + 1;
         }
@@ -582,7 +591,7 @@ static int pick_video(int *page_at, char *url, size_t n)
         for (;;) {
             int c = term_key();
             if (c >= '1' && c < '1' + found && c <= '8') {
-                snprintf(url, n, "%s", links[c - '1']);
+                snprintf(url, n, "%.*s", (int)strcspn(links[c - '1'], "\n"), links[c - '1']);
                 return 1;
             }
             if (c == 'q' || c == 27)
@@ -608,7 +617,7 @@ static void yt_start(const char *url, int page)
 {
     term_puts("opening the video...\n");
     term_flush();
-    switch (plat_video(url, yt.query, page)) { /* returns only when it cannot start */
+    switch (plat_video(url, yt.query, page, yt.list)) { /* returns only when it cannot start */
     case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
     case PLAT_ETIMEDOUT: term_puts("yt: no answer (run picoos on the computer)\n"); break;
     default: term_puts("yt: could not start\n");
@@ -629,6 +638,7 @@ static void cmd_yt(void)
         return;
     }
     yt.query[0] = '\0';
+    yt.shown = 0;
     if (strncmp(url, "https://", 8)) {
         for (int i = 1; i < sh.argc; i++) {
             strncat(yt.query, sh.argv[i], sizeof yt.query - strlen(yt.query) - 2);
@@ -649,15 +659,10 @@ static void yt_back(void)
 {
     char picked[96];
     int page;
-    if (!plat_resume(yt.query, sizeof yt.query, &page))
+    if (!plat_resume(yt.query, sizeof yt.query, &page, yt.list, sizeof yt.list))
         return;
-    term_puts("joining Wi-Fi...\n");
-    term_flush();
-    for (unsigned waited = 0; plat_wifi_state() != PLAT_WIFI_UP && waited < 20000; waited += 200) {
-        plat_sleep(200);
-        net_tick();
-    }
-    if (plat_wifi_state() == PLAT_WIFI_UP && pick_video(&page, picked, sizeof picked))
+    yt.shown = 1; /* the saved list: no search, no Wi-Fi wait */
+    if (pick_video(&page, picked, sizeof picked))
         yt_start(picked, page);
 }
 
