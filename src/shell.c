@@ -25,7 +25,7 @@ static struct {
 
 /* yt: search words typed, words joined, the answer's lines */
 static struct {
-    char q[OS_LINE_MAX], query[OS_LINE_MAX], list[1200];
+    char query[OS_LINE_MAX], list[1200];
 } yt;
 
 size_t shell_ram(void)
@@ -514,8 +514,9 @@ static void cmd_ssh(void)
 }
 
 /* yt WORDS: the computer searches YouTube, a number picks the video. Returns the link in url, or 0. */
-static int pick_video(const char *query, char *url, size_t n)
+static int pick_video(int *page_at, char *url, size_t n)
 {
+    const char *query = yt.query;
     if (!*query) {
         size_t len = 0;
         term_puts("search: ");
@@ -526,21 +527,21 @@ static int pick_video(const char *query, char *url, size_t n)
             if ((c == 127 || c == 8) && len) {
                 len--;
                 term_puts("\b \b");
-            } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.q) {
-                yt.q[len++] = (char)c;
+            } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.query) {
+                yt.query[len++] = (char)c;
                 term_putc((char)c);
             } else if (c == 27) {
                 term_putc('\n');
                 return 0;
             }
         }
-        yt.q[len] = '\0';
+        yt.query[len] = '\0';
         term_putc('\n');
-        query = yt.q;
         if (!len)
             return 0;
     }
-    for (int page = 0;;) {
+    for (int page = *page_at;;) {
+        *page_at = page;
         term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
         term_flush();
         int found = plat_search(query, page, yt.list, sizeof yt.list);
@@ -593,10 +594,21 @@ static int pick_video(const char *query, char *url, size_t n)
     }
 }
 
+static void yt_start(const char *url, int page)
+{
+    term_puts("yt: Mac finds the address, Pico plays it (q stops)\n");
+    term_flush();
+    switch (plat_video(url, yt.query, page)) { /* returns only when it cannot start */
+    case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
+    case PLAT_ETIMEDOUT: term_puts("yt: no address from the Mac (use the picoos command)\n"); break;
+    default: term_puts("yt: could not start\n");
+    }
+}
+
 static void cmd_yt(void)
 {
     char picked[96];
-    yt.query[0] = 0;
+    int page = 0;
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts("yt: needs the Pico\n");
@@ -606,22 +618,37 @@ static void cmd_yt(void)
         term_puts("yt: not connected (see wifi)\n");
         return;
     }
+    yt.query[0] = '\0';
     if (strncmp(url, "https://", 8)) {
         for (int i = 1; i < sh.argc; i++) {
             strncat(yt.query, sh.argv[i], sizeof yt.query - strlen(yt.query) - 2);
             strcat(yt.query, " ");
         }
-        if (!pick_video(yt.query, picked, sizeof picked))
+        size_t n = strlen(yt.query);
+        if (n && yt.query[n - 1] == ' ')
+            yt.query[n - 1] = '\0';
+        if (!pick_video(&page, picked, sizeof picked))
             return;
         url = picked;
     }
-    term_puts("yt: Mac finds the address, Pico plays it (q stops)\n");
+    yt_start(url, page);
+}
+
+/* The player sent us back (key b, or the video ended): show the same list again. */
+static void yt_back(void)
+{
+    char picked[96];
+    int page;
+    if (!plat_resume(yt.query, sizeof yt.query, &page))
+        return;
+    term_puts("joining Wi-Fi...\n");
     term_flush();
-    switch (plat_video(url)) { /* returns only when it cannot start */
-    case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
-    case PLAT_ETIMEDOUT: term_puts("yt: no address from the Mac (use the picoos command)\n"); break;
-    default: term_puts("yt: could not start\n");
+    for (unsigned waited = 0; plat_wifi_state() != PLAT_WIFI_UP && waited < 20000; waited += 200) {
+        plat_sleep(200);
+        net_tick();
     }
+    if (plat_wifi_state() == PLAT_WIFI_UP && pick_video(&page, picked, sizeof picked))
+        yt_start(picked, page);
 }
 
 static void cmd_exit(void)
@@ -667,6 +694,7 @@ void shell_run(void)
     strcpy(sh.cwd, "/");
     sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
+    yt_back();
     while (!sh.quit && read_line())
         run_line();
     term_flush();

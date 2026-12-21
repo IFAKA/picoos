@@ -588,7 +588,20 @@ int plat_search(const char *query, int page, char *out, size_t n)
     return time_reached(until) ? -1 : lines;
 }
 
-int plat_video(const char *url)
+int plat_resume(char *query, size_t n, int *page)
+{
+    if (watchdog_hw->scratch[1] != RET_MAGIC)
+        return 0;
+    watchdog_hw->scratch[1] = 0;
+    const char *at = (const char *)IN_FLASH(RET_AT);
+    if (memcmp(at, "RET1", 4) || strnlen(at + 5, n) >= n)
+        return 0;
+    *page = at[4] - '0';
+    strcpy(query, at + 5);
+    return 1;
+}
+
+int plat_video(const char *url, const char *query, int page)
 {
     static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
@@ -604,6 +617,19 @@ int plat_video(const char *url)
     for (uint32_t i = 0; i < sizeof note; i += FFS_PAGE) {
         flash_op page = { URL_AT + i, note + i };
         if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
+            return PLAT_EIO;
+    }
+    static uint8_t back[FFS_PAGE]; /* "RET1", page, search words: where `b` in the player returns to */
+    flash_op gone = { RET_AT, NULL };
+    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
+        return PLAT_EIO;
+    if (*query && strlen(query) < sizeof back - 6) {
+        memset(back, 0, sizeof back);
+        memcpy(back, "RET1", 4);
+        back[4] = (uint8_t)('0' + page);
+        strcpy((char *)back + 5, query);
+        flash_op keep = { RET_AT, back };
+        if (flash_safe_execute(run_flash_op, &keep, 1000) != PICO_OK)
             return PLAT_EIO;
     }
     watchdog_hw->scratch[0] = PLAY_MAGIC;

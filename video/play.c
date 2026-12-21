@@ -19,6 +19,8 @@
 #include "store.h"
 #include "../src/font5x7.h"
 extern volatile int want;
+static int can_return; /* picoos has a list to show again */
+static void back_to_list(void){watchdog_hw->scratch[1]=RET_MAGIC; back_to_os();}
 #include "hardware/watchdog.h"
 
 #define CS 17
@@ -189,6 +191,7 @@ static void pause_play(void){
         stream_poll(); stream_idle();
         int c=getchar_timeout_us(0);
         if(c=='q')back_to_os();
+        if(c=='b'&&can_return)back_to_list();
         if(c==' '||c=='k')break;
     }
     if(t0)t0+=time_us_64()-from;
@@ -196,7 +199,7 @@ static void pause_play(void){
 }
 static void clock_line(void){ /* position / length, and the bar, once a second; the keys, once */
     unsigned ms=shown_ms(),sec=ms/1000;
-    if(!hinted){hinted=1; text(16,230,1,"space pause  left/right 10s  up/down 60s  q stop",0x8410);}
+    if(!hinted){hinted=1; text(16,230,1,can_return?"space pause   arrows jump   b list   q quit":"space pause   arrows jump   q quit",0x8410);}
     if(sec==lastsec)return;
     lastsec=sec; char b[21],t[21];
     if(totalms)snprintf(t,sizeof t,"%u:%02u / %u:%02u",sec/60,sec%60,totalms/60000,totalms/1000%60);
@@ -208,6 +211,7 @@ static void keys(void){ /* space pauses; left and right jump 10 s, down and up 6
     int c=getchar_timeout_us(0),by=0;
     if(c<0)return;
     if(c=='q')back_to_os();
+    if(c=='b'&&can_return)back_to_list();
     if(c==' '||c=='k')pause_play();
     if(c=='j')by=-10000; else if(c=='l')by=10000;
     if(c==27&&getchar_timeout_us(2000)=='['){
@@ -224,6 +228,7 @@ int main(void){
     const int pins[]={CS,DC,RST,BL}; for(int i=0;i<4;i++){gpio_init(pins[i]);gpio_put(pins[i],i<3);gpio_set_dir(pins[i],GPIO_OUT);}
     lcd_init(); lcd_bar(0,1,0); gpio_put(BL,1);
     sleep_ms(2500); /* let the Mac open USB first */
+    can_return=!memcmp(IN_FLASH(RET_AT),"RET1",4);
     stream_open();
     int dma=dma_claim_unused_channel(true); dma_channel_config c=dma_channel_get_default_config(dma);
     channel_config_set_transfer_data_size(&c,DMA_SIZE_8); channel_config_set_dreq(&c,spi_get_dreq(spi0,true));
@@ -235,7 +240,7 @@ int main(void){
     for(;;){
         uint64_t waited=time_us_64();
         while(!full){
-            if(ended){printf("video ended\n"); status("THE END"); sleep_ms(2000); back_to_os();}
+            if(ended){printf("video ended\n"); status("THE END"); sleep_ms(2000); if(can_return)back_to_list(); back_to_os();}
             stream_poll(); keys();
             if(hinted&&!stalled&&time_us_64()-waited>700000){bar(shown_ms(),0xFFE0); status("BUFFERING"); stalled=1;}
         }

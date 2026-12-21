@@ -118,10 +118,15 @@ long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; retu
 void plat_tcp_close(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
-int plat_video(const char *url)
+int plat_video(const char *url, const char *query, int page)
 {
-    (void)url;
+    (void)url; (void)query; (void)page;
     return PLAT_ENODEV;
+}
+int plat_resume(char *query, size_t n, int *page)
+{
+    (void)query; (void)n; (void)page;
+    return 0;
 }
 int plat_search(const char *query, int page, char *out, size_t n)
 {

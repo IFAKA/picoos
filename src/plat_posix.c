@@ -356,10 +356,15 @@ int plat_rename(const char *from, const char *to)
 
 int plat_wifi_join(const char *ssid, const char *pass) { (void)ssid; (void)pass; return PLAT_ENODEV; }
 int plat_wifi_state(void) { return PLAT_ENODEV; }
-int plat_video(const char *url)
+int plat_video(const char *url, const char *query, int page)
 {
-    (void)url;
+    (void)url; (void)query; (void)page;
     return PLAT_ENODEV;
+}
+int plat_resume(char *query, size_t n, int *page)
+{
+    (void)query; (void)n; (void)page;
+    return 0;
 }
 
 int plat_search(const char *query, int page, char *out, size_t n)
