@@ -14,6 +14,8 @@
 #include "lwip/icmp.h"
 #include "lwip/inet_chksum.h"
 #include "lwip/raw.h"
+#include "lwip/tcp.h"
+#include "pico/rand.h"
 #include "pico/cyw43_arch.h"
 #include "pico/flash.h"
 #include "pico/stdio.h"
@@ -327,6 +329,165 @@ unsigned plat_millis(void)
 void plat_sleep(unsigned ms)
 {
     sleep_ms(ms);
+}
+
+/* ---- one TCP connection (ssh). Arriving data stays in lwIP's buffers until it
+ * is read, so a slow screen slows the sender instead of losing bytes. ---- */
+
+static struct {
+    struct tcp_pcb *pcb;
+    struct pbuf *rx;
+    ip_addr_t addr;
+    volatile int resolved, connected, closed;
+    uintptr_t lookup;
+} net_tcp;
+
+static void tcp_named(const char *name, const ip_addr_t *addr, void *arg)
+{
+    (void)name;
+    if ((uintptr_t)arg != net_tcp.lookup)
+        return;
+    if (addr)
+        net_tcp.addr = *addr;
+    net_tcp.resolved = addr ? 1 : -1;
+}
+
+static err_t tcp_open_done(void *arg, struct tcp_pcb *pcb, err_t err)
+{
+    (void)arg;
+    (void)pcb;
+    net_tcp.connected = err == ERR_OK;
+    return ERR_OK;
+}
+
+static err_t tcp_data(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+    (void)arg;
+    (void)pcb;
+    (void)err;
+    if (!p)
+        net_tcp.closed = 1;
+    else if (net_tcp.rx)
+        pbuf_cat(net_tcp.rx, p);
+    else
+        net_tcp.rx = p;
+    return ERR_OK;
+}
+
+static void tcp_broke(void *arg, err_t err)
+{
+    (void)arg;
+    (void)err;
+    net_tcp.pcb = NULL; /* lwIP has already freed it */
+    net_tcp.closed = 1;
+}
+
+void plat_tcp_close(void)
+{
+    if (!radio)
+        return;
+    cyw43_arch_lwip_begin();
+    if (net_tcp.pcb) {
+        tcp_arg(net_tcp.pcb, NULL);
+        tcp_recv(net_tcp.pcb, NULL);
+        tcp_err(net_tcp.pcb, NULL);
+        if (tcp_close(net_tcp.pcb) != ERR_OK)
+            tcp_abort(net_tcp.pcb);
+    }
+    if (net_tcp.rx)
+        pbuf_free(net_tcp.rx);
+    net_tcp.pcb = NULL;
+    net_tcp.rx = NULL;
+    cyw43_arch_lwip_end();
+}
+
+int plat_tcp_open(const char *host, int port)
+{
+    if (plat_wifi_state() != PLAT_WIFI_UP)
+        return PLAT_ENODEV;
+    plat_tcp_close();
+    net_tcp.resolved = net_tcp.connected = net_tcp.closed = 0;
+    cyw43_arch_lwip_begin();
+    err_t err = dns_gethostbyname(host, &net_tcp.addr, tcp_named, (void *)++net_tcp.lookup);
+    cyw43_arch_lwip_end();
+    if (err == ERR_OK)
+        net_tcp.resolved = 1;
+    else if (err != ERR_INPROGRESS)
+        return PLAT_ENOENT;
+    for (int i = 0; !net_tcp.resolved && i < 500; i++)
+        sleep_ms(10);
+    if (net_tcp.resolved != 1)
+        return PLAT_ENOENT;
+    cyw43_arch_lwip_begin();
+    net_tcp.pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+    if (net_tcp.pcb) {
+        tcp_recv(net_tcp.pcb, tcp_data);
+        tcp_err(net_tcp.pcb, tcp_broke);
+        tcp_nagle_disable(net_tcp.pcb);
+        err = tcp_connect(net_tcp.pcb, &net_tcp.addr, (u16_t)port, tcp_open_done);
+    }
+    cyw43_arch_lwip_end();
+    for (int i = 0; net_tcp.pcb && err == ERR_OK && !net_tcp.connected && !net_tcp.closed && i < 1000; i++)
+        sleep_ms(10);
+    if (net_tcp.connected)
+        return PLAT_OK;
+    plat_tcp_close();
+    return PLAT_ETIMEDOUT;
+}
+
+int plat_tcp_send(const void *p, size_t n)
+{
+    err_t err = ERR_CONN;
+    cyw43_arch_lwip_begin();
+    if (net_tcp.pcb && n <= tcp_sndbuf(net_tcp.pcb)) {
+        err = tcp_write(net_tcp.pcb, p, (u16_t)n, TCP_WRITE_FLAG_COPY);
+        if (err == ERR_OK)
+            tcp_output(net_tcp.pcb);
+    }
+    cyw43_arch_lwip_end();
+    return err == ERR_OK ? PLAT_OK : PLAT_EIO;
+}
+
+long plat_tcp_recv(void *p, size_t n, int ms)
+{
+    absolute_time_t until = make_timeout_time_ms((uint32_t)ms);
+    for (;;) {
+        u16_t got = 0;
+        cyw43_arch_lwip_begin();
+        if (net_tcp.rx) {
+            got = pbuf_copy_partial(net_tcp.rx, p, (u16_t)(n < 0xFFFF ? n : 0xFFFF), 0);
+            net_tcp.rx = pbuf_free_header(net_tcp.rx, got);
+            if (net_tcp.pcb)
+                tcp_recved(net_tcp.pcb, got);
+        }
+        cyw43_arch_lwip_end();
+        if (got)
+            return got;
+        if (net_tcp.closed)
+            return -1;
+        if (time_reached(until))
+            return 0;
+        sleep_us(200);
+    }
+}
+
+int plat_random(void *p, size_t n)
+{
+    unsigned char *out = p;
+    while (n) {
+        uint64_t r = get_rand_64();
+        size_t k = n < sizeof r ? n : sizeof r;
+        memcpy(out, &r, k);
+        out += k;
+        n -= k;
+    }
+    return PLAT_OK;
+}
+
+int plat_poll_byte(void)
+{
+    int c = getchar_timeout_us(0);
+    return c < 0 ? -1 : c;
 }
 
 /* ---- keys ---- */

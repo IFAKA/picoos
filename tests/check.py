@@ -248,7 +248,7 @@ def test_disk_full_keeps_data(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

@@ -112,6 +112,12 @@ int plat_wifi_join(const char *ssid, const char *pass)
 int plat_wifi_state(void) { return wifi; }
 void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
 
+int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
+int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
+long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }
+void plat_tcp_close(void) {}
+int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
+int plat_poll_byte(void) { return -1; }
 int plat_video(const char *url)
 {
     (void)url;

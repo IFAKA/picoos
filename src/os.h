@@ -51,6 +51,10 @@ void net_boot(void); /* joins the saved network, does not wait */
 void net_tick(void); /* call while idle: rejoins when the network is lost */
 size_t net_ram(void);
 
+/* ssh.c */
+void ssh_cmd(int argc, char **argv);
+size_t ssh_ram(void);
+
 void shell_run(void);
 size_t shell_ram(void);
 

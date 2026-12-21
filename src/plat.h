@@ -65,6 +65,14 @@ int plat_ping(const char *host, char ip[16]);
 unsigned plat_millis(void);
 void plat_sleep(unsigned ms);
 
+/* One TCP connection, for ssh. */
+int plat_tcp_open(const char *host, int port); /* PLAT_ENODEV without a network */
+int plat_tcp_send(const void *p, size_t n);    /* all of n, or error */
+long plat_tcp_recv(void *p, size_t n, int ms); /* bytes, 0 = none within ms, < 0 closed */
+void plat_tcp_close(void);
+int plat_random(void *p, size_t n);
+int plat_poll_byte(void); /* one byte typed, or -1 at once */
+
 /* Plays a video from its https:// link, or the saved one again (NULL). Starts
  * the video player in place of the OS, so it returns only on failure. */
 int plat_video(const char *url);

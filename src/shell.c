@@ -246,6 +246,7 @@ static void cmd_help(void)
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
               "yt LINK|again        play a video (q stops)\n"
+              "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "exit                 leave\n");
 }
 
@@ -483,12 +484,12 @@ static void cmd_clear(void)
 
 static void cmd_mem(void)
 {
-    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram();
+    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
     char text[160];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
-             (unsigned)net, (unsigned)(edit + shell + term + net));
+             (unsigned)net, (unsigned)ssh, (unsigned)(edit + shell + term + net + ssh));
     term_puts(text);
 }
 
@@ -500,6 +501,11 @@ static void cmd_wifi(void)
 static void cmd_ping(void)
 {
     net_ping(sh.argc, sh.argv);
+}
+
+static void cmd_ssh(void)
+{
+    ssh_cmd(sh.argc, sh.argv);
 }
 
 static void cmd_yt(void)
@@ -543,7 +549,7 @@ static const struct {
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
-    { "yt", cmd_yt }, { "exit", cmd_exit },
+    { "yt", cmd_yt }, { "ssh", cmd_ssh }, { "exit", cmd_exit },
 };
 
 static void run_line(void)

@@ -5,11 +5,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
@@ -367,3 +369,67 @@ unsigned plat_millis(void) { return 0; }
 void plat_sleep(unsigned ms) { (void)ms; }
 int plat_net_save(const void *buf, size_t n) { (void)buf; (void)n; return PLAT_ENODEV; }
 int plat_net_load(void *buf, size_t n) { (void)buf; (void)n; return PLAT_ENODEV; }
+
+static int tcp = -1;
+
+int plat_tcp_open(const char *host, int port)
+{
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *found;
+    char service[8];
+    snprintf(service, sizeof service, "%d", port);
+    if (getaddrinfo(host, service, &hints, &found))
+        return PLAT_ENOENT;
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    int bad = tcp < 0 || connect(tcp, found->ai_addr, found->ai_addrlen);
+    freeaddrinfo(found);
+    if (bad)
+        plat_tcp_close();
+    return bad ? PLAT_ETIMEDOUT : PLAT_OK;
+}
+
+int plat_tcp_send(const void *p, size_t n)
+{
+    const char *at = p;
+    while (n > 0) {
+        ssize_t w = send(tcp, at, n, 0);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return PLAT_EIO;
+        at += w;
+        n -= (size_t)w;
+    }
+    return PLAT_OK;
+}
+
+long plat_tcp_recv(void *p, size_t n, int ms)
+{
+    struct pollfd f = { .fd = tcp, .events = POLLIN };
+    if (poll(&f, 1, ms) <= 0)
+        return 0;
+    ssize_t got = recv(tcp, p, n, 0);
+    return got > 0 ? (long)got : -1;
+}
+
+void plat_tcp_close(void)
+{
+    if (tcp >= 0)
+        close(tcp);
+    tcp = -1;
+}
+
+int plat_random(void *p, size_t n)
+{
+    int fd = open("/dev/urandom", O_RDONLY);
+    ssize_t got = fd < 0 ? -1 : read(fd, p, n);
+    if (fd >= 0)
+        close(fd);
+    return got == (ssize_t)n ? PLAT_OK : PLAT_EIO;
+}
+
+int plat_poll_byte(void)
+{
+    struct pollfd f = { .fd = STDIN_FILENO, .events = POLLIN };
+    unsigned char c;
+    return poll(&f, 1, 0) == 1 && read(STDIN_FILENO, &c, 1) == 1 ? c : -1;
+}
