@@ -34,7 +34,7 @@ Largest buffer: the 64 KB editor file buffer.
 - [ ] keyboard plugged into the Pico
 
 Standalone computer (goal: sell the Mac):
-- [ ] 1 Wi-Fi (code builds, Mac sim passes; not yet run on the board)
+- [x] 1 Wi-Fi (joins and pings on the board)
 - [ ] 2 SSH client (test against the Mac)
 - [ ] 3 80-column font + full-screen program support
 - [ ] 4 cloud server
