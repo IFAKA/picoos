@@ -52,23 +52,26 @@ class Sound:
     """A video's sound, played here by mpv and held to the moment the Pico says it is showing."""
 
     def __init__(self):
-        self.mpv = self.curl = self.sock = None
+        self.mpv = self.fetch = self.sock = None
 
-    def load(self, url):
+    def load(self, info):
+        """`info` is what yt-dlp said about the sound, one line of JSON."""
         self.stop()
         if not shutil.which("mpv"):
             print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
             return
         self.dir = tempfile.mkdtemp(prefix="picoos-")
         self.path = os.path.join(self.dir, "mpv")
-        # the link only works from the kind of address it was made with (-4); mpv cannot be told that, curl can
-        # YouTube sometimes refuses a fresh link once; a refused try writes nothing, so trying again is safe
-        self.curl = subprocess.Popen(["curl", "-4", "-s", "-f", "--retry", "3", "--retry-delay", "2", "--retry-all-errors",
-                                      "--", url], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+        with open(os.path.join(self.dir, "info.json"), "wb") as f:
+            f.write(info)
+        # yt-dlp fetches it: it made the link and knows how to ask for it (YouTube often refuses other ways)
+        self.fetch = subprocess.Popen(
+            ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--load-info-json", f.name, "-o", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         self.mpv = subprocess.Popen(
             ["mpv", "--no-config", "--no-terminal", "--no-video", "--ytdl=no", "--pause", "--cache=yes", "--force-seekable=yes",
-             "--input-ipc-server=" + self.path, "-"], stdin=self.curl.stdout, start_new_session=True)
-        self.curl.stdout.close()
+             "--input-ipc-server=" + self.path, "-"], stdin=self.fetch.stdout, start_new_session=True)
+        self.fetch.stdout.close()
 
     def ask(self, *command):
         """One mpv command. None if mpv is not ready or says no."""
@@ -107,7 +110,7 @@ class Sound:
 
     def tick(self):
         """No report for a while: the picture is waiting, so the sound waits too."""
-        if self.curl and self.curl.poll() and not self.told:
+        if self.fetch and self.fetch.poll() and not self.told:
             print("\r\npicoos: no sound (the download of it failed)", end="\r\n")
             self.told = True
         if self.playing and time.monotonic() - self.heard > 1.5:
@@ -121,11 +124,14 @@ class Sound:
         if self.sock:
             self.sock.close()
         if self.mpv:
-            for program in (self.mpv, self.curl):
-                program.kill()
+            for program in (self.mpv, self.fetch):
+                try:
+                    os.killpg(program.pid, signal.SIGKILL)  # uvx starts yt-dlp as a second process
+                except (ProcessLookupError, PermissionError):
+                    pass  # already ended
                 program.wait()
             shutil.rmtree(self.dir, ignore_errors=True)
-        self.mpv = self.curl = self.sock = None
+        self.mpv = self.fetch = self.sock = None
         self.playing, self.told, self.heard, self.moved = False, False, 0.0, 0.0
 
 
@@ -154,7 +160,7 @@ class Video:
             # itag 160 is 144p H.264, what the player decodes; 139 or 140 the sound, for this computer;
             # -4: the Pico uses the same kind of address
             self.run = subprocess.Popen(
-                ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160,139/140", "-g",
+                ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160,139/140", "-j",
                  "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True)
         self.seen = self.seen[-400:]
@@ -165,15 +171,15 @@ class Video:
         if not self.run or self.run.poll() is None:
             return
         out, err = self.run.communicate()
-        if self.run.returncode or not out.startswith(b"https://"):
+        links = [line for line in out.splitlines() if line.startswith(b"{")]  # one per format
+        if self.run.returncode or not links:
             why = err.decode(errors="replace").strip().splitlines()
             print("\r\npicoos: no video: %s" % (why[-1] if why else "?"), end="\r\n")
             write_all(port, b"q\n")
         else:
-            links = out.decode().split()
             if len(links) > 1:
                 self.sound.load(links[1])
-            write_all(port, links[0].encode() + b"\n")
+            write_all(port, json.loads(links[0])["url"].encode() + b"\n")
         self.run = None
 
     def gone(self):
