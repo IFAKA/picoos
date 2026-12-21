@@ -20,8 +20,9 @@
 #include "../src/font5x7.h"
 extern volatile int want;
 static int can_return; /* picoos has a list to show again */
-static void back_to_list(void){watchdog_hw->scratch[1]=RET_MAGIC; back_to_os();}
+static void back_to_list(void);
 #include "hardware/watchdog.h"
+static void back_to_list(void){watchdog_hw->scratch[1]=RET_MAGIC; back_to_os();}
 
 #define CS 17
 #define SCK 18
