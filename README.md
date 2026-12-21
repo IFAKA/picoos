@@ -15,7 +15,7 @@ yt "https://youtu.be/aqz-KE-bpKQ"
   original.
 - A computer on the USB cable is still needed: it turns the YouTube link into the video's address with
   [yt-dlp](https://github.com/yt-dlp/yt-dlp). The Pico then fetches and decodes the video.
-- No sound from the Pico.
+- The sound plays on the computer with [mpv](https://mpv.io), in step with the Pico's picture. The Pico has no sound.
 - YouTube may refuse some videos (HTTP 403).
 - Measured: 371 seconds of one video with 0 decoder errors.
 
@@ -37,7 +37,7 @@ yt "https://youtu.be/aqz-KE-bpKQ"
 ## Build and install
 
 Tested on macOS only. You need the [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.2.0, the Arm GNU toolchain,
-CMake, Ninja, [picotool](https://github.com/raspberrypi/picotool), Python 3, [uv](https://github.com/astral-sh/uv) and
+CMake, Ninja, mpv (for sound), [picotool](https://github.com/raspberrypi/picotool), Python 3, [uv](https://github.com/astral-sh/uv) and
 mbedTLS 3.6.
 
 ```bash

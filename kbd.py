@@ -5,8 +5,9 @@
   picoos install   put the OS on the board (replaces the program on it, e.g. a game)
   picoos help      this text
 
-Once connected, type `help` to see what the Pico itself can do."""
-import glob, os, re, select, shutil, signal, subprocess, sys, termios, time, tty
+Once connected, type `help` to see what the Pico itself can do.
+The sound of a video plays on this computer (needs mpv)."""
+import glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
@@ -47,17 +48,102 @@ def install():
     print("Installed. Now run: picoos")
 
 
+class Sound:
+    """A video's sound, played here by mpv and held to the moment the Pico says it is showing."""
+
+    def __init__(self):
+        self.mpv = self.curl = self.sock = None
+
+    def load(self, url):
+        self.stop()
+        if not shutil.which("mpv"):
+            print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
+            return
+        self.dir = tempfile.mkdtemp(prefix="picoos-")
+        self.path = os.path.join(self.dir, "mpv")
+        # the link only works from the kind of address it was made with (-4); mpv cannot be told that, curl can
+        # YouTube sometimes refuses a fresh link once; a refused try writes nothing, so trying again is safe
+        self.curl = subprocess.Popen(["curl", "-4", "-s", "-f", "--retry", "3", "--retry-delay", "2", "--retry-all-errors",
+                                      "--", url], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+        self.mpv = subprocess.Popen(
+            ["mpv", "--no-config", "--no-terminal", "--no-video", "--ytdl=no", "--pause", "--cache=yes", "--force-seekable=yes",
+             "--input-ipc-server=" + self.path, "-"], stdin=self.curl.stdout, start_new_session=True)
+        self.curl.stdout.close()
+
+    def ask(self, *command):
+        """One mpv command. None if mpv is not ready or says no."""
+        try:
+            if not self.sock:
+                self.sock = socket.socket(socket.AF_UNIX)
+                self.sock.settimeout(0.2)
+                self.sock.connect(self.path)
+                self.answers = self.sock.makefile("rb")
+            self.sock.sendall(json.dumps({"command": command, "request_id": 1}).encode() + b"\n")
+            while line := self.answers.readline():
+                answer = json.loads(line)
+                if answer.get("request_id") == 1:
+                    return answer if answer.get("error") == "success" else None
+        except (OSError, ValueError):
+            pass
+        if self.sock:
+            self.sock.close()
+        self.sock = None
+
+    def at(self, seconds):
+        """The Pico shows this moment now."""
+        if not self.mpv:
+            return
+        now = time.monotonic()
+        where = self.ask("get_property", "time-pos")
+        if where is None:
+            return  # still loading: the next report will find it
+        if (not self.playing or abs(where["data"] - seconds) > 0.15) and now - self.moved > 1.5:
+            self.ask("set_property", "time-pos", seconds)
+            self.moved = now
+        if not self.playing:
+            self.ask("set_property", "pause", False)
+            self.playing = True
+        self.heard = now
+
+    def tick(self):
+        """No report for a while: the picture is waiting, so the sound waits too."""
+        if self.curl and self.curl.poll() and not self.told:
+            print("\r\npicoos: no sound (the download of it failed)", end="\r\n")
+            self.told = True
+        if self.playing and time.monotonic() - self.heard > 1.5:
+            self.ask("set_property", "pause", True)
+            self.playing = False
+
+    playing = told = False
+    heard = moved = 0.0
+
+    def stop(self):
+        if self.sock:
+            self.sock.close()
+        if self.mpv:
+            for program in (self.mpv, self.curl):
+                program.kill()
+                program.wait()
+            shutil.rmtree(self.dir, ignore_errors=True)
+        self.mpv = self.curl = self.sock = None
+        self.playing, self.told, self.heard, self.moved = False, False, 0.0, 0.0
+
+
 class Video:
     """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
     This Mac finds that address; the Pico downloads and plays it."""
     ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
+    TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     LINK = re.compile(rb"https://(www\.|m\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
     def __init__(self):
-        self.run, self.seen = None, b""
+        self.run, self.seen, self.sound = None, b"", Sound()
 
     def watch(self, data, port):
         self.seen += data
+        if times := list(self.TIME.finditer(self.seen)):
+            self.sound.at(int(times[-1][1]) / 1000)
+            self.seen = self.seen[times[-1].end():]
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -65,15 +151,17 @@ class Video:
                 print("picoos: not a YouTube link", end="\r\n")
                 write_all(port, b"q\n")
                 continue
-            # itag 160 is 144p H.264, what the player decodes; -4: the Pico uses the same kind of address
+            # itag 160 is 144p H.264, what the player decodes; 139 or 140 the sound, for this computer;
+            # -4: the Pico uses the same kind of address
             self.run = subprocess.Popen(
-                ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160", "-g",
+                ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160,139/140", "-g",
                  "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True)
         self.seen = self.seen[-400:]
 
     def check(self, port):
         """Send the address to the Pico once yt-dlp has it."""
+        self.sound.tick()
         if not self.run or self.run.poll() is None:
             return
         out, err = self.run.communicate()
@@ -82,10 +170,19 @@ class Video:
             print("\r\npicoos: no video: %s" % (why[-1] if why else "?"), end="\r\n")
             write_all(port, b"q\n")
         else:
-            write_all(port, out.split(b"\n")[0] + b"\n")
+            links = out.decode().split()
+            if len(links) > 1:
+                self.sound.load(links[1])
+            write_all(port, links[0].encode() + b"\n")
         self.run = None
 
+    def gone(self):
+        """The board restarted. Once a video has started, that means it is over."""
+        if self.sound.heard:
+            self.sound.stop()
+
     def stop(self):
+        self.sound.stop()
         if self.run and self.run.poll() is None:
             os.killpg(self.run.pid, signal.SIGINT)
             self.run.wait()
@@ -137,6 +234,7 @@ def main():
             except OSError:  # the Pico restarts between the OS and the video player
                 os.close(port)
                 port = None
+                video.gone()
                 while port is None:
                     if select.select([0], [], [], 0.2)[0] and b"\x1d" in os.read(0, 256):
                         return

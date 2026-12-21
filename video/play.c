@@ -168,6 +168,8 @@ int main(void){
         uint64_t a=time_us_64(); show(dma);
         dma_channel_wait_for_finish_blocking(dma); while(spi_is_busy(spi0)); gpio_put(CS,1);
         unsigned us=time_us_64()-a; total+=us; if(us>worst)worst=us;
+        static uint64_t told; /* twice a second, unseen: which moment is on the screen, for the computer's sound */
+        if(a-told>500000){told=a; printf("\033]7777;t;%u\007",(unsigned)(fdue*(uint64_t)frame_us/1000));}
         full=0; __sev();
         check_quit();
         if(++n==150){now=time_us_64(); printf("%u MHz  video time %u s  pictures/s %.1f  late %u  draw %u us (worst %u)  errors %u\n",(unsigned)(clock_get_hz(clk_sys)/1000000),(unsigned)(fdue*(uint64_t)frame_us/1000000),150e6/(now-mark),late,total/150,worst,errs); mark=now;n=late=worst=total=0;}
