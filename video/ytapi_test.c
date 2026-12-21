@@ -45,7 +45,7 @@ int main(int argc,char **argv){
     expect("no itag 160: not found",ok,j3,1,-1,"");
     expect("itag 160 without a url, next object's url not taken",ok,j4,1,-1,"");
     expect("HTTP 403",  "HTTP/1.1 403 Forbidden\r\nContent-Type: x\r\n",j1,1,-1,"");
-    char req[1024]; int n=ytp_request(req,sizeof req,"dQw4w9WgXcQ");
+    char req[4096]; int n=ytp_request(req,sizeof req,"dQw4w9WgXcQ");
     if(n<=0||!strstr(req,"\"videoId\":\"dQw4w9WgXcQ\"")||!strstr(req,"POST /youtubei/v1/player")){printf("FAIL request\n"); fails++;} else printf("ok   request (%d bytes)\n",n);
     n=yts_request(req,sizeof req,"say \"hi\" \\ x"); if(n<=0||!strstr(req,"\"query\":\"say \\\"hi\\\" \\\\ x\"")||!strstr(req,"/youtubei/v1/search")){printf("FAIL search request\n"); fails++;} else printf("ok   search request\n");
     if(ytp_request(req,40,"dQw4w9WgXcQ")){printf("FAIL request must not overflow\n"); fails++;}

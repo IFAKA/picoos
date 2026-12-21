@@ -8,15 +8,23 @@ enum {YC_SIZE,YC_EXT,YC_SIZE_LF,YC_DATA,YC_DATA_CR,YC_DATA_LF,YC_END}; /* chunk 
 static struct {unsigned char head,chunked,cs; char line[40]; unsigned line_len,left;} yh;
 static void yth_reset(void){ memset(&yh,0,sizeof yh); }
 /* POST path with a JSON body as the Android VR app sends it (the one client that gives plain addresses, as in the Morphe patches) */
-static int yth_post(char *buf,unsigned n,const char *path,const char *fields,int phone){ /* phone: the plain Android app, which YouTube trusts for more videos than the headset */
-    char body[640];
-    int b=snprintf(body,sizeof body,"{%s\"contentCheckOk\":true,\"racyCheckOk\":true,\"context\":{\"client\":"
-        "%s}}}",fields,phone?"{\"clientName\":\"ANDROID\",\"clientVersion\":\"20.10.38\",\"hl\":\"en\",\"androidSdkVersion\":30,\"osName\":\"Android\",\"osVersion\":\"11\""
-        :"{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.64.34\",\"hl\":\"en\",\"deviceMake\":\"Pico\",\"deviceModel\":\"A8110\",\"osName\":\"Android\",\"osVersion\":\"10\",\"androidSdkVersion\":29");
+/* The headset client (search) or the visionOS client (video address: its addresses need no PO token, the headset's do).
+ * YouTube hands out a visitor id with every reply; this one was kept because it is not in the group that is asked for a
+ * PO token (some ids are). It lasts for years. If every video says "server said no", get another (README). */
+#define YTH_VISITOR "CgtGLWZJeTM3a0tkNCjFrabZBjIsCgJFUxImEiISIAsMDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSosICJIAWLbAgrYAkN2OEJDQVVTc1FFQnJkcE9DWHExNWtKMFhDS3RWMXEtSDlZV3NmcUlWcV94N3Zza2ZNcmh5YmJNcFRKTTdtaUhObV9UdjZkd25idE8tS0lOa0pfa3RLYlc2TU9nSnpJaC11OXQ4dFh2YnZWQ1ZQQUtwNmF0MnhER2c0RUJBODdCUnNIdGdtd3djZWNHdGtlNmVoQXdtVmhNaFR2ckZOWFRlZ2l3SFZCU2FuLXVtZ0ZKTzNQM2JHZ2k0R0k3OXV4SXhCVE5jZzVNZ0lQOGdzUTAxaUVMQzBaQmpUSE5DNjRaOWtJVGZ1cmRiVDkxZU94Vmh3MHZQNFVvQlRKRkFjOGZNT3BWOGRTMEpGRkYzdXBtXzVtbl93Z2I4RVJiTnFaMlRPSENLMXR0MlgyWWNmbkJNLUo4bmRROVZaMDFGWkg4TXRaSjRBNy16d1UwRGcwd3BNWEYyZk1E"
+static int yth_post(char *buf,unsigned n,const char *path,const char *fields,int vision){
+    char body[1024];
+    int b=snprintf(body,sizeof body,"{%s\"contentCheckOk\":true,\"racyCheckOk\":true,\"context\":{\"client\":%s}}}",fields,
+        vision?"{\"clientName\":\"VISIONOS\",\"clientVersion\":\"1.03\",\"hl\":\"en\",\"gl\":\"US\",\"deviceMake\":\"Apple\","
+               "\"deviceModel\":\"RealityDevice17,1\",\"osName\":\"visionOS\",\"osVersion\":\"26.6.1\",\"visitorData\":\"" YTH_VISITOR "\""
+              :"{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.64.34\",\"hl\":\"en\",\"deviceMake\":\"Pico\",\"deviceModel\":\"A8110\","
+               "\"osName\":\"Android\",\"osVersion\":\"10\",\"androidSdkVersion\":29");
     if(b<=0||(unsigned)b>=sizeof body)return 0;
-    int r=snprintf(buf,n,"POST %s HTTP/1.1\r\nHost: %s\r\n"
-        "User-Agent: %s\r\n"
-        "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",path,yth_host,phone?"com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip":"com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; A8110 Build/5.13.7) gzip",b,body);
+    int r=snprintf(buf,n,"POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n%s"
+        "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",path,yth_host,
+        vision?"com.google.visionosyoutube/1.03 (RealityDevice17,1; U; CPU visionOS 26_6_1 like Mac OS X; en_US) gzip"
+              :"com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; A8110 Build/5.13.7) gzip",
+        vision?"X-Goog-Visitor-Id: " YTH_VISITOR "\r\n":"",b,body);
     return r>0&&(unsigned)r<n?r:0;
 }
 static int yth_line(void){ /* a finished head line: 0 = fine, -1 = not a 200 */
