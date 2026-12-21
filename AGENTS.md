@@ -40,7 +40,7 @@ Largest buffer: the 64 KB editor file buffer.
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off
 - [ ] keyboard plugged into the Pico
 
-Standalone computer (goal: sell the Mac):
+Standalone computer:
 - [x] 1 Wi-Fi (joins and pings on the board)
 - [x] 2 SSH client (board: connects up to the password; shell and key login checked on the Mac only)
 - [ ] 3 80-column font + full-screen program support
