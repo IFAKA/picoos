@@ -559,7 +559,7 @@ static int pick_video(int *page_at, char *url, size_t n)
         if (yt.have & (1u << page)) { /* seen already: no new call */
             memcpy(yt.list, yt.pages[page], sizeof yt.list);
             for (const char *q = yt.list; (q = strchr(q, '\n')); q++)
-                found++;
+                found += q > yt.list && q[-1] != '\n'; /* the empty line that ends the answer is not a row */
         } else {
             term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
             term_flush();
