@@ -6,6 +6,9 @@ Run: `make run` (files live in `./disk`, or `./picoos --root DIR`). Check: `make
 Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
+SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
+`ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
+servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Video: `yt "LINK"` (q stops; `yt again` replays), typed through `picoos`. The Pico itself downloads and plays it
 (144p H.264, first ~2 min, no sound); the Mac only turns the link into the video's address. The player (`video/`) is
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Video storage:
@@ -39,7 +42,7 @@ Largest buffer: the 64 KB editor file buffer.
 
 Standalone computer (goal: sell the Mac):
 - [x] 1 Wi-Fi (joins and pings on the board)
-- [ ] 2 SSH client (test against the Mac)
+- [x] 2 SSH client (board: connects up to the password; shell and key login checked on the Mac only)
 - [ ] 3 80-column font + full-screen program support
 - [ ] 4 cloud server
 - [ ] 5 Bluetooth keyboard
