@@ -523,7 +523,7 @@ static void cmd_yt(void)
         term_puts("yt: not connected (see wifi)\n");
         return;
     }
-    term_puts("yt: asking the Mac for the video (q stops)\n");
+    term_puts("yt: Mac finds the address, Pico plays it (q stops)\n");
     term_flush();
     switch (plat_video(url)) { /* returns only when it cannot start */
     case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
