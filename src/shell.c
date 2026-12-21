@@ -26,7 +26,9 @@ static struct {
 /* yt: search words typed, words joined, the answer's lines */
 static struct {
     char query[OS_LINE_MAX], list[1200];
-    int shown; /* the list already holds this page (came back from the player) */
+    int shown;      /* the list already holds this page (came back from the player) */
+    unsigned have;  /* bit N: pages[N] holds page N of this search */
+    char pages[9][1200];
 } yt;
 
 size_t shell_ram(void)
@@ -550,13 +552,22 @@ static int pick_video(int *page_at, char *url, size_t n)
         *page_at = page;
         int found = 0;
         if (yt.shown) {
+            yt.shown = 0;
+            memcpy(yt.pages[page], yt.list, sizeof yt.list);
+            yt.have |= 1u << page;
+        }
+        if (yt.have & (1u << page)) { /* seen already: no new call */
+            memcpy(yt.list, yt.pages[page], sizeof yt.list);
             for (const char *q = yt.list; (q = strchr(q, '\n')); q++)
                 found++;
-            yt.shown = 0;
         } else {
             term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
             term_flush();
             found = plat_search(query, page, yt.list, sizeof yt.list);
+            if (found > 0) {
+                memcpy(yt.pages[page], yt.list, sizeof yt.list);
+                yt.have |= 1u << page;
+            }
         }
         if (found <= 0) {
             term_puts(found ? "yt: no answer (run picoos on the computer)\n" : "yt: nothing more found\n");
@@ -597,8 +608,10 @@ static int pick_video(int *page_at, char *url, size_t n)
             if (c == 'q' || c == 27)
                 return 0;
             if (c == '/') {
-                if (ask_query())
+                if (ask_query()) {
                     page = 0;
+                    yt.have = 0;
+                }
                 break;
             }
             if (c == 'n' && page < 8) {
@@ -639,6 +652,7 @@ static void cmd_yt(void)
     }
     yt.query[0] = '\0';
     yt.shown = 0;
+    yt.have = 0;
     if (strncmp(url, "https://", 8)) {
         for (int i = 1; i < sh.argc; i++) {
             strncat(yt.query, sh.argv[i], sizeof yt.query - strlen(yt.query) - 2);
