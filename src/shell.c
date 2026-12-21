@@ -541,7 +541,7 @@ static int pick_video(const char *query, char *url, size_t n)
             return 0;
     }
     for (int page = 0;;) {
-        term_puts("searching...\n");
+        term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
         term_flush();
         int found = plat_search(query, page, yt.list, sizeof yt.list);
         if (found <= 0) {
@@ -553,6 +553,12 @@ static int pick_video(const char *query, char *url, size_t n)
         }
         const char *links[8];
         char *p = yt.list;
+        char head[40];
+        snprintf(head, sizeof head, "%.30s", query);
+        term_puts("\x1b[H\x1b[2J");
+        term_text(head);
+        snprintf(head, sizeof head, "  (page %d)\n\n", page + 1);
+        term_puts(head);
         for (int i = 0; i < found && i < 8; i++) {
             char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
             if (!tab || !end || tab > end)
@@ -566,7 +572,7 @@ static int pick_video(const char *query, char *url, size_t n)
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts("number plays, n next, p back, q cancels\n");
+        term_puts("\n1-8 play   n next page   p back   q quit\n");
         for (;;) {
             int c = term_key();
             if (c >= '1' && c < '1' + found && c <= '8') {

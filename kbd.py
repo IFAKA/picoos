@@ -185,15 +185,22 @@ class Video:
         try:
             out = subprocess.run(
                 ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--flat-playlist", "--print",
-                 "%(title).48s\t%(id)s", "--", "ytsearch%d:%s" % (8 * page + 8, words)],
+                 "%(duration)s\t%(title).48s\t%(id)s", "--", "ytsearch%d:%s" % (8 * page + 8, words)],
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=25).stdout.decode(errors="replace").encode("ascii", "ignore").decode()  # the screen has no emoji
         except (OSError, subprocess.TimeoutExpired):
             out = ""
         lines = []
         for line in out.splitlines()[8 * page:]:
-            title, _, ident = line.rpartition("\t")
-            if title and re.fullmatch(r"[A-Za-z0-9_\-]{11}", ident):
-                lines.append("%s\thttps://www.youtube.com/watch?v=%s\n" % (title.replace("\t", " "), ident))
+            parts = line.split("\t")
+            if len(parts) < 3 or not re.fullmatch(r"[A-Za-z0-9_\-]{11}", parts[-1]):
+                continue
+            try:
+                t = int(float(parts[0]))
+                length = "%d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60) if t >= 3600 else "%d:%02d" % (t // 60, t % 60)
+            except ValueError:
+                length = "LIVE"  # no length: a live stream
+            title = " ".join(parts[1:-1]).strip()[:40]
+            lines.append("%8s %s\thttps://www.youtube.com/watch?v=%s\n" % (length, title, parts[-1]))
         return ("".join(lines) + "\n").encode()
 
     def check(self, port):

@@ -17,6 +17,7 @@
 #include "lcd.h"
 #include <string.h>
 #include "store.h"
+#include "../src/font5x7.h"
 extern volatile int want;
 #include "hardware/watchdog.h"
 
@@ -137,6 +138,20 @@ static void __not_in_flash_func(show)(int dma){
         dma_channel_transfer_from_buffer_now(dma,line[b],OW*2*2);
     }
 }
+static void text(int x,int y,int sc,const char *t,int fg){ /* 5x7 letters, sc times bigger, on black */
+    static uint8_t px[6*2*8*2*2];
+    for(;*t;t++,x+=6*sc){
+        int c=*t,w=6*sc,h=8*sc,n=0; const uint8_t *g=font5x7[c<' '||c>'~'?0:c-' '];
+        for(int r=0;r<h;r++)for(int k=0;k<w;k++){int on=k/sc<5&&r/sc<7&&(g[k/sc]>>(r/sc)&1); px[n++]=on?fg>>8:0; px[n++]=on?fg&255:0;}
+        uint8_t cc[4]={x>>8,x,(x+w-1)>>8,(x+w-1)&255},rr[4]={y>>8,y,(y+h-1)>>8,(y+h-1)&255},wr=0x2C;
+        lcd_io_cmd(0x2A,cc,4); lcd_io_cmd(0x2B,rr,4);
+        gpio_put(CS,0);gpio_put(DC,0);spi_write_blocking(spi0,&wr,1);gpio_put(DC,1);
+        spi_write_blocking(spi0,px,n); gpio_put(CS,1);
+    }
+}
+void status(const char *t){ /* centred above the picture, 20 letters at most */
+    char b[21]; snprintf(b,sizeof b,"%-20s",t); text(40,12,2,b,0xFFE0);
+}
 static uint32_t stack1[2048];
 void lcd_bar(int done,int total,int colour){ /* progress along the bottom; colour 0 = clear the screen */
     int w=colour?(int)((long long)done*320/total):320,y=colour?220:0,h=colour?8:240;
@@ -152,7 +167,7 @@ void back_to_os(void){
 }
 void check_quit(void){if(getchar_timeout_us(0)=='q')back_to_os();}
 /* The bar along the bottom: where we are in the video (white), or that the picture waits for data (yellow). */
-static uint64_t t0,bar_until; static int stalled,paused_for;
+static uint64_t t0; static int stalled,hinted; static unsigned lastsec=~0u;
 static void bar(unsigned ms,int colour){
     if(!totalms||ms>totalms){lcd_bar(1,1,colour); return;}
     lcd_bar(1,1,0x2104); lcd_bar(ms?ms:1,totalms,colour);
@@ -162,14 +177,14 @@ static void seek(int by){
     if(!segs)return;
     int at=(int)shown_ms()+by; if(at<0)at=0;
     unsigned i=0; while(i+1<segs&&(int)segms[i+1]<=at)i++;
-    bar(segms[i],0xFFE0); stalled=1;
+    bar(segms[i],0xFFE0); status("JUMPING"); stalled=1;
     seekto=segoff[i]; seekms=segms[i]; full=0; __dmb(); want=1; __sev();
     while(!parked)stream_poll();
     stream_seek(seekto); full=0; t0=0; parked=0; __dmb(); want=0; __sev();
 }
 static void pause_play(void){
     uint64_t from=time_us_64();
-    printf("\033]7777;p\007"); bar(shown_ms(),0xFFFF);
+    printf("\033]7777;p\007"); status("PAUSED");
     for(;;){
         stream_poll(); stream_idle();
         int c=getchar_timeout_us(0);
@@ -177,7 +192,17 @@ static void pause_play(void){
         if(c==' '||c=='k')break;
     }
     if(t0)t0+=time_us_64()-from;
-    bar_until=time_us_64()+1500000;
+    status("");
+}
+static void clock_line(void){ /* position / length, and the bar, once a second; the keys, once */
+    unsigned ms=shown_ms(),sec=ms/1000;
+    if(!hinted){hinted=1; text(16,230,1,"space pause  left/right 10s  up/down 60s  q stop",0x8410);}
+    if(sec==lastsec)return;
+    lastsec=sec; char b[21],t[21];
+    if(totalms)snprintf(t,sizeof t,"%u:%02u / %u:%02u",sec/60,sec%60,totalms/60000,totalms/1000%60);
+    else snprintf(t,sizeof t,"%u:%02u",sec/60,sec%60);
+    snprintf(b,sizeof b,"%-20s",t); text(16,206,2,b,0xFFFF);
+    if(totalms&&ms<=totalms)lcd_bar(ms?ms:1,totalms,0xFFFF);
 }
 static void keys(void){ /* space pauses; left and right jump 10 s, down and up 60 s; q stops */
     int c=getchar_timeout_us(0),by=0;
@@ -210,9 +235,9 @@ int main(void){
     for(;;){
         uint64_t waited=time_us_64();
         while(!full){
-            if(ended){printf("video ended\n"); sleep_ms(2000); back_to_os();}
+            if(ended){printf("video ended\n"); status("THE END"); sleep_ms(2000); back_to_os();}
             stream_poll(); keys();
-            if(!stalled&&time_us_64()-waited>700000){bar(shown_ms(),0xFFE0); stalled=1;}
+            if(hinted&&!stalled&&time_us_64()-waited>700000){bar(shown_ms(),0xFFE0); status("BUFFERING"); stalled=1;}
         }
         uint64_t now=time_us_64(),at;
         if(!t0)t0=now-fdue*(uint64_t)frame_us;
@@ -229,8 +254,8 @@ int main(void){
         static uint64_t told; /* twice a second, unseen: which moment is on the screen, for the computer's sound */
         if(a-told>500000){told=a; printf("\033]7777;t;%u\007",(unsigned)(fdue*(uint64_t)frame_us/1000));}
         full=0; __sev();
-        if(stalled){stalled=0; bar(shown_ms(),0xFFFF); bar_until=time_us_64()+1500000;}
-        else if(bar_until&&time_us_64()>bar_until){bar_until=0; lcd_bar(1,1,1);}
+        if(stalled||!hinted){stalled=0; status(""); if(hinted){bar(shown_ms(),0xFFFF); lastsec=~0u;}}
+        clock_line();
         keys();
         if(++n==150){now=time_us_64(); printf("%u MHz  video time %u s  pictures/s %.1f  late %u  draw %u us (worst %u)  errors %u\n",(unsigned)(clock_get_hz(clk_sys)/1000000),(unsigned)(fdue*(uint64_t)frame_us/1000000),150e6/(now-mark),late,total/150,worst,errs); mark=now;n=late=worst=total=0;}
     }

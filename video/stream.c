@@ -121,12 +121,12 @@ void stream_open(void){
     if(!slash||slash-url-8>=sizeof host)end("bad address");
     memcpy(host,url+8,slash-url-8); path=slash;
 
-    lcd_bar(0,1,0);
+    lcd_bar(0,1,0); status("JOINING WI-FI");
     if(cyw43_arch_init())end("radio");
     cyw43_arch_enable_sta_mode();
     printf("joining %s\n",ssid);
     if(cyw43_arch_wifi_connect_timeout_ms(ssid,pass[0]?pass:NULL,pass[0]?CYW43_AUTH_WPA2_MIXED_PSK:CYW43_AUTH_OPEN,30000))end("Wi-Fi");
-    cyw43_wifi_pm(&cyw43_state,CYW43_NONE_PM);
+    cyw43_wifi_pm(&cyw43_state,CYW43_NONE_PM); status("FINDING VIDEO");
 
     err_t e=dns_gethostbyname(host,&ip,resolved,NULL);
     if(e==ERR_OK)found=1; else if(e!=ERR_INPROGRESS)end("name lookup");
@@ -136,6 +136,7 @@ void stream_open(void){
     cfg=altcp_tls_create_config_client((const u8_t*)root_ca,sizeof root_ca);
     if(!cfg)end("TLS setup");
     start();
+    status("LOADING VIDEO");
     while(!body){stream_poll(); check_quit();} /* the handshake needs the most memory: do it before the decoder */
 }
 
