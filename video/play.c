@@ -138,7 +138,7 @@ void check_quit(void){if(getchar_timeout_us(0)=='q')back_to_os();}
 int main(void){
     clock_configure(clk_peri,0,CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS,clock_get_hz(clk_sys),clock_get_hz(clk_sys));
     stdio_init_all();
-    spi_init(spi0,62500000); spi_set_format(spi0,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+    spi_init(spi0,75000000); spi_set_format(spi0,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
     gpio_set_function(SCK,GPIO_FUNC_SPI); gpio_set_function(MOSI,GPIO_FUNC_SPI);
     const int pins[]={CS,DC,RST,BL}; for(int i=0;i<4;i++){gpio_init(pins[i]);gpio_put(pins[i],i<3);gpio_set_dir(pins[i],GPIO_OUT);}
     lcd_init(); lcd_bar(0,1,0); gpio_put(BL,1);

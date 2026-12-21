@@ -9,7 +9,7 @@ file(GLOB DEC ${CMAKE_CURRENT_LIST_DIR}/dec/*.c)
 add_executable(ytplay play.c stream.c lcd.c ithread_stub.c ${DEC})
 target_include_directories(ytplay PRIVATE ${CMAKE_CURRENT_LIST_DIR}/dec ${CMAKE_CURRENT_LIST_DIR})
 target_compile_options(ytplay PRIVATE -O3 -w)
-target_compile_definitions(ytplay PRIVATE PICO_BUILD ARMV8 DISABLE_MULTI PICO_HEAP_SIZE=0x800 PICO_MALLOC_PANIC=0 PICO_FLASH_SPI_CLKDIV=3 PICO_EMBED_XIP_SETUP=1)
+target_compile_definitions(ytplay PRIVATE PICO_BUILD ARMV8 DISABLE_MULTI PICO_HEAP_SIZE=0x800 PICO_MALLOC_PANIC=0 PICO_FLASH_SPI_CLKDIV=2 PICO_EMBED_XIP_SETUP=1)
 target_link_libraries(ytplay pico_stdlib pico_multicore hardware_clocks hardware_spi hardware_dma hardware_flash hardware_watchdog
     pico_cyw43_arch_lwip_poll pico_lwip_mbedtls pico_mbedtls)
 pico_enable_stdio_usb(ytplay 1)
