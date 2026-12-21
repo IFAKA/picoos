@@ -3,9 +3,9 @@
  * and void keep(void) (everything put so far is complete). */
 static const unsigned char start4[4]={0,0,0,1};
 static unsigned frame_us=33333,timescale,timed; /* how long each picture is shown */
-static unsigned char paramsets[400]; static unsigned setlen; /* the parameter sets, to give the decoder again after a jump */
-#define SEG_MAX 300 /* the index (sidx): where each piece of the video starts, in the file and in milliseconds */
-static unsigned segs,segoff[SEG_MAX],segms[SEG_MAX],totalms;
+static unsigned char paramsets[160]; static unsigned setlen; /* the parameter sets, to give the decoder again after a jump */
+#define SEG_MAX 100 /* the index (sidx): where each piece of the video starts, in the file and in milliseconds */
+static unsigned stride=1,segs,segoff[SEG_MAX],segms[SEG_MAX],totalms;
 static unsigned be32(const unsigned char *p){return (unsigned)p[0]<<24|p[1]<<16|p[2]<<8|p[3];}
 static int skip(unsigned n){unsigned char t[512]; while(n){unsigned k=n<sizeof t?n:sizeof t; if(!get(t,k))return 0; n-=k;} return 1;}
 static int put_sets(const unsigned char *p,const unsigned char *end){ /* p: the avcC box body */
@@ -45,7 +45,9 @@ static int index_sidx(unsigned size){ /* the body of a sidx box; false = the str
     unsigned long long base=(unsigned long long)fpos+n*12ull+first;
     for(unsigned i=0;i<n;i++){
         if(!get(b,12))return 0;
-        if(i<SEG_MAX){segoff[i]=(unsigned)base; segms[i]=(unsigned)(at*1000/scale); segs=i+1; totalms=(unsigned)((at+be32(b+4))*1000/scale);}
+        if(!i)stride=(n+SEG_MAX-1)/SEG_MAX; /* a long video: keep every stride-th piece, so a jump is coarser */
+        if(i%stride==0){segoff[i/stride]=(unsigned)base; segms[i/stride]=(unsigned)(at*1000/scale); segs=i/stride+1;}
+        totalms=(unsigned)((at+be32(b+4))*1000/scale);
         base+=be32(b)&0x7FFFFFFF; at+=be32(b+4);
     }
     return 1;

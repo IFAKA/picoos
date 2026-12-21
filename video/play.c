@@ -52,7 +52,7 @@ static unsigned char pictures[PICTURES] __attribute__((aligned(128)));
 static void *al(void *c,WORD32 a,WORD32 n){
     if(n>PICTURES/2&&n<=PICTURES)return pictures;
     void *p=memalign(16,n);
-    if(!p){printf("video failed: out of memory (%d bytes)\n",(int)n); sleep_ms(8000); back_to_os();}
+    if(!p){struct mallinfo mi=mallinfo(); printf("video failed: out of memory (%d bytes asked, %d free in pieces)\n",(int)n,mi.fordblks); sleep_ms(8000); back_after_error();}
     return p;
 }
 static void fr(void *c,void *p){if(p!=pictures)free(p);}
@@ -63,7 +63,7 @@ static int put(const void *p,unsigned n);
 static void keep(void);
 #include "demux.h"
 /* One NAL unit is held until the next picture starts: only then is it known how many B pictures show before it. */
-#define NAL_MAX 16384
+#define NAL_MAX 14336
 static unsigned char nal[NAL_MAX]; static unsigned len,seen,after; static int fresh,left_out; static iv_obj_t *dec;
 static void emit(void){
     if(!len)return;
@@ -142,7 +142,7 @@ static void __not_in_flash_func(show)(int dma){
     }
 }
 static void text(int x,int y,int sc,const char *t,int fg){ /* 5x7 letters, sc times bigger, on black */
-    static uint8_t px[6*2*8*2*2];
+    uint8_t px[6*2*8*2*2]; /* on the stack: 384 bytes only while writing a letter */
     for(;*t;t++,x+=6*sc){
         int c=*t,w=6*sc,h=8*sc,n=0; const uint8_t *g=font5x7[c<' '||c>'~'?0:c-' '];
         for(int r=0;r<h;r++)for(int k=0;k<w;k++){int on=k/sc<5&&r/sc<7&&(g[k/sc]>>(r/sc)&1); px[n++]=on?fg>>8:0; px[n++]=on?fg&255:0;}

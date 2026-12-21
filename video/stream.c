@@ -21,7 +21,7 @@ static volatile int over; /* no more bytes will come */
 volatile int want; /* core 0 asks core 1 to stop reading: a jump is coming */
 static struct altcp_pcb *pcb; static struct altcp_tls_config *cfg; static ip_addr_t ip; static int found;
 static char url[3500],host[128]; static const char *path;
-static char head[2048]; static unsigned hlen; static int body,tries;
+static char head[1536]; static unsigned hlen; static int body,tries;
 static unsigned got,total; static absolute_time_t heard;
 
 static void end(const char *why){ /* leave the reason on screen for 3 s, then back to the list (or picoos) */
