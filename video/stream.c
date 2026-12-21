@@ -13,7 +13,7 @@
 #include "mbedtls/ssl.h"
 #include "store.h"
 #include "root_ca.h"
-static char url[3500],host[128]; static const char *path; /* the address: first the video's page, then where its bytes are */
+static char url[2400],host[128]; static const char *path; /* the address: first the video's page, then where its bytes are */
 #define YTP_BUF url
 #include "ythttp.h"
 #include "ytjson.h"
@@ -56,7 +56,11 @@ static err_t received(void *a,struct altcp_pcb *c,struct pbuf *p,err_t e){
         for(struct pbuf *q=p;q&&!yres;q=q->next) yres=resolving==1?ytp_feed(q->payload,q->len):yts_feed(q->payload,q->len);
         altcp_recved(c,p->tot_len); pbuf_free(p); heard=get_absolute_time(); return ERR_OK;
     }
-    if(body&&p->tot_len>RING-(wr-rd))return ERR_MEM;
+    if(body&&p->tot_len>RING-(wr-rd)){ /* a whole TLS record at once: wait for the decoder to eat room (ERR_MEM would only be retried when more data comes, a stall) */
+        absolute_time_t limit=make_timeout_time_ms(4000);
+        while(p->tot_len>RING-(wr-rd)&&!want&&!time_reached(limit)) tight_loop_contents();
+        if(p->tot_len>RING-(wr-rd))return ERR_MEM;
+    }
     heard=get_absolute_time(); unsigned skipped=0;
     for(struct pbuf *q=p;q;q=q->next){
         const unsigned char *s=q->payload;
@@ -184,7 +188,12 @@ void stream_open(void){
     if(cyw43_arch_init())end("radio");
     cyw43_arch_enable_sta_mode();
     printf("joining %s\n",ssid);
-    if(cyw43_arch_wifi_connect_timeout_ms(ssid,pass[0]?pass:NULL,pass[0]?CYW43_AUTH_WPA2_MIXED_PSK:CYW43_AUTH_OPEN,30000))end("Wi-Fi");
+    int bad=1; /* right after the reboot the router may still hold the old link: a failed join is tried again */
+    for(int i=0;i<4&&bad;i++){
+        bad=cyw43_arch_wifi_connect_timeout_ms(ssid,pass[0]?pass:NULL,pass[0]?CYW43_AUTH_WPA2_MIXED_PSK:CYW43_AUTH_OPEN,15000);
+        if(bad)sleep_ms(1000);
+    }
+    if(bad)end("Wi-Fi");
     cyw43_wifi_pm(&cyw43_state,CYW43_NONE_PM); status("FINDING VIDEO");
 
     cfg=altcp_tls_create_config_client((const u8_t*)root_ca,sizeof root_ca);
