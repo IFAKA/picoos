@@ -8,15 +8,15 @@ enum {YC_SIZE,YC_EXT,YC_SIZE_LF,YC_DATA,YC_DATA_CR,YC_DATA_LF,YC_END}; /* chunk 
 static struct {unsigned char head,chunked,cs; char line[40]; unsigned line_len,left;} yh;
 static void yth_reset(void){ memset(&yh,0,sizeof yh); }
 /* POST path with a JSON body as the Android VR app sends it (the one client that gives plain addresses, as in the Morphe patches) */
-static int yth_post(char *buf,unsigned n,const char *path,const char *fields){
+static int yth_post(char *buf,unsigned n,const char *path,const char *fields,int phone){ /* phone: the plain Android app, which YouTube trusts for more videos than the headset */
     char body[640];
     int b=snprintf(body,sizeof body,"{%s\"contentCheckOk\":true,\"racyCheckOk\":true,\"context\":{\"client\":"
-        "{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.64.34\",\"hl\":\"en\",\"deviceMake\":\"Pico\",\"deviceModel\":\"A8110\","
-        "\"osName\":\"Android\",\"osVersion\":\"10\",\"androidSdkVersion\":29}}}",fields);
+        "%s}}}",fields,phone?"{\"clientName\":\"ANDROID\",\"clientVersion\":\"20.10.38\",\"hl\":\"en\",\"androidSdkVersion\":30,\"osName\":\"Android\",\"osVersion\":\"11\""
+        :"{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.64.34\",\"hl\":\"en\",\"deviceMake\":\"Pico\",\"deviceModel\":\"A8110\",\"osName\":\"Android\",\"osVersion\":\"10\",\"androidSdkVersion\":29");
     if(b<=0||(unsigned)b>=sizeof body)return 0;
     int r=snprintf(buf,n,"POST %s HTTP/1.1\r\nHost: %s\r\n"
-        "User-Agent: com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; A8110 Build/5.13.7) gzip\r\n"
-        "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",path,yth_host,b,body);
+        "User-Agent: %s\r\n"
+        "Content-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",path,yth_host,phone?"com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip":"com.google.android.apps.youtube.vr.pico/1.64.34 (Linux; U; Android 10; A8110 Build/5.13.7) gzip",b,body);
     return r>0&&(unsigned)r<n?r:0;
 }
 static int yth_line(void){ /* a finished head line: 0 = fine, -1 = not a 200 */

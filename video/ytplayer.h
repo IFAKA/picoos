@@ -11,7 +11,7 @@ static const char ytp_path[]="/youtubei/v1/player?prettyPrint=false";
 static struct {unsigned char pend,cap,num_tgt,have_itag,over,hit; unsigned odepth,itag,len;} yp; /* pend: 1 itag, 2 url comes next */
 static int ytp_request(char *buf,unsigned n,const char *id){ /* the POST, or 0 if it does not fit; id: 11 characters */
     char f[48]; snprintf(f,sizeof f,"\"videoId\":\"%.11s\",",id);
-    return yth_post(buf,n,ytp_path,f);
+    return yth_post(buf,n,ytp_path,f,1);
 }
 static void ytp_put(unsigned c){ if(yp.len+1<YTP_URL)ytp_url[yp.len++]=(char)c; else yp.over=1; }
 static void ytp_key(const char *k,unsigned len){

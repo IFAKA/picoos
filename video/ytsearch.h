@@ -20,7 +20,7 @@ static int yts_request(char *buf,unsigned n,const char *query){
         else if(c>=32&&c<127)f[k++]=(char)c;
     }
     k+=(unsigned)snprintf(f+k,sizeof f-k,"\",\"params\":\"EgIQAQ%%3D%%3D\","); /* only videos */
-    return yth_post(buf,n,yts_path,f);
+    return yth_post(buf,n,yts_path,f,0);
 }
 static void yts_emit(void){ /* the result that just ended */
     int ok=ys.idl==11&&ys.ll>0;
