@@ -540,37 +540,50 @@ static int pick_video(const char *query, char *url, size_t n)
         if (!len)
             return 0;
     }
-    term_puts("searching...\n");
-    term_flush();
-    int found = plat_search(query, yt.list, sizeof yt.list);
-    if (found <= 0) {
-        term_puts(found ? "yt: no answer from the Mac (use the picoos command)\n" : "yt: nothing found\n");
-        return 0;
-    }
-    const char *links[8];
-    char *p = yt.list;
-    for (int i = 0; i < found && i < 8; i++) {
-        char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
-        if (!tab || !end || tab > end)
-            return 0;
-        *tab = *end = '\0';
-        char row[8];
-        snprintf(row, sizeof row, "%d ", i + 1);
-        term_puts(row);
-        term_text(p);
-        term_putc('\n');
-        links[i] = tab + 1;
-        p = end + 1;
-    }
-    term_puts("number plays it, q cancels\n");
-    for (;;) {
-        int c = term_key();
-        if (c >= '1' && c < '1' + found && c <= '8') {
-            snprintf(url, n, "%s", links[c - '1']);
-            return 1;
+    for (int page = 0;;) {
+        term_puts("searching...\n");
+        term_flush();
+        int found = plat_search(query, page, yt.list, sizeof yt.list);
+        if (found <= 0) {
+            term_puts(found ? "yt: no answer from the Mac (use the picoos command)\n" : "yt: nothing more found\n");
+            if (found || !page)
+                return 0;
+            page--; /* back to the last page that had videos */
+            continue;
         }
-        if (c == 'q' || c == 27)
-            return 0;
+        const char *links[8];
+        char *p = yt.list;
+        for (int i = 0; i < found && i < 8; i++) {
+            char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
+            if (!tab || !end || tab > end)
+                return 0;
+            *tab = *end = '\0';
+            char row[8];
+            snprintf(row, sizeof row, "%d ", i + 1);
+            term_puts(row);
+            term_text(p);
+            term_putc('\n');
+            links[i] = tab + 1;
+            p = end + 1;
+        }
+        term_puts("number plays, n next, p back, q cancels\n");
+        for (;;) {
+            int c = term_key();
+            if (c >= '1' && c < '1' + found && c <= '8') {
+                snprintf(url, n, "%s", links[c - '1']);
+                return 1;
+            }
+            if (c == 'q' || c == 27)
+                return 0;
+            if (c == 'n' && page < 8) {
+                page++;
+                break;
+            }
+            if (c == 'p' && page > 0) {
+                page--;
+                break;
+            }
+        }
     }
 }
 

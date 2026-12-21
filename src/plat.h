@@ -77,9 +77,9 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
  * the video player in place of the OS, so it returns only on failure. */
 int plat_video(const char *url);
 
-/* Asks the computer on USB to search YouTube. out gets up to 8 lines "title<TAB>link\n".
+/* Asks the computer on USB to search YouTube (page 0, 1, ... of 8 results). out gets up to 8 lines "title<TAB>link\n".
  * Returns the number of lines, 0 if none, negative on failure. */
-int plat_search(const char *query, char *out, size_t n);
+int plat_search(const char *query, int page, char *out, size_t n);
 
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */

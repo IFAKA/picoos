@@ -144,7 +144,7 @@ class Video:
     """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
     This Mac finds that address; the Pico downloads and plays it."""
     ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
-    FIND = re.compile(rb"\x1b\]7777;find;([^\x07]{1,300})\x07")
+    FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
     LINK = re.compile(rb"https://(www\.|m\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
@@ -162,7 +162,7 @@ class Video:
             self.seen = self.seen[times[-1].end():]
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
-            write_all(port, self.search(found[1].decode(errors="replace")))
+            write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -180,17 +180,17 @@ class Video:
         self.seen = self.seen[-400:]
 
     @staticmethod
-    def search(words):
+    def search(words, page=0):
         """Up to 8 lines `title TAB link`, then an empty line: what the Pico shows for `yt WORDS`."""
         try:
             out = subprocess.run(
                 ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--flat-playlist", "--print",
-                 "%(title).48s\t%(id)s", "--", "ytsearch8:" + words],
+                 "%(title).48s\t%(id)s", "--", "ytsearch%d:%s" % (8 * page + 8, words)],
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=25).stdout.decode(errors="replace").encode("ascii", "ignore").decode()  # the screen has no emoji
         except (OSError, subprocess.TimeoutExpired):
             out = ""
         lines = []
-        for line in out.splitlines():
+        for line in out.splitlines()[8 * page:]:
             title, _, ident = line.rpartition("\t")
             if title and re.fullmatch(r"[A-Za-z0-9_\-]{11}", ident):
                 lines.append("%s\thttps://www.youtube.com/watch?v=%s\n" % (title.replace("\t", " "), ident))

@@ -558,11 +558,14 @@ static int ask_computer(const char *url, char *to, size_t n)
     return 0;
 }
 
-int plat_search(const char *query, char *out, size_t n)
+int plat_search(const char *query, int page, char *out, size_t n)
 {
     while (getchar_timeout_us(0) >= 0)
         ;
     stdio_put_string("\033]7777;find;", 13, false, false);
+    char pg = (char)('0' + page);
+    stdio_put_string(&pg, 1, false, false);
+    stdio_put_string(";", 1, false, false);
     stdio_put_string(query, (int)strlen(query), false, false);
     stdio_put_string("\a", 1, false, false);
     absolute_time_t until = make_timeout_time_ms(30000);
