@@ -57,6 +57,7 @@ class Sound:
     def load(self, info):
         """`info` is what yt-dlp said about the sound, one line of JSON."""
         self.stop()
+        self.speed = 1.0
         if not shutil.which("mpv"):
             print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
             return
@@ -100,9 +101,15 @@ class Sound:
         where = self.ask("get_property", "time-pos")
         if where is None:
             return  # still loading: the next report will find it
-        if (not self.playing or abs(where["data"] - seconds) > 0.15) and now - self.moved > 1.5:
-            self.ask("set_property", "time-pos", seconds)
+        drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
+        if (not self.playing or abs(drift) > 0.8) and now - self.moved > 1.5:
+            self.ask("set_property", "time-pos", seconds)  # a jump is heard: only for a big gap
             self.moved = now
+            drift = 0.0
+        speed = 1.0 - max(-0.05, min(0.05, drift * 0.25))  # a small gap is closed by playing a little slower or faster
+        if abs(speed - self.speed) > 0.005 or (abs(drift) < 0.05 and self.speed != 1.0):
+            self.speed = 1.0 if abs(drift) < 0.05 else speed
+            self.ask("set_property", "speed", self.speed)
         if not self.playing:
             self.ask("set_property", "pause", False)
             self.playing = True
@@ -123,6 +130,7 @@ class Sound:
             self.playing = False
 
     playing = told = False
+    speed = 1.0
     heard = moved = 0.0
 
     def stop(self):
