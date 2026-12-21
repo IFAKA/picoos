@@ -8,6 +8,7 @@
 #define IN_FLASH(off) ((const unsigned char *)(XIP_BASE+(off)))
 void stream_open(void);          /* core 0: join, ask for the video, return at its first byte */
 void stream_poll(void);          /* core 0: keep the network moving */
+extern unsigned stream_reconnects; /* how many times the connection was opened again */
 int stream_get(void *,unsigned); /* core 1: 0 = the video ended */
 void back_to_os(void);  /* restart into picoos */
 void check_quit(void);  /* back_to_os() if q was typed */

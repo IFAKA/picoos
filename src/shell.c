@@ -29,6 +29,7 @@ static struct {
     int shown;      /* the list already holds this page (came back from the player) */
     unsigned have;  /* bit N: pages[N] holds page N of this search */
     char pages[9][1200];
+    char blob[3800]; /* the pages saved for the way back from a video: as much as the saved sector holds */
 } yt;
 
 size_t shell_ram(void)
@@ -630,7 +631,24 @@ static void yt_start(const char *url, int page)
 {
     term_puts("opening the video...\n");
     term_flush();
-    switch (plat_video(url, yt.query, page, yt.list)) { /* returns only when it cannot start */
+    char *blob = yt.blob; /* this page, then the pages around it, each after \x01 and its digit */
+    size_t used = snprintf(blob, sizeof yt.blob, "%s", yt.list);
+    if (used >= sizeof yt.blob)
+        used = 0, blob[0] = '\0';
+    for (int d = 1; d < 9; d++)
+        for (int sign = 1; sign >= -1; sign -= 2) {
+            int q = page + sign * d;
+            if (q < 0 || q > 8 || !(yt.have & (1u << q)))
+                continue;
+            size_t len = strlen(yt.pages[q]);
+            if (used + len + 2 >= sizeof yt.blob)
+                continue;
+            blob[used++] = '\x01';
+            blob[used++] = (char)('0' + q);
+            memcpy(blob + used, yt.pages[q], len + 1);
+            used += len;
+        }
+    switch (plat_video(url, yt.query, page, blob)) { /* returns only when it cannot start */
     case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
     case PLAT_ETIMEDOUT: term_puts("yt: no answer (run picoos on the computer)\n"); break;
     default: term_puts("yt: could not start\n");
@@ -675,8 +693,28 @@ static void yt_back(void)
 {
     char picked[96];
     int page;
-    if (!plat_resume(yt.query, sizeof yt.query, &page, yt.list, sizeof yt.list))
+    char *blob = yt.blob;
+    if (!plat_resume(yt.query, sizeof yt.query, &page, blob, sizeof yt.blob))
         return;
+    yt.have = 0;
+    char *more = strchr(blob, '\x01'); /* the other pages saved with it: paging works without searching again */
+    for (char *m = more; m;) {
+        *m = '\0';
+        int q = m[1] - '0';
+        char *text = m + 2;
+        m = strchr(text, '\x01');
+        if (m)
+            *m = '\0';
+        if (q >= 0 && q < 9 && strlen(text) < sizeof yt.pages[0]) {
+            strcpy(yt.pages[q], text);
+            yt.have |= 1u << q;
+        }
+        if (m)
+            *m = '\x01';
+    }
+    size_t first = strnlen(blob, sizeof yt.list - 1);
+    memcpy(yt.list, blob, first);
+    yt.list[first] = '\0';
     yt.shown = 1; /* the saved list: no search, no Wi-Fi wait */
     if (pick_video(&page, picked, sizeof picked))
         yt_start(picked, page);

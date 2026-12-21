@@ -238,7 +238,7 @@ int main(void){
     for(int i=0;i<256;i++){ty[i]=(i-16)*75+32; tv_r[i]=(i-128)*102; tv_g[i]=(i-128)*-52; tu_g[i]=(i-128)*-25; tu_b[i]=(i-128)*129;}
     extern char __StackLimit,end; printf("free for decoder: %u KB\n",(unsigned)(&__StackLimit-&end)/1024);
     multicore_launch_core1_with_stack(decode,stack1,sizeof stack1);
-    uint64_t mark=time_us_64(); unsigned n=0,late=0,worst=0,total=0; /* report every 150 pictures */
+    uint64_t mark=time_us_64(),stall_us=0; unsigned n=0,late=0,worst=0,total=0,stalls=0; /* report every 150 pictures */
     for(;;){
         uint64_t waited=time_us_64();
         while(!full){
@@ -247,6 +247,7 @@ int main(void){
             if(hinted&&!stalled&&time_us_64()-waited>700000){bar(shown_ms(),0xFFE0); status("BUFFERING"); stalled=1;}
         }
         uint64_t now=time_us_64(),at;
+        if(now-waited>700000){stalls++; stall_us+=now-waited;} /* the picture waited for the network */
         if(!t0)t0=now-fdue*(uint64_t)frame_us;
         at=t0+fdue*(uint64_t)frame_us; /* keep the video's own timing */
         if(now>at+20000){late++; if(now>at+200000)t0+=now-at;} else while(time_us_64()<at)stream_poll();
@@ -264,6 +265,6 @@ int main(void){
         if(stalled||!hinted){stalled=0; status(""); if(hinted){bar(shown_ms(),0xFFFF); lastsec=~0u;}}
         clock_line();
         keys();
-        if(++n==150){now=time_us_64(); printf("%u MHz  video time %u s  pictures/s %.1f  late %u  draw %u us (worst %u)  errors %u\n",(unsigned)(clock_get_hz(clk_sys)/1000000),(unsigned)(fdue*(uint64_t)frame_us/1000000),150e6/(now-mark),late,total/150,worst,errs); mark=now;n=late=worst=total=0;}
+        if(++n==150){now=time_us_64(); printf("%u MHz  video time %u s  pictures/s %.1f  late %u  draw %u us (worst %u)  errors %u  waited %u times %u ms  reconnects %u\n",(unsigned)(clock_get_hz(clk_sys)/1000000),(unsigned)(fdue*(uint64_t)frame_us/1000000),150e6/(now-mark),late,total/150,worst,errs,stalls,(unsigned)(stall_us/1000),stream_reconnects); mark=now;n=late=worst=total=0;}
     }
 }

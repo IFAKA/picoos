@@ -32,7 +32,7 @@ _Static_assert(sizeof url==YTP_URL,"url buffer");
 static int resolving,yres; /* 1 asking /player for the address of video vid, 2 asking /search for query; yres: 1 got it, -1 failed */
 static char vid[12],query[100]; static int qpage;
 static char head[1536]; static unsigned hlen; static int body,tries;
-static unsigned got,total; static absolute_time_t heard;
+static unsigned got,total; static absolute_time_t heard; unsigned stream_reconnects,spins,spun,memfull;
 
 static void end(const char *why){ /* leave the reason on screen for 3 s, then back to the list (or picoos) */
     lcd_bar(1,1,0xF800); status(why);
@@ -57,9 +57,10 @@ static err_t received(void *a,struct altcp_pcb *c,struct pbuf *p,err_t e){
         altcp_recved(c,p->tot_len); pbuf_free(p); heard=get_absolute_time(); return ERR_OK;
     }
     if(body&&p->tot_len>RING-(wr-rd)){ /* a whole TLS record at once: wait for the decoder to eat room (ERR_MEM would only be retried when more data comes, a stall) */
-        absolute_time_t limit=make_timeout_time_ms(4000);
+        absolute_time_t limit=make_timeout_time_ms(4000); uint64_t t=time_us_64(); spins++;
         while(p->tot_len>RING-(wr-rd)&&!want&&!time_reached(limit)) tight_loop_contents();
-        if(p->tot_len>RING-(wr-rd))return ERR_MEM;
+        spun+=(unsigned)((time_us_64()-t)/1000);
+        if(p->tot_len>RING-(wr-rd)){memfull++; return ERR_MEM;}
     }
     heard=get_absolute_time(); unsigned skipped=0;
     for(struct pbuf *q=p;q;q=q->next){
@@ -100,12 +101,13 @@ void stream_poll(void){
     if(n>0){if(pcb)altcp_recved(pcb,n); acked+=n;}
     if(over)return;
     if(body&&got>=total){over=1; drop(); __sev(); return;}
-    if(pcb&&absolute_time_diff_us(heard,get_absolute_time())<15000000)return;
+    if(pcb&&absolute_time_diff_us(heard,get_absolute_time())<5000000)return;
     static unsigned from; /* five tries in a row that bring nothing: give up */
     if(got>from)tries=0;
     from=got;
     if(++tries>5)end("connection lost");
-    printf("connecting again at %u KB\n",got/1024);
+    int32_t rssi=0; cyw43_wifi_get_rssi(&cyw43_state,&rssi);
+    stream_reconnects++; printf("connecting again at %u KB (ring %u, ring waits %u for %u ms, refused %u, pcb %d, signal %d dBm, link %d)\n",got/1024,wr-rd,spins,spun,memfull,pcb!=NULL,(int)rssi,cyw43_tcpip_link_status(&cyw43_state,CYW43_ITF_STA));
     drop(); start();
 }
 void stream_idle(void){heard=get_absolute_time(); tries=0;}
@@ -142,6 +144,21 @@ static void save_list(void){ /* what picoos shows again: "RET2", the page digit,
     unsigned ll=strlen(ys.out); if(ll>=rowsize)end("list too long");
     memset(head,0,sizeof head); memcpy(head,"RET2",4); head[4]='0'+qpage; strcpy((char*)head+5,query);
     memset(rows,0xFF,rowsize); memcpy(rows,ys.out,ll+1);
+    const unsigned char *old=(const unsigned char*)(XIP_BASE+RET_AT); const unsigned cap=FLASH_SECTOR_SIZE-FLASH_PAGE_SIZE-8;
+    if(qpage&&ll<cap&&!memcmp(old,"RET2",4)&&!strcmp((const char*)old+5,query)){ /* the pages saved before stay, nearest first: paging back and forth needs no new search */
+        struct {const char *t; unsigned len; int d;} r[10]; int n=0; const char *e=(const char*)old+FLASH_SECTOR_SIZE,*t=(const char*)old+FLASH_PAGE_SIZE; int d=old[4]-'0';
+        while(n<10&&t<e){
+            const char *z=memchr(t,0,e-t); if(!z)break;
+            const char *m=memchr(t,1,z-t);
+            r[n].t=t; r[n].len=(unsigned)((m?m:z)-t); r[n].d=d; n++;
+            if(!m||m+2>z)break;
+            d=m[1]-'0'; t=m+2;
+        }
+        for(int dist=1;dist<10;dist++)for(int i=0;i<n;i++){
+            if(r[i].d<0||r[i].d>9||r[i].d==qpage||abs(r[i].d-qpage)!=dist||ll+r[i].len+3>cap)continue;
+            rows[ll++]=1; rows[ll++]=(unsigned char)('0'+r[i].d); memcpy(rows+ll,r[i].t,r[i].len); ll+=r[i].len; rows[ll]=0;
+        }
+    }
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(RET_AT,FLASH_SECTOR_SIZE);
     flash_range_program(RET_AT,head,sizeof head);
