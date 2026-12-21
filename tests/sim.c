@@ -1,5 +1,7 @@
 /* The Pico build on the Mac: real shell, console, LCD driver and flash store;
  * the SPI screen and the NOR flash are faked. Keys are read from stdin.
+ * The radio is faked: SIM_WIFI=name:password is the one network in range, from
+ * SIM_WIFI_FROM ms on. Each key read while idle is one second.
  * Usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]
  * --cut N: power fails during the Nth erase or program (half done), exit 9. */
 #include <fcntl.h>
@@ -76,7 +78,7 @@ const uint8_t *flash_base(void) { return flash; }
 static void operation(uint32_t off, const uint8_t *page)
 {
     uint32_t n = page ? FFS_PAGE : FFS_SECTOR;
-    if (off % n || off >= FFS_SIZE)
+    if (off % n || off >= FFS_REGION)
         die("unaligned or out of range flash operation");
     int fail = ++ops == cut;
     if (fail)
@@ -93,10 +95,42 @@ static void operation(uint32_t off, const uint8_t *page)
 int flash_erase(uint32_t off) { operation(off, NULL); return 0; }
 int flash_program(uint32_t off, const uint8_t *page) { operation(off, page); return 0; }
 
+static unsigned now_ms;
+static int wifi = PLAT_WIFI_OFF;
+
+int plat_wifi_join(const char *ssid, const char *pass)
+{
+    const char *net = getenv("SIM_WIFI"), *from = getenv("SIM_WIFI_FROM");
+    size_t n = strlen(ssid);
+    if (!net || strncmp(net, ssid, n) || net[n] != ':' || (from && now_ms < (unsigned)atol(from)))
+        wifi = PLAT_WIFI_NONET;
+    else
+        wifi = strcmp(net + n + 1, pass) ? PLAT_WIFI_BADAUTH : PLAT_WIFI_UP;
+    return PLAT_OK;
+}
+
+int plat_wifi_state(void) { return wifi; }
+void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
+void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
+unsigned plat_millis(void) { return now_ms; }
+void plat_sleep(unsigned ms) { now_ms += ms; }
+
+int plat_ping(const char *host, char ip[16])
+{
+    ip[0] = '\0';
+    if (!strcmp(host, "nowhere"))
+        return PLAT_ENOENT;
+    strcpy(ip, "10.0.0.1");
+    return strcmp(host, "mac") ? PLAT_ETIMEDOUT : 3;
+}
+
 static int read_byte(int timeout_ms)
 {
     unsigned char c;
-    (void)timeout_ms;
+    if (timeout_ms < 0) {
+        now_ms += 1000;
+        net_tick();
+    }
     if (read(0, &c, 1) == 1)
         return c;
     dump();
@@ -120,19 +154,20 @@ int main(int argc, char **argv)
     struct stat st;
     if (fd < 0 || fstat(fd, &st))
         die("cannot open the flash file");
-    int fresh = st.st_size != FFS_SIZE;
-    if (fresh && ftruncate(fd, FFS_SIZE))
+    int fresh = st.st_size != FFS_REGION;
+    if (fresh && ftruncate(fd, FFS_REGION))
         die("cannot size the flash file");
-    flash = mmap(NULL, FFS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    flash = mmap(NULL, FFS_REGION, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (flash == MAP_FAILED)
         die("mmap");
     if (fresh)
-        memset(flash, 0xFF, FFS_SIZE);
+        memset(flash, 0xFF, FFS_REGION);
     screen_path = argv[2];
     if (argc == 5)
         cut = atol(argv[4]);
     console_init();
     flashfs_mount();
+    net_boot();
     shell_run();
     dump();
     fprintf(stderr, "ops %ld\n", ops);

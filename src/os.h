@@ -44,6 +44,13 @@ void fs_abort(fs_writer *w);
 void edit_run(const char *path, const char *shown_name);
 size_t edit_ram(void);
 
+/* net.c: the wifi and ping commands */
+void net_wifi(int argc, char **argv);
+void net_ping(int argc, char **argv);
+void net_boot(void); /* joins the saved network, does not wait */
+void net_tick(void); /* call while idle: rejoins when the network is lost */
+size_t net_ram(void);
+
 void shell_run(void);
 size_t shell_ram(void);
 

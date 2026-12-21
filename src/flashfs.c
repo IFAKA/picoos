@@ -293,6 +293,41 @@ static int apply(const change *c)
     return stream_commit(dir_off, count);
 }
 
+/* ---- the record outside the files: magic, length, CRC, bytes ---- */
+
+#define NET_MAGIC 0x3154454eu /* "NET1" */
+
+int plat_net_save(const void *buf, size_t n)
+{
+    uint8_t page[FFS_PAGE];
+    uint32_t head[3] = { NET_MAGIC, (uint32_t)n, 0 };
+    if (n > sizeof page - sizeof head)
+        return PLAT_EINVAL;
+    if (flash_erase(FFS_NET))
+        return PLAT_EIO;
+    if (!n)
+        return PLAT_OK;
+    head[2] = crc32(0, buf, n);
+    memset(page, 0xFF, sizeof page);
+    memcpy(page, head, sizeof head);
+    memcpy(page + sizeof head, buf, n);
+    int failed = flash_program(FFS_NET, page);
+    memset(page, 0, sizeof page);
+    return failed ? PLAT_EIO : PLAT_OK;
+}
+
+int plat_net_load(void *buf, size_t n)
+{
+    uint32_t head[3];
+    const uint8_t *p = flash_base() + FFS_NET;
+    memcpy(head, p, sizeof head);
+    if (head[0] != NET_MAGIC || head[1] != n || n > FFS_PAGE - sizeof head ||
+        head[2] != crc32(0, p + sizeof head, n))
+        return PLAT_ENOENT;
+    memcpy(buf, p + sizeof head, n);
+    return PLAT_OK;
+}
+
 /* ---- plat.h ---- */
 
 int plat_stat(const char *path, plat_info *out)

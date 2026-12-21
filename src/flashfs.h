@@ -18,7 +18,11 @@
 #define FFS_PAGE 256u
 #define FFS_CAPACITY (FFS_SLOT - FFS_PAGE)
 
-/* the flash region, FFS_SIZE bytes; offsets are relative to it */
+/* one more sector after the slots holds the plat_net_save record */
+#define FFS_NET FFS_SIZE
+#define FFS_REGION (FFS_SIZE + FFS_SECTOR)
+
+/* the flash region, FFS_REGION bytes; offsets are relative to it */
 const uint8_t *flash_base(void); /* memory mapped */
 int flash_erase(uint32_t off);   /* one sector; 0 on success */
 int flash_program(uint32_t off, const uint8_t *page); /* one page from RAM */

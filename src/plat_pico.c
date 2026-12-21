@@ -4,6 +4,11 @@
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
+#include "lwip/dns.h"
+#include "lwip/icmp.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/raw.h"
+#include "pico/cyw43_arch.h"
 #include "pico/flash.h"
 #include "pico/stdio.h"
 #include "pico/stdio_usb.h"
@@ -122,12 +127,184 @@ void plat_shutdown(void)
 {
 }
 
+/* ---- Wi-Fi: cyw43 and lwIP run from a background interrupt, so lwIP calls
+ * here are locked. Flash writes turn interrupts off, which holds them back. */
+
+static int radio; /* the chip is started on first use */
+
+static int radio_on(void)
+{
+    if (radio)
+        return 1;
+    if (cyw43_arch_init())
+        return 0;
+    cyw43_arch_enable_sta_mode();
+    radio = 1;
+    return 1;
+}
+
+int plat_wifi_state(void)
+{
+    if (!radio)
+        return PLAT_WIFI_OFF;
+    switch (cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA)) {
+    case CYW43_LINK_UP: return PLAT_WIFI_UP;
+    case CYW43_LINK_JOIN:
+    case CYW43_LINK_NOIP: return PLAT_WIFI_JOINING;
+    case CYW43_LINK_NONET: return PLAT_WIFI_NONET;
+    case CYW43_LINK_BADAUTH: return PLAT_WIFI_BADAUTH;
+    case CYW43_LINK_FAIL: return PLAT_WIFI_FAILED;
+    default: return PLAT_WIFI_OFF;
+    }
+}
+
+void plat_wifi_leave(void)
+{
+    if (!radio)
+        return;
+    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    sleep_ms(500); /* let the chip report the old link gone */
+    cyw43_arch_lwip_begin();
+    cyw43_state.wifi_join_state = 0;
+    netif_set_link_down(&cyw43_state.netif[CYW43_ITF_STA]);
+    cyw43_arch_lwip_end();
+}
+
+int plat_wifi_join(const char *ssid, const char *pass)
+{
+    if (!radio_on())
+        return PLAT_EIO;
+    int state = plat_wifi_state();
+    if (state == PLAT_WIFI_UP || state == PLAT_WIFI_JOINING)
+        plat_wifi_leave();
+    uint32_t auth = pass[0] ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_OPEN;
+    return cyw43_arch_wifi_connect_async(ssid, pass[0] ? pass : NULL, auth) ? PLAT_EIO : PLAT_OK;
+}
+
+void plat_wifi_ip(char ip[16])
+{
+    ip[0] = '\0';
+    if (radio)
+        ip4addr_ntoa_r(netif_ip4_addr(&cyw43_state.netif[CYW43_ITF_STA]), ip, 16);
+}
+
+#define PING_ID 0x5043
+#define PING_MS 5000
+
+static struct {
+    volatile int resolved, answered; /* resolved: 1 found, -1 no such name */
+    ip_addr_t addr;
+    uint16_t seq;
+    uintptr_t lookup; /* which one dns_found may answer */
+} ping;
+
+static void dns_found(const char *name, const ip_addr_t *addr, void *arg)
+{
+    (void)name;
+    if ((uintptr_t)arg != ping.lookup)
+        return; /* a late answer to an older ping */
+    if (addr)
+        ping.addr = *addr;
+    ping.resolved = addr ? 1 : -1;
+}
+
+static u8_t ping_reply(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *from)
+{
+    (void)arg;
+    (void)pcb;
+    struct icmp_echo_hdr echo;
+    uint8_t first;
+    if (!ip_addr_cmp(from, &ping.addr) || pbuf_copy_partial(p, &first, 1, 0) != 1 ||
+        pbuf_copy_partial(p, &echo, sizeof echo, (u16_t)((first & 15) * 4)) != sizeof echo ||
+        echo.type != ICMP_ER || echo.id != lwip_htons(PING_ID) || echo.seqno != lwip_htons(ping.seq))
+        return 0; /* not ours: lwIP handles it */
+    ping.answered = 1;
+    pbuf_free(p);
+    return 1;
+}
+
+static int ping_send(struct raw_pcb *pcb)
+{
+    struct pbuf *p = pbuf_alloc(PBUF_IP, sizeof(struct icmp_echo_hdr), PBUF_RAM);
+    if (!p)
+        return 0;
+    struct icmp_echo_hdr *echo = p->payload;
+    ICMPH_TYPE_SET(echo, ICMP_ECHO);
+    ICMPH_CODE_SET(echo, 0);
+    echo->chksum = 0;
+    echo->id = lwip_htons(PING_ID);
+    echo->seqno = lwip_htons(++ping.seq);
+    echo->chksum = inet_chksum(echo, sizeof *echo);
+    err_t err = raw_sendto(pcb, p, &ping.addr);
+    pbuf_free(p);
+    return err == ERR_OK;
+}
+
+int plat_ping(const char *host, char ip[16])
+{
+    ip[0] = '\0';
+    if (!radio)
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    ping.resolved = ping.answered = 0;
+    err_t err = dns_gethostbyname(host, &ping.addr, dns_found, (void *)++ping.lookup);
+    cyw43_arch_lwip_end();
+    if (err == ERR_OK) /* an address, or already known */
+        ping.resolved = 1;
+    else if (err != ERR_INPROGRESS)
+        return PLAT_ENOENT;
+    for (int i = 0; !ping.resolved && i < PING_MS / 10; i++)
+        sleep_ms(10);
+    if (ping.resolved != 1)
+        return PLAT_ENOENT;
+    ipaddr_ntoa_r(&ping.addr, ip, 16);
+
+    cyw43_arch_lwip_begin();
+    struct raw_pcb *pcb = raw_new(IP_PROTO_ICMP);
+    int sent = 0;
+    if (pcb) {
+        raw_recv(pcb, ping_reply, NULL);
+        raw_bind(pcb, IP_ADDR_ANY);
+    }
+    absolute_time_t from = get_absolute_time();
+    if (pcb)
+        sent = ping_send(pcb);
+    cyw43_arch_lwip_end();
+    int64_t us = 0;
+    while (sent && !ping.answered && us < PING_MS * 1000) {
+        sleep_us(500);
+        us = absolute_time_diff_us(from, get_absolute_time());
+    }
+    if (pcb) {
+        cyw43_arch_lwip_begin();
+        raw_remove(pcb);
+        cyw43_arch_lwip_end();
+    }
+    if (!sent)
+        return PLAT_EIO;
+    return ping.answered ? (int)(us / 1000) : PLAT_ETIMEDOUT;
+}
+
+unsigned plat_millis(void)
+{
+    return to_ms_since_boot(get_absolute_time());
+}
+
+void plat_sleep(unsigned ms)
+{
+    sleep_ms(ms);
+}
+
+/* ---- keys ---- */
+
 static int read_byte(int timeout_ms)
 {
     int c;
-    do
+    do {
         c = getchar_timeout_us(timeout_ms < 0 ? 100000u : (uint32_t)timeout_ms * 1000u);
-    while (c < 0 && timeout_ms < 0);
+        if (c < 0 && timeout_ms < 0)
+            net_tick();
+    } while (c < 0 && timeout_ms < 0);
     return c < 0 ? -1 : c;
 }
 
@@ -151,6 +328,7 @@ void plat_screen_size(int *rows, int *cols)
 int main(void)
 {
     plat_init(NULL);
+    net_boot();
     for (;;)
         shell_run();
 }

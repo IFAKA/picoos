@@ -7,12 +7,13 @@ SCREEN = "build/sim/screen.png"
 CTRL_S, CTRL_Q = "\x13", "\x11"
 
 
-def run(flash, keys, cut=None):
+def run(flash, keys, cut=None, **env):
     """Boots the simulated Pico on this flash and types keys. Returns (status, output, ops, ppm)."""
     with tempfile.TemporaryDirectory() as tmp:
         ppm = os.path.join(tmp, "s.ppm")
         p = subprocess.run([SIM, flash, ppm] + (["--cut", str(cut)] if cut else []),
-                           input=keys.encode(), capture_output=True, timeout=30)
+                           input=keys.encode(), capture_output=True, timeout=30,
+                           env={**os.environ, **env})
         assert p.returncode in (0, 9) and (p.returncode == 9) == bool(cut), (p.returncode, p.stderr[-2000:])
         image = open(ppm, "rb").read() if p.returncode == 0 else b""
         ops = re.search(rb"ops (\d+)", p.stderr)
@@ -69,6 +70,30 @@ def test_screen(flash):
     png(editor, SCREEN.replace("screen", "editor"))
     wide = run(flash, "clear\recho " + "".join(chr(c) for c in range(33, 127) if chr(c) not in "'\"\\>") + "\r")[3]
     png(wide, SCREEN.replace("screen", "font"))
+
+
+def test_wifi(flash):
+    net = {"SIM_WIFI": "my home:secret-pass-1"}
+    out = run(flash, 'wifi\rping mac\rwifi "my home"\rwrong-pass\rwifi nope\rsecret-pass-1\rwifi\r', **net)[1]
+    for text in ("no saved network", "not connected (see wifi)", "wrong password, not saved",
+                 "network not found, not saved"):
+        assert text in out, (text, out)
+    assert "wrong-pass" not in out and "secret-pass-1" not in out
+    out = run(flash, 'wifi "my home"\rsecret-pasX\x7fs-1\rwifi\rping mac\rping nowhere\rping dead\r', **net)[1]
+    for text in ("connected, ip 10.0.0.7", "my home: connected, ip 10.0.0.7", "mac (10.0.0.1): answer in 3 ms",
+                 "nowhere: unknown host", "dead (10.0.0.1): no answer in 5 s"):
+        assert text in out, (text, out)
+    assert "secret" not in out
+    assert b"secret-pass-1" in open(flash, "rb").read()[-4096:]
+    # a new boot joins by itself; a failed try keeps the saved network
+    out = run(flash, "wifi\rwifi other\r\rwifi\rls\r", **net)[1]
+    assert out.count("my home: connected") >= 2 and "secret" not in out, out
+    # not in range at boot: the shell works, and it joins when it appears
+    out = run(flash, "wifi\r" + "echo waiting\r" * 3 + "wifi\r", SIM_WIFI_FROM="20000", **net)[1]
+    assert out.index("my home: network not found") < out.index("my home: connected"), out
+    assert "network forgotten" in run(flash, "wifi off\r", **net)[1]
+    assert "no saved network" in run(flash, "wifi\r", **net)[1]
+    assert b"secret-pass-1" not in open(flash, "rb").read()
 
 
 def test_power_loss(flash):

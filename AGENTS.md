@@ -4,7 +4,8 @@ editor. No window manager. Runs in a macOS terminal and on the Pico 2 W with a 2
 
 Run: `make run` (files live in `./disk`, or `./picoos --root DIR`). Check: `make check` (< 20 s).
 Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). Keys from the Mac: `./kbd.py` (Ctrl-] quits).
-Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight. No Wi-Fi yet.
+Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
+Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 `src/plat_pico.c` the only one with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
@@ -15,6 +16,7 @@ Pico files: 1 MB of flash at 2 MB, two 512 KB snapshots used in turn (sequence +
 power loss during a change leaves the old files. Limits: 524,032 bytes for data + 12 bytes + path per entry; one
 file written at a time; every change rewrites all data (more data = slower saves, more flash wear). Flashing a new
 program keeps the files.
+The saved Wi-Fi name + password are plain bytes in their own 4 KB sector at 3 MB (no command shows them).
 No heap and no host headers elsewhere, buffers are static, stack frames stay under 1 KB.
 
 ## Perf plan
@@ -29,4 +31,14 @@ Largest buffer: the 64 KB editor file buffer.
 - [ ] 3 Telegram, then Teams
 - [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off
-- [ ] keyboard plugged into the Pico, Wi-Fi
+- [ ] keyboard plugged into the Pico
+
+Standalone computer (goal: sell the Mac):
+- [ ] 1 Wi-Fi (code builds, Mac sim passes; not yet run on the board)
+- [ ] 2 SSH client (test against the Mac)
+- [ ] 3 80-column font + full-screen program support
+- [ ] 4 cloud server
+- [ ] 5 Bluetooth keyboard
+- [ ] 6 battery
+- [ ] 7 OS updates over Wi-Fi
+- [ ] 8 one week without the Mac

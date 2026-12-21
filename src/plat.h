@@ -19,7 +19,8 @@ enum {
 enum {
     PLAT_OK = 0, PLAT_ENOENT = -1, PLAT_EEXIST = -2, PLAT_ENOTDIR = -3,
     PLAT_EISDIR = -4, PLAT_ENOTEMPTY = -5, PLAT_EACCES = -6, PLAT_ENOSPC = -7,
-    PLAT_ENAMETOOLONG = -8, PLAT_ELINK = -9, PLAT_EINVAL = -10, PLAT_EIO = -11
+    PLAT_ENAMETOOLONG = -8, PLAT_ELINK = -9, PLAT_EINVAL = -10, PLAT_EIO = -11,
+    PLAT_ENODEV = -12, PLAT_ETIMEDOUT = -13
 };
 
 enum { PLAT_FILE, PLAT_DIR, PLAT_OTHER };
@@ -48,5 +49,25 @@ int plat_list(const char *path, plat_list_fn fn, void *ctx);
 int plat_remove(const char *path);                  /* file or empty directory */
 int plat_mkdir(const char *path);
 int plat_rename(const char *from, const char *to);  /* replaces a file atomically */
+
+/* Wi-Fi, as a station. A machine without a radio returns PLAT_ENODEV. */
+enum {
+    PLAT_WIFI_OFF, PLAT_WIFI_JOINING, PLAT_WIFI_UP, /* up: has an IP address */
+    PLAT_WIFI_NONET, PLAT_WIFI_BADAUTH, PLAT_WIFI_FAILED
+};
+int plat_wifi_join(const char *ssid, const char *pass); /* starts, does not wait; "" = open */
+int plat_wifi_state(void);                              /* PLAT_WIFI_*, or PLAT_ENODEV */
+void plat_wifi_leave(void);
+void plat_wifi_ip(char ip[16]);
+/* One echo request. Returns milliseconds and the address, PLAT_ENOENT for an
+ * unknown name, PLAT_ETIMEDOUT for no answer. */
+int plat_ping(const char *host, char ip[16]);
+unsigned plat_millis(void);
+void plat_sleep(unsigned ms);
+
+/* One small record (up to 240 bytes) kept across power-off, outside the files,
+ * so no command can show it. Saving 0 bytes forgets it. */
+int plat_net_save(const void *buf, size_t n);
+int plat_net_load(void *buf, size_t n); /* PLAT_OK only for a whole record of n bytes */
 
 #endif

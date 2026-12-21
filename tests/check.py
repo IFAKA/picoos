@@ -123,6 +123,12 @@ def test_commands(sh, root, out):
     assert "\x1b[2J" in sh.cmd("clear")
 
 
+def test_no_radio(sh, root, out):
+    assert sh.cmd("wifi") == "wifi: needs the Pico"
+    assert sh.cmd("wifi home") == "wifi: needs the Pico"
+    assert sh.cmd("ping example.com") == "ping: needs the Pico"
+
+
 def test_errors(sh, root, out):
     for line, message in [
         ("nope", "unknown command"), ("cat missing", "no such file"),
@@ -242,7 +248,7 @@ def test_disk_full_keeps_data(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

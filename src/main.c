@@ -19,6 +19,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "picoos: cannot open root %s: %s\n", root, fs_error(r));
         return 1;
     }
+    net_boot();
     shell_run();
     plat_shutdown();
     return 0;
