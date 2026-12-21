@@ -9,7 +9,7 @@ Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `ne
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
-Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages), `yt "LINK"` plays a link; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
+Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
 (144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (`video/`) is
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Flash from 1 MB to 2 MB holds
 only the link to play (its last 4 KB).

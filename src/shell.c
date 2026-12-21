@@ -513,33 +513,38 @@ static void cmd_ssh(void)
     ssh_cmd(sh.argc, sh.argv);
 }
 
+/* Asks for search words (Esc cancels). On success they are in yt.query. */
+static int ask_query(void)
+{
+    size_t len = 0;
+    term_puts("\x1b[H\x1b[2Jsearch YouTube: ");
+    for (;;) {
+        int c = term_key();
+        if (c == '\r' || c == '\n')
+            break;
+        if ((c == 127 || c == 8) && len) {
+            len--;
+            term_puts("\b \b");
+        } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.query) {
+            yt.list[len++] = (char)c;
+            term_putc((char)c);
+        } else if (c == 27) {
+            return 0;
+        }
+    }
+    yt.list[len] = '\0';
+    if (!len)
+        return 0;
+    memcpy(yt.query, yt.list, len + 1);
+    return 1;
+}
+
 /* yt WORDS: the computer searches YouTube, a number picks the video. Returns the link in url, or 0. */
 static int pick_video(int *page_at, char *url, size_t n)
 {
     const char *query = yt.query;
-    if (!*query) {
-        size_t len = 0;
-        term_puts("search: ");
-        for (;;) {
-            int c = term_key();
-            if (c == '\r' || c == '\n')
-                break;
-            if ((c == 127 || c == 8) && len) {
-                len--;
-                term_puts("\b \b");
-            } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.query) {
-                yt.query[len++] = (char)c;
-                term_putc((char)c);
-            } else if (c == 27) {
-                term_putc('\n');
-                return 0;
-            }
-        }
-        yt.query[len] = '\0';
-        term_putc('\n');
-        if (!len)
-            return 0;
-    }
+    if (!*query && !ask_query())
+        return 0;
     for (int page = *page_at;;) {
         *page_at = page;
         term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
@@ -573,7 +578,7 @@ static int pick_video(int *page_at, char *url, size_t n)
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts("\n1-8 play   n next page   p back   q quit\n");
+        term_puts("\n1-8 play  n next  p back  / new search  q quit\n");
         for (;;) {
             int c = term_key();
             if (c >= '1' && c < '1' + found && c <= '8') {
@@ -582,6 +587,11 @@ static int pick_video(int *page_at, char *url, size_t n)
             }
             if (c == 'q' || c == 27)
                 return 0;
+            if (c == '/') {
+                if (ask_query())
+                    page = 0;
+                break;
+            }
             if (c == 'n' && page < 8) {
                 page++;
                 break;

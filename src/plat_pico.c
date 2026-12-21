@@ -562,7 +562,7 @@ int plat_search(const char *query, int page, char *out, size_t n)
 {
     while (getchar_timeout_us(0) >= 0)
         ;
-    stdio_put_string("\033]7777;find;", 13, false, false);
+    stdio_put_string("\033]7777;find;", 12, false, false);
     char pg = (char)('0' + page);
     stdio_put_string(&pg, 1, false, false);
     stdio_put_string(";", 1, false, false);
