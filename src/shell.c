@@ -646,6 +646,8 @@ static void cmd_yt(void)
         term_puts("yt: needs the Pico\n");
         return;
     }
+    for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
+        plat_sleep(100);
     if (plat_wifi_state() != PLAT_WIFI_UP) {
         term_puts("yt: not connected (see wifi)\n");
         return;
