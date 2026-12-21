@@ -564,21 +564,17 @@ int plat_video(const char *url)
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
     if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
         return PLAT_ENOENT;
-    if (url) {
-        memset(note, 0, sizeof note);
-        memcpy(note, "URL1", 4);
-        if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
-            return PLAT_ETIMEDOUT;
-        flash_op op = { URL_AT, NULL };
-        if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
+    memset(note, 0, sizeof note);
+    memcpy(note, "URL1", 4);
+    if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
+        return PLAT_ETIMEDOUT;
+    flash_op op = { URL_AT, NULL };
+    if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
+        return PLAT_EIO;
+    for (uint32_t i = 0; i < sizeof note; i += FFS_PAGE) {
+        flash_op page = { URL_AT + i, note + i };
+        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
             return PLAT_EIO;
-        for (uint32_t i = 0; i < sizeof note; i += FFS_PAGE) {
-            flash_op page = { URL_AT + i, note + i };
-            if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
-                return PLAT_EIO;
-        }
-    } else if (memcmp((const void *)(XIP_BASE + VIDEO_AT), "VID1", 4)) {
-        return PLAT_EINVAL;
     }
     watchdog_hw->scratch[0] = PLAY_MAGIC;
     watchdog_reboot(0, 0, 200);

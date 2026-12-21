@@ -1,0 +1,137 @@
+/* Pico only: join Wi-Fi and stream the video named at URL_AT over HTTPS into a small ring, while it plays.
+ * Core 0 owns the network (stream_open, stream_poll); core 1 takes the bytes with stream_get. Nothing is stored. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include "pico/stdlib.h"
+#include "pico/cyw43_arch.h"
+#include "hardware/flash.h"
+#include "hardware/sync.h"
+#include "lwip/dns.h"
+#include "lwip/altcp_tls.h"
+#include "mbedtls/ssl.h"
+#include "store.h"
+#include "root_ca.h"
+
+#define RING 24576u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
+_Static_assert(RING>=TCP_WND,"ring smaller than the TCP window");
+static unsigned char ring[RING]; static volatile unsigned rd,wr; static unsigned acked;
+static volatile int over; /* no more bytes will come */
+static struct altcp_pcb *pcb; static struct altcp_tls_config *cfg; static ip_addr_t ip; static int found;
+static char url[3500],host[128]; static const char *path;
+static char head[2048]; static unsigned hlen; static int body,tries;
+static unsigned got,total; static absolute_time_t heard;
+
+static void end(const char *why){ /* leave the reason on screen, then back to picoos */
+    lcd_bar(1,1,0xF800);
+    for(int i=0;i<8;i++){printf("video failed: %s\n",why); sleep_ms(1000); check_quit();}
+    back_to_os();
+}
+static void drop(void){
+    if(!pcb)return;
+    altcp_recv(pcb,NULL); altcp_err(pcb,NULL);
+    if(altcp_close(pcb))altcp_abort(pcb);
+    pcb=NULL;
+}
+static unsigned header(const char *name){ /* a number from the answer's headers, 0 if not there */
+    size_t n=strlen(name);
+    for(const char *p=head;(p=strchr(p,'\n'));) if(!strncasecmp(++p,name,n))return strtoul(p+n,NULL,10);
+    return 0;
+}
+static err_t received(void *a,struct altcp_pcb *c,struct pbuf *p,err_t e){
+    if(!p){altcp_recv(c,NULL); altcp_err(c,NULL); pcb=NULL; if(altcp_close(c)){altcp_abort(c); return ERR_ABRT;} return ERR_OK;}
+    if(body&&p->tot_len>RING-(wr-rd))return ERR_MEM;
+    heard=get_absolute_time(); unsigned skipped=0;
+    for(struct pbuf *q=p;q;q=q->next){
+        const unsigned char *s=q->payload;
+        for(unsigned i=0;i<q->len;i++){
+            if(body){ring[wr%RING]=s[i]; __dmb(); wr++; got++; continue;}
+            if(hlen>=sizeof head-1)end("answer too long");
+            head[hlen++]=s[i]; skipped++;
+            if(hlen<4||memcmp(head+hlen-4,"\r\n\r\n",4))continue;
+            head[hlen]=0; printf("%.*s\n",(int)strcspn(head,"\r"),head);
+            if(hlen<12||memcmp(head+9,"20",2)||(got&&head[11]!='6'))end("server said no");
+            unsigned len=header("Content-Length:"); if(!len)end("no length");
+            total=got+len; body=1;
+        }
+    }
+    if(skipped)altcp_recved(c,skipped);
+    pbuf_free(p); __sev(); return ERR_OK;
+}
+static err_t connected(void *a,struct altcp_pcb *c,err_t e){
+    char *req=malloc(4096); if(!req)end("memory");
+    int n=snprintf(req,4096,"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: pico\r\nRange: bytes=%u-\r\nConnection: close\r\n\r\n",path,host,got);
+    int bad=n>=4096||altcp_write(c,req,n,TCP_WRITE_FLAG_COPY)||altcp_output(c);
+    free(req); if(bad)end("send");
+    return ERR_OK;
+}
+static void broken(void *a,err_t e){pcb=NULL; printf("connection error %d\n",e);}
+static void resolved(const char *n,const ip_addr_t *i,void *a){if(i){ip=*i; found=1;}else found=-1;}
+static void start(void){ /* ask for everything from byte `got` on */
+    hlen=0; body=0; acked=wr; heard=get_absolute_time();
+    if(!(pcb=altcp_tls_new(cfg,IPADDR_TYPE_V4)))end("TLS setup");
+    mbedtls_ssl_set_hostname(altcp_tls_context(pcb),host);
+    altcp_recv(pcb,received); altcp_err(pcb,broken);
+    if(altcp_connect(pcb,&ip,443,connected))end("connect");
+}
+void stream_poll(void){
+    cyw43_arch_poll();
+    int n=(int)(rd-acked); /* negative: still reading what an earlier connection brought */
+    if(n>0){if(pcb)altcp_recved(pcb,n); acked+=n;}
+    if(over)return;
+    if(body&&got>=total){over=1; drop(); __sev(); return;}
+    if(pcb&&absolute_time_diff_us(heard,get_absolute_time())<15000000)return;
+    static unsigned from; /* five tries in a row that bring nothing: give up */
+    if(got>from)tries=0;
+    from=got;
+    if(++tries>5)end("connection lost");
+    printf("connecting again at %u KB\n",got/1024);
+    drop(); start();
+}
+int stream_get(void *dst,unsigned n){ /* core 1; 0 = the video ended */
+    unsigned char *d=dst;
+    while(n){
+        unsigned have=wr-rd;
+        if(!have){ if(over&&wr==rd)return 0; __wfe(); continue; }
+        __dmb();
+        unsigned k=have<n?have:n;
+        for(unsigned i=0;i<k;i++)d[i]=ring[(rd+i)%RING];
+        __dmb(); rd+=k; d+=k; n-=k;
+    }
+    return 1;
+}
+void stream_open(void){
+    const char *saved=(const char*)IN_FLASH(URL_AT)+4;
+    const unsigned char *net=IN_FLASH(NET_AT_OFF);
+    char ssid[33]={0},pass[65]={0};
+    uint32_t magic; memcpy(&magic,net,4);
+    if(magic!=0x3154454e)end("no Wi-Fi saved by picoos");
+    memcpy(ssid,net+12,32); memcpy(pass,net+12+33,64);
+    if(memcmp(IN_FLASH(URL_AT),"URL1",4)||strnlen(saved,sizeof url)>=sizeof url)end("no address");
+    strcpy(url,saved);
+    uint32_t irq=save_and_disable_interrupts(); flash_range_erase(URL_AT,FLASH_SECTOR_SIZE); restore_interrupts(irq); /* one try per `yt` */
+    const char *slash=memcmp(url,"https://",8)?NULL:strchr(url+8,'/');
+    if(!slash||slash-url-8>=sizeof host)end("bad address");
+    memcpy(host,url+8,slash-url-8); path=slash;
+
+    lcd_bar(0,1,0);
+    if(cyw43_arch_init())end("radio");
+    cyw43_arch_enable_sta_mode();
+    printf("joining %s\n",ssid);
+    if(cyw43_arch_wifi_connect_timeout_ms(ssid,pass[0]?pass:NULL,pass[0]?CYW43_AUTH_WPA2_MIXED_PSK:CYW43_AUTH_OPEN,30000))end("Wi-Fi");
+    cyw43_wifi_pm(&cyw43_state,CYW43_NONE_PM);
+
+    err_t e=dns_gethostbyname(host,&ip,resolved,NULL);
+    if(e==ERR_OK)found=1; else if(e!=ERR_INPROGRESS)end("name lookup");
+    absolute_time_t limit=make_timeout_time_ms(15000);
+    while(found!=1){cyw43_arch_poll(); if(found<0||time_reached(limit))end("name lookup");}
+
+    cfg=altcp_tls_create_config_client((const u8_t*)root_ca,sizeof root_ca);
+    if(!cfg)end("TLS setup");
+    start();
+    while(!body){stream_poll(); check_quit();} /* the handshake needs the most memory: do it before the decoder */
+}
+
+#include "mbedtls/platform_time.h"
+mbedtls_ms_time_t mbedtls_ms_time(void){return to_ms_since_boot(get_absolute_time());} /* only used to age sessions */

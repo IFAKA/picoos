@@ -1,12 +1,12 @@
 /* Flash layout. picoos keeps its files from 2 MB up, and the Wi-Fi name and password at 3 MB. */
-#define VIDEO_AT 0x100000u   /* "VID1", length, then at +4096 the H.264 stream */
-#define VIDEO_END 0x1FF000u
 #define URL_AT 0x1FF000u     /* "URL1" + address: fetch this on the next start (written by picoos) */
 #define NET_AT_OFF 0x300000u /* written by picoos */
 #define PLAYER_AT 0x310000u   /* this player; picoos jumps to it */
 #define PLAY_MAGIC 0x79743d31u /* in watchdog scratch 0: start the player, not picoos */
 #define IN_FLASH(off) ((const unsigned char *)(XIP_BASE+(off)))
-void download(void);
+void stream_open(void);          /* core 0: join, ask for the video, return at its first byte */
+void stream_poll(void);          /* core 0: keep the network moving */
+int stream_get(void *,unsigned); /* core 1: 0 = the video ended */
 void back_to_os(void);  /* restart into picoos */
 void check_quit(void);  /* back_to_os() if q was typed */
 void lcd_bar(int done,int total,int colour);

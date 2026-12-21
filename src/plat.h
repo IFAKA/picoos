@@ -73,7 +73,7 @@ void plat_tcp_close(void);
 int plat_random(void *p, size_t n);
 int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
-/* Plays a video from its https:// link, or the saved one again (NULL). Starts
+/* Plays a video from its https:// link. Starts
  * the video player in place of the OS, so it returns only on failure. */
 int plat_video(const char *url);
 

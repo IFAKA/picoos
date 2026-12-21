@@ -9,10 +9,10 @@ Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `ne
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
-Video: `yt "LINK"` (q stops; `yt again` replays), typed through `picoos`. The Pico itself downloads and plays it
-(144p H.264, first ~2 min, no sound); the Mac only turns the link into the video's address. The player (`video/`) is
-a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Video storage:
-1 MB of flash at 1 MB.
+Video: `yt "LINK"` (q stops), typed through `picoos`. The Pico itself downloads and plays it
+(144p H.264, whole video, no sound) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (`video/`) is
+a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Flash from 1 MB to 2 MB holds
+only the link to play (its last 4 KB).
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are

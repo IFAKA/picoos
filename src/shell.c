@@ -245,7 +245,7 @@ static void cmd_help(void)
               "mem                  static RAM used by the OS\n"
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
-              "yt LINK|again        play a video (q stops)\n"
+              "yt LINK              play a video (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "exit                 leave\n");
 }
@@ -511,25 +511,22 @@ static void cmd_ssh(void)
 static void cmd_yt(void)
 {
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
-    int again = !strcmp(url, "again");
-    if (!again && strncmp(url, "https://", 8)) {
-        term_puts("yt: needs one https:// link (in quotes), or again\n");
+    if (strncmp(url, "https://", 8)) {
+        term_puts("yt: needs one https:// link (in quotes)\n");
         return;
     }
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts("yt: needs the Pico\n");
         return;
     }
-    if (!again && plat_wifi_state() != PLAT_WIFI_UP) {
+    if (plat_wifi_state() != PLAT_WIFI_UP) {
         term_puts("yt: not connected (see wifi)\n");
         return;
     }
-    if (!again)
-        term_puts("yt: asking the Mac for the video (q stops)\n");
+    term_puts("yt: asking the Mac for the video (q stops)\n");
     term_flush();
-    switch (plat_video(again ? NULL : url)) { /* returns only when it cannot start */
+    switch (plat_video(url)) { /* returns only when it cannot start */
     case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
-    case PLAT_EINVAL: term_puts("yt: no video saved yet\n"); break;
     case PLAT_ETIMEDOUT: term_puts("yt: no address from the Mac (use the picoos command)\n"); break;
     default: term_puts("yt: could not start\n");
     }

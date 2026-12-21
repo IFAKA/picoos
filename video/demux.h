@@ -2,6 +2,7 @@
  * The includer gives: int get(void *,unsigned) (0 = stream ended) and int put(const void *,unsigned) (0 = full)
  * and void keep(void) (everything put so far is complete). */
 static const unsigned char start4[4]={0,0,0,1};
+static unsigned frame_us=33333,timescale,timed; /* how long each picture is shown */
 static unsigned be32(const unsigned char *p){return (unsigned)p[0]<<24|p[1]<<16|p[2]<<8|p[3];}
 static int skip(unsigned n){unsigned char t[512]; while(n){unsigned k=n<sizeof t?n:sizeof t; if(!get(t,k))return 0; n-=k;} return 1;}
 static int put_sets(const unsigned char *p,const unsigned char *end){ /* p: the avcC box body */
@@ -13,6 +14,18 @@ static int put_sets(const unsigned char *p,const unsigned char *end){ /* p: the 
     }
     keep(); return 1;
 }
+static const unsigned char *box(const unsigned char *m,unsigned size,const char *name){ /* the body of the first box of that name */
+    for(unsigned i=4;i+28<size;i++) if(!memcmp(m+i,name,4))return m+i+4;
+    return 0;
+}
+static void duration(unsigned units){ if(timescale&&units){unsigned long long us=units*1000000ull/timescale; if(us>=8000&&us<=200000)frame_us=us,timed=1;} }
+static void timing(const unsigned char *m,unsigned size){ /* m: a moov or moof box body */
+    const unsigned char *p;
+    if((p=box(m,size,"mdhd")))timescale=be32(p+(p[0]?20:12));
+    if((p=box(m,size,"trex")))duration(be32(p+12));
+    if((p=box(m,size,"tfhd"))){unsigned f=be32(p)&0xFFFFFF; if(f&8)duration(be32(p+8+(f&1?8:0)+(f&2?4:0)));}
+    if((p=box(m,size,"trun"))){unsigned f=be32(p)&0xFFFFFF; if(f&0x100)duration(be32(p+8+(f&1?4:0)+(f&4?4:0)));}
+}
 static void demux(void){
     unsigned char h[8],t[512];
     while(get(h,8)){
@@ -21,7 +34,11 @@ static void demux(void){
             if(size>65536)return;
             unsigned char *m=malloc(size); if(!m||!get(m,size))return;
             for(unsigned i=4;i+4<size;i++) if(!memcmp(m+i,"avcC",4)){ if((m[i+8]&3)!=3||!put_sets(m+i+4,m+size))return; break; }
-            free(m);
+            timing(m,size); free(m);
+        }else if(!memcmp(h+4,"moof",4)&&!timed&&size<=8192){
+            unsigned char *m=malloc(size); if(!m){if(!skip(size))return; continue;}
+            if(!get(m,size))return;
+            timing(m,size); free(m);
         }else if(!memcmp(h+4,"mdat",4)){
             while(size>=4){
                 if(!get(t,4))return;
