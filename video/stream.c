@@ -15,7 +15,11 @@
 #include "root_ca.h"
 static char url[3500],host[128]; static const char *path; /* the address: first the video's page, then where its bytes are */
 #define YTP_BUF url
+#include "ythttp.h"
+#include "ytjson.h"
 #include "ytplayer.h"
+#include "ytsearch.h"
+#include "hardware/watchdog.h"
 
 #define RING 24576u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
 _Static_assert(RING>=TCP_WND,"ring smaller than the TCP window");
@@ -24,7 +28,9 @@ static volatile int over; /* no more bytes will come */
 volatile int want; /* core 0 asks core 1 to stop reading: a jump is coming */
 static struct altcp_pcb *pcb; static struct altcp_tls_config *cfg; static ip_addr_t ip; static int found;
 _Static_assert(sizeof url==YTP_URL,"url buffer");
-static int resolving,yres; static char vid[12]; /* asking /player for the address of video vid; yres: 1 got it, -1 failed */
+static char searchrows[1200]; /* the list: as long as picoos keeps it */
+static int resolving,yres; /* 1 asking /player for the address of video vid, 2 asking /search for query; yres: 1 got it, -1 failed */
+static char vid[12],query[100]; static int qpage;
 static char head[1536]; static unsigned hlen; static int body,tries;
 static unsigned got,total; static absolute_time_t heard;
 
@@ -47,7 +53,7 @@ static unsigned header(const char *name){ /* a number from the answer's headers,
 static err_t received(void *a,struct altcp_pcb *c,struct pbuf *p,err_t e){
     if(!p){altcp_recv(c,NULL); altcp_err(c,NULL); pcb=NULL; if(altcp_close(c)){altcp_abort(c); return ERR_ABRT;} return ERR_OK;}
     if(resolving){
-        for(struct pbuf *q=p;q&&!yres;q=q->next) yres=ytp_feed(q->payload,q->len);
+        for(struct pbuf *q=p;q&&!yres;q=q->next) yres=resolving==1?ytp_feed(q->payload,q->len):yts_feed(q->payload,q->len);
         altcp_recved(c,p->tot_len); pbuf_free(p); heard=get_absolute_time(); return ERR_OK;
     }
     if(body&&p->tot_len>RING-(wr-rd))return ERR_MEM;
@@ -70,7 +76,7 @@ static err_t received(void *a,struct altcp_pcb *c,struct pbuf *p,err_t e){
 }
 static err_t connected(void *a,struct altcp_pcb *c,err_t e){
     char *req=malloc(4096); if(!req)end("memory");
-    int n=resolving?ytp_request(req,4096,vid):snprintf(req,4096,"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: pico\r\nRange: bytes=%u-\r\nConnection: close\r\n\r\n",path,host,got);
+    int n=resolving==1?ytp_request(req,4096,vid):resolving==2?yts_request(req,4096,query):snprintf(req,4096,"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: pico\r\nRange: bytes=%u-\r\nConnection: close\r\n\r\n",path,host,got);
     int bad=n<=0||n>=4096||altcp_write(c,req,n,TCP_WRITE_FLAG_COPY)||altcp_output(c);
     free(req); if(bad)end("send");
     return ERR_OK;
@@ -127,14 +133,29 @@ static void lookup(void){ /* the address of host */
     absolute_time_t limit=make_timeout_time_ms(15000);
     while(found!=1){cyw43_arch_poll(); if(found<0||time_reached(limit))end("name lookup");}
 }
-static void resolve(void){ /* ask /player for the url of the video; it replaces url, then host and path point into it */
-    status("ASKING YOUTUBE"); ytp_reset(); start();
+static void save_list(void){ /* what picoos shows again: "RET2", the page digit, the words, then the rows one page on */
+    static unsigned char head[FLASH_PAGE_SIZE]; static unsigned char rows[2*FLASH_PAGE_SIZE*4];
+    unsigned ll=strlen(ys.out); if(ll>=sizeof rows)end("list too long");
+    memset(head,0,sizeof head); memcpy(head,"RET2",4); head[4]='0'+qpage; strcpy((char*)head+5,query);
+    memset(rows,0xFF,sizeof rows); memcpy(rows,ys.out,ll+1);
+    uint32_t irq=save_and_disable_interrupts();
+    flash_range_erase(RET_AT,FLASH_SECTOR_SIZE);
+    flash_range_program(RET_AT,head,sizeof head);
+    flash_range_program(RET_AT+FLASH_PAGE_SIZE,rows,(ll/FLASH_PAGE_SIZE+1)*FLASH_PAGE_SIZE);
+    restore_interrupts(irq);
+}
+static void resolve(void){ /* ask /player for the url of the video (it replaces url, then host and path point into it), or /search for a page of the list */
+    status(resolving==1?"ASKING YOUTUBE":"SEARCHING"); if(resolving==1)ytp_reset(); start();
     absolute_time_t limit=make_timeout_time_ms(30000);
     while(!yres){
         cyw43_arch_poll(); check_quit();
         if(!pcb||time_reached(limit))break;
     }
     drop();
+    if(resolving==2){ /* the page full, or the answer over: whatever rows came are the page. None: an empty list says "nothing more" */
+        if(yres<0&&!ys.lines&&!qpage)end("nothing found");
+        yts_finish(); save_list(); watchdog_hw->scratch[1]=RET_MAGIC; back_to_os();
+    }
     if(yres!=1)end(yres<0?"YouTube said no":"no answer from YouTube");
     resolving=0; split(); printf("address found\n");
 }
@@ -145,14 +166,19 @@ void stream_open(void){
     uint32_t magic; memcpy(&magic,net,4);
     if(magic!=0x3154454e)end("no Wi-Fi saved by picoos");
     memcpy(ssid,net+12,32); memcpy(pass,net+12+33,64);
-    if(memcmp(IN_FLASH(URL_AT),"URL1",4)||strnlen(saved,sizeof url)>=sizeof url)end("no address");
-    strcpy(url,saved);
+    int searching=!memcmp(IN_FLASH(URL_AT),"SRC1",4);
+    if(searching){ /* "SRC1", the page digit, the words */
+        if(strnlen(saved+1,sizeof query)>=sizeof query)end("no words");
+        qpage=saved[0]-'0'; strcpy(query,saved+1); url[0]=0;
+    }else if(memcmp(IN_FLASH(URL_AT),"URL1",4)||strnlen(saved,sizeof url)>=sizeof url)end("no address");
+    else strcpy(url,saved);
     uint32_t irq=save_and_disable_interrupts(); flash_range_erase(URL_AT,FLASH_SECTOR_SIZE); restore_interrupts(irq); /* one try per `yt` */
     static const char watch[]="https://www.youtube.com/watch?v="; /* no address yet: ask YouTube for it, here */
-    if(!strncmp(url,watch,sizeof watch-1)){
+    if(searching){resolving=2; strcpy(host,yth_host); path=yts_path;}
+    else if(!strncmp(url,watch,sizeof watch-1)){
         if(strnlen(url+sizeof watch-1,12)<11)end("bad address");
         memcpy(vid,url+sizeof watch-1,11); resolving=1;
-        strcpy(host,ytp_host); path=ytp_path;
+        strcpy(host,yth_host); path=ytp_path;
     }else split();
     lcd_bar(0,1,0); status("JOINING WI-FI");
     if(cyw43_arch_init())end("radio");
@@ -164,7 +190,7 @@ void stream_open(void){
     cfg=altcp_tls_create_config_client((const u8_t*)root_ca,sizeof root_ca);
     if(!cfg)end("TLS setup");
     lookup();
-    if(resolving){resolve(); status("FINDING VIDEO"); lookup();}
+    if(resolving){if(resolving==2)yts_start(searchrows,sizeof searchrows,qpage); resolve(); status("FINDING VIDEO"); lookup();}
     start();
     status("LOADING VIDEO");
     while(!body){stream_poll(); check_quit();} /* the handshake needs the most memory: do it before the decoder */

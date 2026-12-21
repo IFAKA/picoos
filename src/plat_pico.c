@@ -558,34 +558,37 @@ static int ask_computer(const char *url, char *to, size_t n)
     return 0;
 }
 
+/* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words; it saves the list and comes back. */
+static int put_note(const uint8_t *note)
+{
+    flash_op op = { URL_AT, NULL };
+    if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
+        return PLAT_EIO;
+    for (uint32_t i = 0; i < FFS_SECTOR; i += FFS_PAGE) {
+        flash_op page = { URL_AT + i, note + i };
+        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
+            return PLAT_EIO;
+    }
+    return PLAT_OK;
+}
+
 int plat_search(const char *query, int page, char *out, size_t n)
 {
-    while (getchar_timeout_us(0) >= 0)
-        ;
-    stdio_put_string("\033]7777;find;", 12, false, false);
-    char pg = (char)('0' + page);
-    stdio_put_string(&pg, 1, false, false);
-    stdio_put_string(";", 1, false, false);
-    stdio_put_string(query, (int)strlen(query), false, false);
-    stdio_put_string("\a", 1, false, false);
-    absolute_time_t until = make_timeout_time_ms(30000);
-    size_t len = 0;
-    int lines = 0;
-    while (!time_reached(until)) {
-        int c = getchar_timeout_us(100000);
-        if (c < 0 || c == '\r')
-            continue;
-        if (len + 2 >= n)
-            return -1;
-        out[len++] = (char)c;
-        if (c != '\n')
-            continue;
-        if (len == 1 || out[len - 2] == '\n') /* an empty line ends the list */
-            break;
-        lines++;
-    }
-    out[len] = '\0';
-    return time_reached(until) ? -1 : lines;
+    static uint8_t note[FFS_SECTOR];
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
+    (void)out; (void)n;
+    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96 || page > 9)
+        return -1;
+    memset(note, 0, sizeof note);
+    memcpy(note, "SRC1", 4);
+    note[4] = (uint8_t)('0' + page);
+    strcpy((char *)note + 5, query);
+    if (put_note(note) != PLAT_OK)
+        return -1;
+    watchdog_hw->scratch[0] = PLAY_MAGIC;
+    watchdog_reboot(0, 0, 200);
+    for (;;)
+        tight_loop_contents();
 }
 
 int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
@@ -616,14 +619,8 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
     else if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
         return PLAT_ETIMEDOUT;
-    flash_op op = { URL_AT, NULL };
-    if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
+    if (put_note(note) != PLAT_OK)
         return PLAT_EIO;
-    for (uint32_t i = 0; i < sizeof note; i += FFS_PAGE) {
-        flash_op page = { URL_AT + i, note + i };
-        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
-            return PLAT_EIO;
-    }
     static uint8_t back[FFS_PAGE]; /* "RET2", page, search words, then the results page: where `b` returns to */
     flash_op gone = { RET_AT, NULL };
     if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
