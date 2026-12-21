@@ -102,14 +102,18 @@ class Sound:
         if where is None:
             return  # still loading: the next report will find it
         drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
-        if (not self.playing or abs(drift) > 0.8) and now - self.moved > 1.5:
-            self.ask("set_property", "time-pos", seconds)  # a jump is heard: only for a big gap
-            self.moved = now
-            drift = 0.0
-        speed = 1.0 - max(-0.05, min(0.05, drift * 0.25))  # a small gap is closed by playing a little slower or faster
-        if abs(speed - self.speed) > 0.005 or (abs(drift) < 0.05 and self.speed != 1.0):
-            self.speed = 1.0 if abs(drift) < 0.05 else speed
-            self.ask("set_property", "speed", self.speed)
+        if not self.playing or abs(drift) > 1.0:
+            if now - self.moved > 1.5:
+                self.ask("set_property", "time-pos", seconds)  # a jump is heard: only to start, or for a big gap
+                self.moved = now
+                self.drift = 0.0
+        else:
+            # reports land on picture frames (+-80 ms of noise) and both clocks are quartz: smooth it, and leave it alone unless it is really off
+            self.drift += (drift - self.drift) * 0.2
+            speed = 1.0 if abs(self.drift) < 0.1 else 0.98 if self.drift > 0.25 else 1.02 if self.drift < -0.25 else self.speed
+            if speed != self.speed:
+                self.speed = speed
+                self.ask("set_property", "speed", speed)
         if not self.playing:
             self.ask("set_property", "pause", False)
             self.playing = True
@@ -131,6 +135,7 @@ class Sound:
 
     playing = told = False
     speed = 1.0
+    drift = 0.0
     heard = moved = 0.0
 
     def stop(self):
