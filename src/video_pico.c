@@ -23,9 +23,9 @@
 #include "os.h"
 #include "pico_lcd.h"
 
-#define RING (200u * 1024) /* yt.py keeps less than this unanswered */
+#define RING (240u * 1024) /* yt.py keeps less than this unanswered */
 #define MAX_FRAME (32u * 1024)
-#define PREFILL_MS 3000 /* stored before the first picture is shown */
+#define PREFILL_MS 4000 /* stored before the first picture is shown */
 #define LATE_MS 100
 #define LEAD_MS 1000 /* from "starting" to the first picture, so the sound can be set up */
 
@@ -43,7 +43,7 @@ static queue_t replies;
 
 static JPEGIMAGE jpeg;
 static int ox, oy, vw, vh, scale;
-static uint16_t strip[8192]; /* holds one decoded block, doubled */
+static uint16_t strip[8192] __attribute__((aligned(4))); /* one decoded block, doubled */
 static uint32_t core1_stack[2048];
 
 static void send(int x, int y, int w, int h, const uint16_t *px)
@@ -88,8 +88,9 @@ static int draw(JPEGDRAW *d)
             memcpy(to, from, (size_t)w * 2);
             continue;
         }
+        uint32_t *two = (uint32_t *)to; /* one store for both copies */
         for (int x = 0; x < w; x++)
-            to[2 * x] = to[2 * x + 1] = from[x];
+            two[x] = from[x] * 0x10001u;
         memcpy(to + 2 * w, to, (size_t)w * 4);
     }
     send(ox + d->x * scale, oy + d->y * scale, w * scale, h * scale, strip);
@@ -144,7 +145,7 @@ static void player(void)
         memcpy(&t, ring + pos + 4, 4);
         if (t == 0) { /* a new video: store some of it first */
             uint32_t from = ms();
-            while (newest < PREFILL_MS && head - tail < RING / 2 && ms() - from < 5000 && !quit)
+            while (newest < PREFILL_MS && head - tail < RING / 4 * 3 && ms() - from < 8000 && !quit)
                 sleep_ms(2);
             reply('R');
             base = ms() + LEAD_MS;

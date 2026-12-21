@@ -4,7 +4,7 @@ gets the video, sends pictures to the Pico over Wi-Fi, plays the sound here."""
 import argparse, collections, os, pathlib, select, socket, struct, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent
-WINDOW = 150 * 1024  # bytes unanswered; the Pico's ring holds 200 KB
+WINDOW = 190 * 1024  # bytes unanswered; the Pico's ring holds 240 KB
 MAX_FRAME = 32 * 1024
 
 
@@ -76,11 +76,12 @@ def main():
                            "-pix_fmt", "yuvj420p", "-q:v", "8", "-f", "mjpeg", "-"], stdout=subprocess.PIPE)
     sound = sound_player(audio) if audio else None
     pending, unanswered = collections.deque(), 0  # (size, seconds into the video)
-    late = size = 0
+    size = 0
+    late = []  # seconds into the video of each picture too late
     zero, gaps = 0.0, []  # when the video's time 0 is due; picture minus sound, seconds
 
     def take(wait):
-        nonlocal unanswered, late, zero
+        nonlocal unanswered, zero
         got = link.replies(wait)
         for reply in got:
             if reply == ord("R"):  # the first picture comes in 1 s: the sound too
@@ -95,7 +96,7 @@ def main():
             if reply == 6:
                 gaps.append(time.monotonic() - zero - at)
             else:
-                late += 1
+                late.append(at)
         return bool(got)
 
     try:
@@ -115,15 +116,17 @@ def main():
         took, shown = time.monotonic() - zero, len(gaps)
         gaps.sort()
         print(f"shown {shown} pictures in {took:.1f} s = {shown / took:.1f} per second, "
-              f"too late {late}, average {size / max(1, shown + late) / 1024:.1f} KB")
+              f"too late {len(late)}, average {size / max(1, shown + len(late)) / 1024:.1f} KB")
         if gaps:
             print(f"picture after sound: usually {gaps[shown // 2] * 1000:.0f} ms, "
                   f"99 of 100 under {gaps[shown * 99 // 100] * 1000:.0f} ms")
         if sound:
             sound.wait()
     except KeyboardInterrupt:
-        print("stopped")
+        print(f"stopped: shown {len(gaps)}, too late {len(late)}")
     finally:
+        if late:
+            print("too late at second:", " ".join(f"{t:.1f}" for t in late))
         ff.kill()
         if sound:
             sound.kill()
