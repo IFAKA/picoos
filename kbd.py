@@ -144,6 +144,7 @@ class Video:
     """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
     This Mac finds that address; the Pico downloads and plays it."""
     ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
+    SND = re.compile(rb"\x1b\]7777;snd;([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
     FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
@@ -163,6 +164,11 @@ class Video:
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
             write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
+        while found := self.SND.search(self.seen):
+            self.seen = self.seen[found.end():]
+            self.stop()
+            if self.LINK.fullmatch(found[1]):
+                self.launch("139/140", found[1].decode(), audio=True)
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -171,13 +177,18 @@ class Video:
                 write_all(port, b"q\n")
                 continue
             # itag 160 is 144p H.264, what the player decodes; 139 or 140 the sound, for this computer;
-            # -4: the Pico uses the same kind of address
-            self.out = tempfile.TemporaryFile()  # more than a pipe holds, and it is read only at the end
-            self.run = subprocess.Popen(
-                ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160,139/140", "-j",
-                 "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=self.out,
-                stderr=subprocess.PIPE, start_new_session=True)
+            self.launch("160,139/140", found[1].decode())
         self.seen = self.seen[-400:]
+
+    def launch(self, formats, link, audio=False):
+        """yt-dlp asks YouTube about the link. -4: the Pico uses the same kind of address."""
+        self.audio = audio
+        self.out = tempfile.TemporaryFile()  # more than a pipe holds, and it is read only at the end
+        self.run = subprocess.Popen(
+            ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", formats, "-j", "--", link],
+            stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.PIPE, start_new_session=True)
+
+    audio = False
 
     @staticmethod
     def search(words, page=0):
@@ -212,6 +223,14 @@ class Video:
         self.out.seek(0)
         out = self.out.read()
         links = [line for line in out.splitlines() if line.startswith(b"{")]  # one per format
+        if self.audio:  # the Pico has the video address already: this is only the sound
+            failed = self.run.returncode or not links
+            self.run = None
+            if failed:
+                print("\r\npicoos: no sound", end="\r\n")
+            else:
+                self.sound.load(links[0])
+            return
         if self.run.returncode or not links:
             why = err.decode(errors="replace").strip().splitlines()
             print("\r\npicoos: no video: %s" % (why[-1] if why else "?"), end="\r\n")

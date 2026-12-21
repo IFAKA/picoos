@@ -616,7 +616,12 @@ int plat_video(const char *url, const char *query, int page, const char *list)
     memcpy(note, "URL1", 4);
     static const char watch[] = "https://www.youtube.com/watch?v=";
     if (!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11)
+    {
         strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
+        stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */
+        stdio_put_string(url, (int)strlen(url), false, false);
+        stdio_put_string("\a", 1, false, false);
+    }
     else if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
         return PLAT_ETIMEDOUT;
     if (put_note(note) != PLAT_OK)
