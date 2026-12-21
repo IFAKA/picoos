@@ -5,7 +5,7 @@ SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c
 HDR = src/os.h src/plat.h src/keys.h
 OBJ = $(SRC:src/%.c=build/%.o)
 
-# TLS for ssh and the video player: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
+# TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
 PICO_MBEDTLS_PATH ?= $(HOME)/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo
 MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util
 MBEDLIB = build/mbed/libmbed.a
@@ -43,12 +43,13 @@ check: picoos build/picoos-asan build/sim/picoos-sim
 	python3 tests/check.py ./picoos build/picoos-asan
 	python3 tests/sim.py build/sim/picoos-sim
 
+YT ?= ../yt # the player: github.com/IFAKA/pico-yt
 PICO_SDK_PATH ?= $(HOME)/pico-sdk
 PICO_TC ?= $(HOME)/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin
 pico:
-	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S video -B build/video -G Ninja \
+	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S $(YT) -B $(YT)/build -G Ninja \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
-	cmake --build build/video
+	cmake --build $(YT)/build
 	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S pico -B build/pico -G Ninja \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico

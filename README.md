@@ -55,13 +55,12 @@ Try the OS without a board: `make run`. Tests: `make check`.
 | Folder | Content |
 |---|---|
 | `src/` | the OS: shell, editor, files, console, network, SSH |
-| `video/` | the player: HTTPS stream, MP4 reader, screen |
-| `video/dec/` | [libavc](https://github.com/ittiam-systems/libavc), Android's H.264 decoder, made smaller ([changes](video/dec/CHANGES.md)) |
+| [pico-yt](https://github.com/IFAKA/pico-yt) (`../yt`) | the player: HTTPS stream, MP4 reader, H.264 decoder, screen. `make pico` builds it from there |
 | `kbd.py` | the computer side: keyboard over USB, video address |
 
 ## License
 
-MIT for this project's own code. `video/dec/` is Apache-2.0 ([license](video/dec/LICENSE), [notice](video/dec/NOTICE)).
+MIT for this project's own code.
 
 Not affiliated with or endorsed by YouTube or Google. Follow YouTube's terms where you live.
 

@@ -43,7 +43,7 @@ def install():
         else:
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
-    subprocess.run(["picotool", "load", "-v", os.path.join(HERE, "build/video/ytplay.elf")], check=True)
+    subprocess.run(["picotool", "load", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../yt/build/ytplay.elf")], check=True)
     subprocess.run(["picotool", "load", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     print("Installed. Now run: picoos")
 

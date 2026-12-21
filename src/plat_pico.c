@@ -28,7 +28,7 @@
 #include "lcd.h"
 #include "os.h"
 #include "pico_lcd.h"
-#include "../video/store.h"
+#include "layout.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
