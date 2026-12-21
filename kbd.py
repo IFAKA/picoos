@@ -159,9 +159,10 @@ class Video:
                 continue
             # itag 160 is 144p H.264, what the player decodes; 139 or 140 the sound, for this computer;
             # -4: the Pico uses the same kind of address
+            self.out = tempfile.TemporaryFile()  # more than a pipe holds, and it is read only at the end
             self.run = subprocess.Popen(
                 ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "160,139/140", "-j",
-                 "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                 "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=self.out,
                 stderr=subprocess.PIPE, start_new_session=True)
         self.seen = self.seen[-400:]
 
@@ -170,7 +171,9 @@ class Video:
         self.sound.tick()
         if not self.run or self.run.poll() is None:
             return
-        out, err = self.run.communicate()
+        err = self.run.communicate()[1]
+        self.out.seek(0)
+        out = self.out.read()
         links = [line for line in out.splitlines() if line.startswith(b"{")]  # one per format
         if self.run.returncode or not links:
             why = err.decode(errors="replace").strip().splitlines()
