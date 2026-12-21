@@ -1,6 +1,6 @@
 /* The video's address without a computer: one POST to YouTube's /player answers 60 KB of JSON with the address of every
  * format. Only the url of one itag is kept. Needs ythttp.h and ytjson.h first. ytp_feed returns 1 once ytp_url has it. */
-#define YTP_URL 3500
+#define YTP_URL 2400
 #define YTP_ITAG 160 /* 144p H.264, what the player decodes */
 #ifndef YTP_BUF
 static char ytp_url_store[YTP_URL];

@@ -21,7 +21,7 @@ static char url[3500],host[128]; static const char *path; /* the address: first 
 #include "ytsearch.h"
 #include "hardware/watchdog.h"
 
-#define RING 16384u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
+#define RING 24576u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
 _Static_assert(RING>=TCP_WND,"ring smaller than the TCP window");
 static unsigned char ring[RING]; static volatile unsigned rd,wr; static unsigned acked;
 static volatile int over; /* no more bytes will come */
