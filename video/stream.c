@@ -21,14 +21,14 @@ static char url[3500],host[128]; static const char *path; /* the address: first 
 #include "ytsearch.h"
 #include "hardware/watchdog.h"
 
-#define RING 24576u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
+#define RING 16384u /* more than TCP_WND: only consumed bytes are acknowledged, so it cannot overflow */
 _Static_assert(RING>=TCP_WND,"ring smaller than the TCP window");
 static unsigned char ring[RING]; static volatile unsigned rd,wr; static unsigned acked;
 static volatile int over; /* no more bytes will come */
 volatile int want; /* core 0 asks core 1 to stop reading: a jump is coming */
 static struct altcp_pcb *pcb; static struct altcp_tls_config *cfg; static ip_addr_t ip; static int found;
 _Static_assert(sizeof url==YTP_URL,"url buffer");
-static char searchrows[1200]; /* the list: as long as picoos keeps it */
+#define searchrows ((char*)ring) /* the list: as long as picoos keeps it; the ring is free until a video streams, so it holds this too */
 static int resolving,yres; /* 1 asking /player for the address of video vid, 2 asking /search for query; yres: 1 got it, -1 failed */
 static char vid[12],query[100]; static int qpage;
 static char head[1536]; static unsigned hlen; static int body,tries;
@@ -134,10 +134,10 @@ static void lookup(void){ /* the address of host */
     while(found!=1){cyw43_arch_poll(); if(found<0||time_reached(limit))end("name lookup");}
 }
 static void save_list(void){ /* what picoos shows again: "RET2", the page digit, the words, then the rows one page on */
-    static unsigned char head[FLASH_PAGE_SIZE]; static unsigned char rows[2*FLASH_PAGE_SIZE*4];
-    unsigned ll=strlen(ys.out); if(ll>=sizeof rows)end("list too long");
+    static unsigned char head[FLASH_PAGE_SIZE]; unsigned char *rows=ring+2048; const unsigned rowsize=2*FLASH_PAGE_SIZE*4; /* the ring again: past the list */
+    unsigned ll=strlen(ys.out); if(ll>=rowsize)end("list too long");
     memset(head,0,sizeof head); memcpy(head,"RET2",4); head[4]='0'+qpage; strcpy((char*)head+5,query);
-    memset(rows,0xFF,sizeof rows); memcpy(rows,ys.out,ll+1);
+    memset(rows,0xFF,rowsize); memcpy(rows,ys.out,ll+1);
     uint32_t irq=save_and_disable_interrupts();
     flash_range_erase(RET_AT,FLASH_SECTOR_SIZE);
     flash_range_program(RET_AT,head,sizeof head);
@@ -190,7 +190,7 @@ void stream_open(void){
     cfg=altcp_tls_create_config_client((const u8_t*)root_ca,sizeof root_ca);
     if(!cfg)end("TLS setup");
     lookup();
-    if(resolving){if(resolving==2)yts_start(searchrows,sizeof searchrows,qpage); resolve(); status("FINDING VIDEO"); lookup();}
+    if(resolving){if(resolving==2)yts_start(searchrows,1200,qpage); resolve(); status("FINDING VIDEO"); lookup();}
     start();
     status("LOADING VIDEO");
     while(!body){stream_poll(); check_quit();} /* the handshake needs the most memory: do it before the decoder */

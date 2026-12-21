@@ -614,7 +614,12 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         return PLAT_ENOENT;
     memset(note, 0, sizeof note);
     memcpy(note, "URL1", 4);
-    static const char watch[] = "https://www.youtube.com/watch?v=";
+    static const char watch[] = "https://www.youtube.com/watch?v=", shortlink[] = "https://youtu.be/";
+    char full[sizeof watch + 11];
+    if (!strncmp(url, shortlink, sizeof shortlink - 1) && strlen(url) == sizeof shortlink - 1 + 11) { /* the short link a person can type */
+        snprintf(full, sizeof full, "%s%s", watch, url + sizeof shortlink - 1);
+        url = full;
+    }
     if (!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11)
     {
         strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
