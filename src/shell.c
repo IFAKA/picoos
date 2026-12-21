@@ -245,6 +245,7 @@ static void cmd_help(void)
               "mem                  static RAM used by the OS\n"
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
+              "yt LINK              play a video (q stops)\n"
               "exit                 leave\n");
 }
 
@@ -501,6 +502,32 @@ static void cmd_ping(void)
     net_ping(sh.argc, sh.argv);
 }
 
+static void cmd_yt(void)
+{
+    plat_video_stats v;
+    char text[96];
+    if (sh.argc != 2 || strncmp(sh.argv[1], "https://", 8)) {
+        term_puts("yt: needs one https:// link (in quotes)\n");
+        return;
+    }
+    if (plat_wifi_state() == PLAT_ENODEV) {
+        term_puts("yt: needs the Pico\n");
+        return;
+    }
+    if (plat_wifi_state() != PLAT_WIFI_UP) {
+        term_puts("yt: not connected (see wifi)\n");
+        return;
+    }
+    term_puts("yt: waiting for the Mac (q stops)\n");
+    term_flush();
+    if (plat_video(sh.argv[1], &v) != PLAT_OK) {
+        term_puts("yt: could not open the port\n");
+        return;
+    }
+    snprintf(text, sizeof text, "yt: %u pictures shown, %u late, %u ms each\n", v.shown, v.late, v.ms_each);
+    term_puts(text);
+}
+
 static void cmd_exit(void)
 {
     sh.quit = 1;
@@ -515,7 +542,7 @@ static const struct {
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
-    { "exit", cmd_exit },
+    { "yt", cmd_yt }, { "exit", cmd_exit },
 };
 
 static void run_line(void)

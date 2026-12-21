@@ -354,6 +354,12 @@ int plat_rename(const char *from, const char *to)
 
 int plat_wifi_join(const char *ssid, const char *pass) { (void)ssid; (void)pass; return PLAT_ENODEV; }
 int plat_wifi_state(void) { return PLAT_ENODEV; }
+int plat_video(const char *url, plat_video_stats *out)
+{
+    (void)url, (void)out;
+    return PLAT_ENODEV;
+}
+
 void plat_wifi_leave(void) {}
 void plat_wifi_ip(char ip[16]) { ip[0] = '\0'; }
 int plat_ping(const char *host, char ip[16]) { (void)host; ip[0] = '\0'; return PLAT_ENODEV; }

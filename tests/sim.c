@@ -111,6 +111,12 @@ int plat_wifi_join(const char *ssid, const char *pass)
 
 int plat_wifi_state(void) { return wifi; }
 void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
+
+int plat_video(const char *url, plat_video_stats *out)
+{
+    (void)url, (void)out;
+    return PLAT_ENODEV;
+}
 void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
 unsigned plat_millis(void) { return now_ms; }
 void plat_sleep(unsigned ms) { now_ms += ms; }

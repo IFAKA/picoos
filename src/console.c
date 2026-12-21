@@ -180,3 +180,9 @@ void console_init(void)
     lcd_init();
     flush();
 }
+
+void console_redraw(void)
+{
+    memset(con.shown, 0, sizeof con.shown); /* no cell holds 0: all are sent again */
+    flush();
+}

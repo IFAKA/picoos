@@ -6,7 +6,7 @@
   picoos help      this text
 
 Once connected, type `help` to see what the Pico itself can do."""
-import glob, os, select, shutil, subprocess, sys, termios, time, tty
+import glob, os, re, select, shutil, signal, subprocess, sys, termios, time, tty
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
@@ -45,6 +45,48 @@ def install():
     print("Installed. Now run: picoos")
 
 
+class Video:
+    """`yt LINK` on the Pico asks, in an invisible sequence, for yt.py to run here."""
+    ASK = re.compile(rb"\x1b\]7777;(?:play;([0-9.]{7,15});([^\x07]{1,300})|(stop))\x07")
+    LINK = re.compile(rb"https://(www\.|m\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
+    LOG = os.path.join(HERE, "build", "yt.log")
+
+    def __init__(self):
+        self.run, self.seen = None, b""
+
+    def watch(self, data, port):
+        self.seen += data
+        while found := self.ASK.search(self.seen):
+            self.seen = self.seen[found.end():]
+            self.stop()
+            if found[3]:
+                continue
+            if not self.LINK.fullmatch(found[2]):  # a file shown by `cat` must not run anything else
+                print("picoos: not a YouTube link", end="\r\n")
+                write_all(port, b"q")
+                continue
+            os.makedirs(os.path.dirname(self.LOG), exist_ok=True)
+            with open(self.LOG, "wb") as log:
+                self.run = subprocess.Popen(
+                    [sys.executable, os.path.join(HERE, "yt.py"), "--ip", found[1].decode(), "--", found[2].decode()],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        self.seen = self.seen[-400:]
+
+    def check(self, port):
+        """If yt.py failed, say why and let the Pico stop waiting."""
+        if self.run and self.run.poll() not in (None, 0):
+            self.run = None
+            lines = open(self.LOG, errors="replace").read().strip().splitlines()
+            print("\r\npicoos: the video failed: %s\r\nAll of it: %s" % (lines[-1] if lines else "?", self.LOG), end="\r\n")
+            write_all(port, b"q")
+
+    def stop(self):
+        if self.run and self.run.poll() is None:
+            os.killpg(self.run.pid, signal.SIGINT)
+            self.run.wait()
+        self.run = None
+
+
 def main():
     args = sys.argv[1:]
     if args == ["install"]:
@@ -62,17 +104,20 @@ def main():
     size = shutil.get_terminal_size()
     if size.columns < 53 or size.lines < 30:
         print("Make this window bigger: at least 53 wide and 30 tall.")
+    video = Video()
     try:
         if saved:
             tty.setraw(0)
         write_all(port, b"\x1b[99~")  # an unused key: makes picoos redraw its line
         while True:
-            ready = select.select([0, port], [], [])[0]
+            ready = select.select([0, port], [], [], 0.5)[0]
+            video.check(port)
             if port in ready:
                 data = os.read(port, 4096)
                 if not data:
                     break
                 write_all(1, data)
+                video.watch(data, port)
             if 0 in ready:
                 data = os.read(0, 256)
                 if not data or b"\x1d" in data:
@@ -81,6 +126,7 @@ def main():
     except OSError as e:
         print("\r\nlost the port: %s" % e, end="\r\n")
     finally:
+        video.stop()
         if saved:
             termios.tcsetattr(0, termios.TCSADRAIN, saved)
         print()

@@ -6,9 +6,11 @@ Run: `make run` (files live in `./disk`, or `./picoos --root DIR`). Check: `make
 Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
+Video: `yt "LINK"` (q stops), typed through `picoos`, which starts `yt.py` on the Mac: it gets the video, sends
+160x120 pictures over Wi-Fi and plays the sound; `video_pico.c` decodes and draws them. Log: `build/yt.log`.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
-`src/plat_pico.c` the only one with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
+the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
 (screen picture: `build/sim/screen.png`).
 

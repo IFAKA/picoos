@@ -65,6 +65,13 @@ int plat_ping(const char *host, char ip[16]);
 unsigned plat_millis(void);
 void plat_sleep(unsigned ms);
 
+/* Shows a video on the screen until it ends or q: the computer on USB is asked
+ * to send it over Wi-Fi. PLAT_ENODEV without a screen and radio. */
+typedef struct {
+    unsigned shown, late, ms_each; /* pictures; time to decode and draw one */
+} plat_video_stats;
+int plat_video(const char *url, plat_video_stats *out);
+
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */
 int plat_net_save(const void *buf, size_t n);

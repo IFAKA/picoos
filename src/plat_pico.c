@@ -1,6 +1,7 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
- * serial, files in on-board flash. Core 1 is never started. */
+ * serial, files in on-board flash. Core 1 runs only during `yt` (video_pico.c). */
 #include "hardware/clocks.h"
+#include "hardware/dma.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
@@ -19,6 +20,7 @@
 #include "keys.h"
 #include "lcd.h"
 #include "os.h"
+#include "pico_lcd.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -33,6 +35,8 @@
 #define FS_OFFSET 0x200000u
 
 /* ---- screen wire ---- */
+
+static int dma;
 
 static void output(int pin, int value)
 {
@@ -65,6 +69,29 @@ void lcd_io_cmd(uint8_t cmd, const uint8_t *data, size_t n)
     if (n)
         spi_write_blocking(spi0, data, n);
     gpio_put(PIN_CS, 1);
+}
+
+void pico_lcd_start(const uint8_t *px, size_t n)
+{
+    gpio_put(PIN_CS, 0);
+    dma_channel_transfer_from_buffer_now((uint)dma, px, (uint32_t)n);
+}
+
+void pico_lcd_wait(void)
+{
+    dma_channel_wait_for_finish_blocking((uint)dma);
+    while (spi_is_busy(spi0))
+        ;
+    gpio_put(PIN_CS, 1);
+}
+
+static void dma_setup(void)
+{
+    dma = dma_claim_unused_channel(true);
+    dma_channel_config cfg = dma_channel_get_default_config((uint)dma);
+    channel_config_set_transfer_data_size(&cfg, DMA_SIZE_8);
+    channel_config_set_dreq(&cfg, spi_get_dreq(spi0, true));
+    dma_channel_configure((uint)dma, &cfg, &spi_get_hw(spi0)->dr, NULL, 0, false);
 }
 
 /* ---- flash ---- */
@@ -117,6 +144,7 @@ int plat_init(const char *root)
     output(PIN_DC, 1);
     output(PIN_RST, 1);
     output(PIN_BL, 0);
+    dma_setup();
     console_init();
     gpio_put(PIN_BL, 1);
     flashfs_mount();

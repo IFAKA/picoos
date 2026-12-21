@@ -9,6 +9,7 @@
 #define CON_ROWS 30
 
 void console_init(void);
+void console_redraw(void); /* after something else drew on the screen */
 void console_write(const char *s, size_t n); /* redraws changed cells on return */
 
 #endif
