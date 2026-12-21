@@ -289,6 +289,7 @@ def main():
     try:
         if saved:
             tty.setraw(0)
+        log = open(os.environ["PICOOS_LOG"], "ab") if os.environ.get("PICOOS_LOG") else None
         while True:
             try:
                 ready = select.select([0, port], [], [], 0.2)[0]
@@ -298,6 +299,9 @@ def main():
                     if not data:
                         raise OSError("the port closed")
                     write_all(1, data)
+                    if log:
+                        log.write(data)
+                        log.flush()
                     video.watch(data, port)
                 if 0 in ready:
                     data = os.read(0, 256)
