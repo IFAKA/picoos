@@ -611,7 +611,10 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         return PLAT_ENOENT;
     memset(note, 0, sizeof note);
     memcpy(note, "URL1", 4);
-    if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
+    static const char watch[] = "https://www.youtube.com/watch?v=";
+    if (!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11)
+        strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
+    else if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
         return PLAT_ETIMEDOUT;
     flash_op op = { URL_AT, NULL };
     if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
