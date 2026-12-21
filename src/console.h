@@ -1,0 +1,14 @@
+/* Text console on the LCD: 53x30 cells of 6x8 pixels. Understands exactly what
+ * the OS emits: \r \n \t and ESC [ K, C, H, J, m (0, 7), ?25h/l, ?1049h/l. */
+#ifndef CONSOLE_H
+#define CONSOLE_H
+
+#include <stddef.h>
+
+#define CON_COLS 53
+#define CON_ROWS 30
+
+void console_init(void);
+void console_write(const char *s, size_t n); /* redraws changed cells on return */
+
+#endif

@@ -1,10 +1,20 @@
 # picoos
 Small text-only computer OS for the Raspberry Pi Pico 2 W (RP2350, 520 KB RAM, no MMU): shell, files,
-editor. No window manager. Today it runs in a macOS terminal; the Pico port comes later.
+editor. No window manager. Runs in a macOS terminal and on the Pico 2 W with a 2.4" ILI9341 SPI screen.
 
 Run: `make run` (files live in `./disk`, or `./picoos --root DIR`). Check: `make check` (< 20 s).
+Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). Keys from the Mac: `./kbd.py` (Ctrl-] quits).
+Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight. No Wi-Fi yet.
 
-Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers.
+Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
+`src/plat_pico.c` the only one with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
+sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
+(screen picture: `build/sim/screen.png`).
+
+Pico files: 1 MB of flash at 2 MB, two 512 KB snapshots used in turn (sequence + CRC, header written last), so
+power loss during a change leaves the old files. Limits: 524,032 bytes for data + 12 bytes + path per entry; one
+file written at a time; every change rewrites all data (more data = slower saves, more flash wear). Flashing a new
+program keeps the files.
 No heap and no host headers elsewhere, buffers are static, stack frames stay under 1 KB.
 
 ## Perf plan
@@ -17,4 +27,6 @@ Largest buffer: the 64 KB editor file buffer.
 - [x] 1 shell + files + editor (host)
 - [ ] 2 own small Claude agent
 - [ ] 3 Telegram, then Teams
-- [ ] Pico port: screen (HDMI text), keyboard (USB), storage (flash/SD) as `src/plat_pico.c`
+- [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
+- [ ] Pico port on the board: flash it, check screen, keys, save + power off
+- [ ] keyboard plugged into the Pico, Wi-Fi

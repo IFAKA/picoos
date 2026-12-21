@@ -1,0 +1,28 @@
+/* plat.h file functions on raw NOR flash, as two alternating snapshots.
+ *
+ * A slot holds the whole file system: a header page, all file data, then the
+ * directory. A change streams a new snapshot into the other slot and programs
+ * its header (sequence + CRCs) last, so power loss at any moment leaves the
+ * previous snapshot. RAM: one 256-byte page; reads come from mapped flash.
+ *
+ * Limits: everything (data + 12 bytes + path per entry) fits in one slot; one
+ * file open for writing at a time; every change rewrites all data. */
+#ifndef FLASHFS_H
+#define FLASHFS_H
+
+#include <stdint.h>
+
+#define FFS_SLOT (512u * 1024u)
+#define FFS_SIZE (2u * FFS_SLOT)
+#define FFS_SECTOR 4096u
+#define FFS_PAGE 256u
+#define FFS_CAPACITY (FFS_SLOT - FFS_PAGE)
+
+/* the flash region, FFS_SIZE bytes; offsets are relative to it */
+const uint8_t *flash_base(void); /* memory mapped */
+int flash_erase(uint32_t off);   /* one sector; 0 on success */
+int flash_program(uint32_t off, const uint8_t *page); /* one page from RAM */
+
+void flashfs_mount(void);
+
+#endif

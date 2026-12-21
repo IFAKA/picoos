@@ -238,7 +238,7 @@ static void cmd_help(void)
               "echo TEXT [> FILE]   print, write (>) or append (>>)\n"
               "cp SRC DST           copy a file\n"
               "mv SRC DST           move or rename\n"
-              "rm PATH...           remove files or empty directories\n"
+              "rm PATH...           remove files or empty dirs\n"
               "mkdir DIR...         make directories\n"
               "edit FILE            text editor (^S save, ^Q quit)\n"
               "clear                clear the screen\n"
@@ -529,6 +529,7 @@ static void run_line(void)
 void shell_run(void)
 {
     strcpy(sh.cwd, "/");
+    sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
     while (!sh.quit && read_line())
         run_line();

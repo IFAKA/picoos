@@ -1,0 +1,140 @@
+/* The Pico build on the Mac: real shell, console, LCD driver and flash store;
+ * the SPI screen and the NOR flash are faked. Keys are read from stdin.
+ * Usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]
+ * --cut N: power fails during the Nth erase or program (half done), exit 9. */
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "console.h"
+#include "flashfs.h"
+#include "keys.h"
+#include "lcd.h"
+#include "os.h"
+
+static uint8_t *flash;
+static uint8_t screen[LCD_H][LCD_W][2];
+static const char *screen_path;
+static long ops, cut = -1;
+static int x0, x1, y0, y1;
+
+static void die(const char *why)
+{
+    fprintf(stderr, "sim: %s\n", why);
+    exit(3);
+}
+
+static void dump(void) /* the screen when the keys ran out */
+{
+    static int done;
+    if (done++)
+        return;
+    FILE *f = fopen(screen_path, "wb");
+    if (!f)
+        die("cannot write the screen");
+    fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+    for (int y = 0; y < LCD_H; y++) {
+        for (int x = 0; x < LCD_W; x++) {
+            unsigned v = (unsigned)screen[y][x][0] << 8 | screen[y][x][1];
+            unsigned char rgb[3] = { (unsigned char)((v >> 11) * 255 / 31),
+                                     (unsigned char)((v >> 5 & 63) * 255 / 63),
+                                     (unsigned char)((v & 31) * 255 / 31) };
+            fwrite(rgb, 1, 3, f);
+        }
+    }
+    fclose(f);
+}
+
+void lcd_io_reset(void) { memset(screen, 0x5A, sizeof screen); }
+void lcd_io_sleep(int ms) { (void)ms; }
+
+void lcd_io_cmd(uint8_t cmd, const uint8_t *d, size_t n)
+{
+    if (cmd == 0x2A || cmd == 0x2B) {
+        if (n != 4)
+            die("bad window");
+        int a = d[0] << 8 | d[1], b = d[2] << 8 | d[3];
+        if (a > b || b >= (cmd == 0x2A ? LCD_W : LCD_H))
+            die("window off the screen");
+        if (cmd == 0x2A) x0 = a, x1 = b;
+        else y0 = a, y1 = b;
+    } else if (cmd == 0x2C) {
+        if (n != (size_t)(x1 - x0 + 1) * (size_t)(y1 - y0 + 1) * 2)
+            die("pixel count does not match the window");
+        for (int y = y0; y <= y1; y++, d += (x1 - x0 + 1) * 2)
+            memcpy(screen[y][x0], d, (size_t)(x1 - x0 + 1) * 2);
+    }
+}
+
+const uint8_t *flash_base(void) { return flash; }
+
+/* NOR rules: erase sets a sector to 0xFF, program can only clear bits. */
+static void operation(uint32_t off, const uint8_t *page)
+{
+    uint32_t n = page ? FFS_PAGE : FFS_SECTOR;
+    if (off % n || off >= FFS_SIZE)
+        die("unaligned or out of range flash operation");
+    int fail = ++ops == cut;
+    if (fail)
+        n /= 2;
+    for (uint32_t i = 0; i < n; i++) {
+        if (page && flash[off + i] != 0xFF && page[i] != 0xFF)
+            die("program over data that was not erased");
+        flash[off + i] = page ? (uint8_t)(flash[off + i] & page[i]) : 0xFF;
+    }
+    if (fail)
+        _exit(9);
+}
+
+int flash_erase(uint32_t off) { operation(off, NULL); return 0; }
+int flash_program(uint32_t off, const uint8_t *page) { operation(off, page); return 0; }
+
+static int read_byte(int timeout_ms)
+{
+    unsigned char c;
+    (void)timeout_ms;
+    if (read(0, &c, 1) == 1)
+        return c;
+    dump();
+    return -1;
+}
+
+int plat_read_key(void) { return keys_read(read_byte); }
+void plat_write(const char *s, size_t n)
+{
+    console_write(s, n);
+    if (write(1, s, n) != (ssize_t)n)
+        die("stdout");
+}
+void plat_screen_size(int *rows, int *cols) { *rows = CON_ROWS; *cols = CON_COLS; }
+
+int main(int argc, char **argv)
+{
+    if (argc != 3 && !(argc == 5 && !strcmp(argv[3], "--cut")))
+        die("usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]");
+    int fd = open(argv[1], O_RDWR | O_CREAT, 0644);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st))
+        die("cannot open the flash file");
+    int fresh = st.st_size != FFS_SIZE;
+    if (fresh && ftruncate(fd, FFS_SIZE))
+        die("cannot size the flash file");
+    flash = mmap(NULL, FFS_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (flash == MAP_FAILED)
+        die("mmap");
+    if (fresh)
+        memset(flash, 0xFF, FFS_SIZE);
+    screen_path = argv[2];
+    if (argc == 5)
+        cut = atol(argv[4]);
+    console_init();
+    flashfs_mount();
+    shell_run();
+    dump();
+    fprintf(stderr, "ops %ld\n", ops);
+    return 0;
+}
