@@ -1,0 +1,50 @@
+/* Portable parts of the OS. Only plat.h and the C library's string/format
+ * functions are used here: no heap, no host headers. */
+#ifndef OS_H
+#define OS_H
+
+#include <stddef.h>
+
+#include "plat.h"
+
+#define OS_PATH_MAX 256      /* including the final NUL */
+#define OS_NAME_MAX 64       /* longest name the OS will create */
+#define OS_LINE_MAX 512      /* command line, including NUL */
+#define EDIT_MAX (64 * 1024) /* largest file the editor opens */
+
+/* term.c: buffered console output */
+void term_put(const char *s, size_t n);
+void term_puts(const char *s);
+void term_putc(char c);
+void term_text(const char *s); /* control bytes shown as '?' */
+int term_key(void);            /* flushes, then waits for a key */
+void term_flush(void);
+size_t term_ram(void);
+
+/* fs.c: paths and safe writing */
+const char *fs_error(int err);
+/* Resolves arg against cwd into out[OS_PATH_MAX]. Fails on ".." above "/". */
+int fs_resolve(const char *cwd, const char *arg, char *out);
+int fs_name_ok(const char *path);
+
+/* A file is written to a temporary name and renamed into place only when
+ * every byte is safely stored, so a failure leaves the old file intact. */
+typedef struct {
+    int h;
+    int err;
+    const char *dest;
+    char tmp[OS_PATH_MAX];
+} fs_writer;
+int fs_begin(fs_writer *w, const char *dest);
+void fs_put(fs_writer *w, const void *data, size_t n);
+int fs_append_file(fs_writer *w, const char *path);
+int fs_commit(fs_writer *w);
+void fs_abort(fs_writer *w);
+
+void edit_run(const char *path, const char *shown_name);
+size_t edit_ram(void);
+
+void shell_run(void);
+size_t shell_ram(void);
+
+#endif

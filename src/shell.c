@@ -1,0 +1,536 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "os.h"
+
+#define ARGS_MAX 32
+#define HIST_MAX 16
+#define CTRL(c) ((c) & 31)
+
+static struct {
+    char cwd[OS_PATH_MAX];
+    char line[OS_LINE_MAX];
+    char draft[OS_LINE_MAX];          /* line being typed while browsing history */
+    char hist[HIST_MAX][OS_LINE_MAX]; /* ring */
+    int hist_count, hist_next;
+    char words[OS_LINE_MAX + ARGS_MAX + 2];
+    char *argv[ARGS_MAX];
+    int argc;
+    char *redirect; /* target of > or >> */
+    int append;
+    char path[OS_PATH_MAX], path2[OS_PATH_MAX];
+    fs_writer writer;
+    int quit;
+} sh;
+
+size_t shell_ram(void)
+{
+    return sizeof sh;
+}
+
+/* ---- line editing ---- */
+
+/* Redraws "cwd$ line" on one row, scrolling sideways when it does not fit. */
+static void show_line(const char *line, size_t len, size_t cur)
+{
+    int rows, cols;
+    plat_screen_size(&rows, &cols);
+    if (cols < 10) cols = 10;
+    size_t cwd_len = strlen(sh.cwd);
+    size_t cwd_room = (size_t)cols / 2;
+    const char *cwd = cwd_len > cwd_room ? sh.cwd + cwd_len - cwd_room : sh.cwd;
+    size_t prompt = strlen(cwd) + 2;
+    size_t room = (size_t)cols - prompt - 1;
+    size_t from = cur > room ? cur - room : 0;
+    size_t n = len - from < room ? len - from : room;
+
+    term_putc('\r');
+    term_text(cwd);
+    term_puts("$ ");
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)line[from + i];
+        term_putc(c >= 127 ? '?' : (char)c);
+    }
+    term_puts("\x1b[K\r");
+    char seq[24];
+    snprintf(seq, sizeof seq, "\x1b[%uC", (unsigned)(prompt + cur - from));
+    term_puts(seq);
+}
+
+static char *history(int back) /* 1 = newest */
+{
+    return sh.hist[(sh.hist_next - back + HIST_MAX) % HIST_MAX];
+}
+
+/* Returns 1 with a line, 0 at end of input. */
+static int read_line(void)
+{
+    size_t len = 0, cur = 0;
+    int back = 0, overflow = 0;
+    sh.line[0] = '\0';
+    for (;;) {
+        show_line(sh.line, len, cur);
+        int k = term_key();
+        if (k == KEY_EOF || (k == CTRL('d') && len == 0))
+            return 0;
+        if (k == KEY_ENTER)
+            break;
+        if (k == CTRL('c')) {
+            term_puts("^C\n");
+            len = cur = 0;
+            sh.line[0] = '\0';
+            overflow = back = 0;
+        } else if (k == KEY_LEFT) {
+            if (cur > 0) cur--;
+        } else if (k == KEY_RIGHT) {
+            if (cur < len) cur++;
+        } else if (k == KEY_HOME) {
+            cur = 0;
+        } else if (k == KEY_END) {
+            cur = len;
+        } else if (k == KEY_BACKSPACE || k == KEY_DELETE) {
+            if (k == KEY_BACKSPACE && cur > 0)
+                cur--;
+            else if (k == KEY_BACKSPACE)
+                continue;
+            if (cur < len) {
+                memmove(sh.line + cur, sh.line + cur + 1, len - cur);
+                len--;
+            }
+        } else if (k == KEY_UP || k == KEY_DOWN) {
+            int to = back + (k == KEY_UP ? 1 : -1);
+            if (to < 0 || to > sh.hist_count)
+                continue;
+            if (back == 0)
+                memcpy(sh.draft, sh.line, len + 1);
+            back = to;
+            const char *src = back ? history(back) : sh.draft;
+            len = cur = strlen(src);
+            memcpy(sh.line, src, len + 1);
+            overflow = 0;
+        } else if (k == '\t' || (k >= 32 && k < 256)) {
+            if (len + 1 >= OS_LINE_MAX) {
+                overflow = 1;
+                continue;
+            }
+            memmove(sh.line + cur + 1, sh.line + cur, len - cur + 1);
+            sh.line[cur++] = k == '\t' ? ' ' : (char)k;
+            len++;
+        }
+    }
+    show_line(sh.line, len, len);
+    term_putc('\n');
+    if (overflow) {
+        /* running a cut-off command could hit the wrong file */
+        term_puts("error: line too long, nothing was run\n");
+        sh.line[0] = '\0';
+    } else if (len && (sh.hist_count == 0 || strcmp(history(1), sh.line) != 0)) {
+        memcpy(sh.hist[sh.hist_next], sh.line, len + 1);
+        sh.hist_next = (sh.hist_next + 1) % HIST_MAX;
+        if (sh.hist_count < HIST_MAX)
+            sh.hist_count++;
+    }
+    return 1;
+}
+
+/* ---- parsing ---- */
+
+/* Splits the line into words, handling '...', "..." and backslash. Unquoted
+ * > and >> set the redirect target. */
+static int parse(void)
+{
+    const char *p = sh.line;
+    char *out = sh.words;
+    int want_target = 0;
+    sh.argc = 0;
+    sh.redirect = NULL;
+    sh.append = 0;
+    for (;;) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            break;
+        if (*p == '>') {
+            if (want_target || sh.redirect) {
+                term_puts("error: only one redirect per line\n");
+                return 0;
+            }
+            p++;
+            if (*p == '>') {
+                sh.append = 1;
+                p++;
+            }
+            want_target = 1;
+            continue;
+        }
+        char *word = out;
+        char quote = 0;
+        while (*p && (quote || (*p != ' ' && *p != '\t' && *p != '>'))) {
+            if (quote) {
+                if (*p == quote)
+                    quote = 0;
+                else if (quote == '"' && *p == '\\' && (p[1] == '"' || p[1] == '\\'))
+                    *out++ = *++p;
+                else
+                    *out++ = *p;
+            } else if (*p == '\'' || *p == '"') {
+                quote = *p;
+            } else if (*p == '\\' && p[1]) {
+                *out++ = *++p;
+            } else {
+                *out++ = *p;
+            }
+            p++;
+        }
+        if (quote) {
+            term_puts("error: missing closing quote\n");
+            return 0;
+        }
+        *out++ = '\0';
+        if (want_target) {
+            sh.redirect = word;
+            want_target = 0;
+        } else if (sh.argc < ARGS_MAX) {
+            sh.argv[sh.argc++] = word;
+        } else {
+            term_puts("error: too many arguments\n");
+            return 0;
+        }
+    }
+    if (want_target) {
+        term_puts("error: missing file name after >\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* ---- commands ---- */
+
+static void fail(const char *cmd, const char *what, const char *why)
+{
+    term_puts(cmd);
+    term_puts(": ");
+    if (what) {
+        term_text(what);
+        term_puts(": ");
+    }
+    term_puts(why);
+    term_putc('\n');
+}
+
+static int resolve(const char *cmd, const char *arg, char *out)
+{
+    int r = fs_resolve(sh.cwd, arg, out);
+    if (r == PLAT_EINVAL)
+        fail(cmd, arg, "path goes outside the root");
+    else if (r != PLAT_OK)
+        fail(cmd, arg, fs_error(r));
+    return r == PLAT_OK;
+}
+
+static void cmd_help(void)
+{
+    term_puts("help                 this list\n"
+              "ls [PATH]            list files\n"
+              "cd [DIR]             change directory\n"
+              "pwd                  show current directory\n"
+              "cat FILE...          show files\n"
+              "echo TEXT [> FILE]   print, write (>) or append (>>)\n"
+              "cp SRC DST           copy a file\n"
+              "mv SRC DST           move or rename\n"
+              "rm PATH...           remove files or empty directories\n"
+              "mkdir DIR...         make directories\n"
+              "edit FILE            text editor (^S save, ^Q quit)\n"
+              "clear                clear the screen\n"
+              "mem                  static RAM used by the OS\n"
+              "exit                 leave\n");
+}
+
+static void print_entry(const char *name, const plat_info *info, void *ctx)
+{
+    (void)ctx;
+    char size[24];
+    if (info->type == PLAT_DIR)
+        snprintf(size, sizeof size, "%10s  ", "<dir>");
+    else if (info->type == PLAT_FILE)
+        snprintf(size, sizeof size, "%10ld  ", info->size);
+    else
+        snprintf(size, sizeof size, "%10s  ", "<other>");
+    term_puts(size);
+    term_text(name);
+    term_putc('\n');
+}
+
+static void cmd_ls(void)
+{
+    const char *arg = sh.argc > 1 ? sh.argv[1] : ".";
+    if (!resolve("ls", arg, sh.path))
+        return;
+    plat_info info;
+    int r = plat_stat(sh.path, &info);
+    if (r == PLAT_OK && info.type != PLAT_DIR) {
+        print_entry(arg, &info, NULL);
+        return;
+    }
+    if (r == PLAT_OK)
+        r = plat_list(sh.path, print_entry, NULL);
+    if (r != PLAT_OK)
+        fail("ls", arg, fs_error(r));
+}
+
+static void cmd_cd(void)
+{
+    const char *arg = sh.argc > 1 ? sh.argv[1] : "/";
+    if (!resolve("cd", arg, sh.path))
+        return;
+    plat_info info;
+    int r = plat_stat(sh.path, &info);
+    if (r == PLAT_OK && info.type != PLAT_DIR)
+        r = PLAT_ENOTDIR;
+    if (r != PLAT_OK)
+        fail("cd", arg, fs_error(r));
+    else
+        memcpy(sh.cwd, sh.path, sizeof sh.cwd);
+}
+
+static void cmd_pwd(void)
+{
+    term_text(sh.cwd);
+    term_putc('\n');
+}
+
+static void cmd_cat(void)
+{
+    for (int i = 1; i < sh.argc; i++) {
+        if (!resolve("cat", sh.argv[i], sh.path))
+            continue;
+        int h = plat_open(sh.path, PLAT_READ);
+        if (h < 0) {
+            fail("cat", sh.argv[i], fs_error(h));
+            continue;
+        }
+        char buf[256];
+        long n;
+        char last = '\n';
+        while ((n = plat_read(h, buf, sizeof buf)) > 0) {
+            for (long j = 0; j < n; j++) {
+                unsigned char c = (unsigned char)buf[j];
+                /* a file must not be able to drive the terminal */
+                int control = (c < 32 && c != '\n' && c != '\t') || c == 127;
+                term_putc(control ? '?' : (char)c);
+            }
+            last = buf[n - 1];
+        }
+        plat_close(h);
+        if (last != '\n')
+            term_putc('\n');
+        if (n < 0)
+            fail("cat", sh.argv[i], fs_error((int)n));
+    }
+}
+
+static void cmd_echo(void)
+{
+    if (!sh.redirect) {
+        for (int i = 1; i < sh.argc; i++) {
+            if (i > 1) term_putc(' ');
+            term_text(sh.argv[i]);
+        }
+        term_putc('\n');
+        return;
+    }
+    if (!resolve("echo", sh.redirect, sh.path))
+        return;
+    fs_writer *w = &sh.writer;
+    int r = fs_begin(w, sh.path);
+    if (r == PLAT_OK && sh.append) {
+        r = fs_append_file(w, sh.path);
+        if (r == PLAT_ENOENT)
+            w->err = PLAT_OK;
+    }
+    for (int i = 1; i < sh.argc; i++) {
+        if (i > 1) fs_put(w, " ", 1);
+        fs_put(w, sh.argv[i], strlen(sh.argv[i]));
+    }
+    fs_put(w, "\n", 1);
+    r = fs_commit(w);
+    if (r != PLAT_OK)
+        fail("echo", sh.redirect, fs_error(r));
+}
+
+/* Resolves SRC into path and DST into path2; a directory DST means "into". */
+static int two_paths(const char *cmd, plat_info *src)
+{
+    if (sh.argc != 3) {
+        fail(cmd, NULL, "needs SRC and DST");
+        return 0;
+    }
+    if (!resolve(cmd, sh.argv[1], sh.path) || !resolve(cmd, sh.argv[2], sh.path2))
+        return 0;
+    int r = plat_stat(sh.path, src);
+    if (r != PLAT_OK) {
+        fail(cmd, sh.argv[1], fs_error(r));
+        return 0;
+    }
+    plat_info dst;
+    r = plat_stat(sh.path2, &dst);
+    if (r == PLAT_OK && dst.type == PLAT_DIR) {
+        const char *name = strrchr(sh.path, '/') + 1;
+        size_t n = strcmp(sh.path2, "/") ? strlen(sh.path2) : 0;
+        if (n + strlen(name) + 2 > sizeof sh.path2) {
+            fail(cmd, sh.argv[2], fs_error(PLAT_ENAMETOOLONG));
+            return 0;
+        }
+        sh.path2[n] = '/';
+        memcpy(sh.path2 + n + 1, name, strlen(name) + 1);
+    }
+    if (!strcmp(sh.path, sh.path2)) {
+        fail(cmd, sh.argv[2], "source and destination are the same");
+        return 0;
+    }
+    if (!fs_name_ok(sh.path2)) {
+        fail(cmd, sh.argv[2], fs_error(PLAT_ENAMETOOLONG));
+        return 0;
+    }
+    return 1;
+}
+
+static void cmd_cp(void)
+{
+    plat_info src;
+    if (!two_paths("cp", &src))
+        return;
+    if (src.type != PLAT_FILE) {
+        fail("cp", sh.argv[1], "only files can be copied");
+        return;
+    }
+    fs_writer *w = &sh.writer;
+    int r = fs_begin(w, sh.path2);
+    if (r == PLAT_OK)
+        r = fs_append_file(w, sh.path);
+    if (r == PLAT_OK)
+        r = fs_commit(w);
+    else
+        fs_abort(w);
+    if (r != PLAT_OK)
+        fail("cp", sh.argv[2], fs_error(r));
+}
+
+/* True if path is dir itself or something inside it. */
+static int inside(const char *path, const char *dir)
+{
+    size_t n = strlen(dir);
+    return !strncmp(path, dir, n) && (path[n] == '\0' || path[n] == '/');
+}
+
+static void cmd_mv(void)
+{
+    plat_info src;
+    if (!two_paths("mv", &src))
+        return;
+    if (!strcmp(sh.path, "/") || inside(sh.cwd, sh.path)) {
+        fail("mv", sh.argv[1], "cannot move the current or root directory");
+        return;
+    }
+    int r = plat_rename(sh.path, sh.path2);
+    if (r != PLAT_OK)
+        fail("mv", sh.argv[2], fs_error(r));
+}
+
+static void cmd_rm(void)
+{
+    for (int i = 1; i < sh.argc; i++) {
+        if (!resolve("rm", sh.argv[i], sh.path))
+            continue;
+        if (!strcmp(sh.path, "/") || inside(sh.cwd, sh.path)) {
+            fail("rm", sh.argv[i], "cannot remove the current or root directory");
+            continue;
+        }
+        int r = plat_remove(sh.path);
+        if (r != PLAT_OK)
+            fail("rm", sh.argv[i], fs_error(r));
+    }
+}
+
+static void cmd_mkdir(void)
+{
+    for (int i = 1; i < sh.argc; i++) {
+        if (!resolve("mkdir", sh.argv[i], sh.path))
+            continue;
+        int r = fs_name_ok(sh.path) ? plat_mkdir(sh.path) : PLAT_ENAMETOOLONG;
+        if (r != PLAT_OK)
+            fail("mkdir", sh.argv[i], fs_error(r));
+    }
+}
+
+static void cmd_edit(void)
+{
+    if (sh.argc != 2) {
+        fail("edit", NULL, "needs one FILE");
+        return;
+    }
+    if (resolve("edit", sh.argv[1], sh.path))
+        edit_run(sh.path, sh.argv[1]);
+}
+
+static void cmd_clear(void)
+{
+    term_puts("\x1b[H\x1b[2J\x1b[3J");
+}
+
+static void cmd_mem(void)
+{
+    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram();
+    char text[160];
+    snprintf(text, sizeof text,
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  total  %u\n",
+             (unsigned)edit, (unsigned)shell, (unsigned)term,
+             (unsigned)(edit + shell + term));
+    term_puts(text);
+}
+
+static void cmd_exit(void)
+{
+    sh.quit = 1;
+}
+
+static const struct {
+    const char *name;
+    void (*run)(void);
+} commands[] = {
+    { "help", cmd_help }, { "ls", cmd_ls }, { "cd", cmd_cd },
+    { "pwd", cmd_pwd }, { "cat", cmd_cat }, { "echo", cmd_echo },
+    { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
+    { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
+    { "mem", cmd_mem }, { "exit", cmd_exit },
+};
+
+static void run_line(void)
+{
+    if (!parse())
+        return;
+    if (sh.argc == 0) {
+        if (sh.redirect)
+            term_puts("error: redirect needs a command (use echo)\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
+        if (strcmp(sh.argv[0], commands[i].name))
+            continue;
+        if (sh.redirect && commands[i].run != cmd_echo)
+            term_puts("error: > and >> only work with echo\n");
+        else
+            commands[i].run();
+        return;
+    }
+    fail(sh.argv[0], NULL, "unknown command (try help)");
+}
+
+void shell_run(void)
+{
+    strcpy(sh.cwd, "/");
+    term_puts("picoos - type help\n");
+    while (!sh.quit && read_line())
+        run_line();
+    term_flush();
+}

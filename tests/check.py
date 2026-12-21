@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
+import fcntl, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, time
+
+UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
+HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
+BS, SAVE, QUIT, EOL = "\x7f", "\x13", "\x11", "\r"
+PROMPT = re.compile(rb"\$ \x1b\[K\r\x1b\[\d+C\Z")
+
+
+class OS:
+    def __init__(self, binary, root, fsize=None):
+        def setup():
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+            if fsize is not None:
+                resource.setrlimit(resource.RLIMIT_FSIZE, (fsize, fsize))
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                setup()
+                os.execv(binary, [binary, "--root", root])
+            finally:
+                os._exit(127)
+        os.set_blocking(self.fd, False)
+        self.log = b""
+        self.wait(PROMPT)
+
+    def read(self, timeout):
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return b""
+        try:
+            return os.read(self.fd, 65536)
+        except OSError:
+            return None
+
+    def wait(self, pattern, start=0, timeout=10):
+        end = time.time() + timeout
+        while not pattern.search(self.log, start):
+            data = self.read(max(0, end - time.time()))
+            if not data:
+                raise AssertionError("waiting for %r, got: %r" % (pattern.pattern, self.log[-1500:]))
+            self.log += data
+
+    def keys(self, text, expect):
+        start = len(self.log)
+        data = text.encode()
+        end = time.time() + 10
+        while data:  # read while writing, or both sides can block on a full pty
+            r, w, _ = select.select([self.fd], [self.fd], [], max(0, end - time.time()))
+            if r:
+                got = self.read(0)
+                if got is None:
+                    break
+                self.log += got
+            elif w:
+                data = data[os.write(self.fd, data[:64]):]
+            else:
+                raise AssertionError("cannot send keys, got: %r" % self.log[-1500:])
+        self.wait(expect, start)
+        return self.log[start:].decode("utf-8", "replace")
+
+    def cmd(self, line):
+        """Runs one command and returns what it printed."""
+        out = self.keys(line + EOL, re.compile(rb"\n(.|\n)*" + PROMPT.pattern))
+        return out.split("\n", 1)[1].rsplit("\r", 2)[0].replace("\r", "").removesuffix("\n")
+
+    def edit(self, name):
+        return self.keys("edit %s%s" % (name, EOL), re.compile(rb"\x1b\[\?25h"))
+
+    def ed(self, keys, expect=rb"\x1b\[\?25h"):
+        return self.keys(keys, re.compile(expect))
+
+    def quit_editor(self, presses=1):
+        return self.ed(QUIT * presses, rb"\x1b\[\?1049l(.|\n)*" + PROMPT.pattern)
+
+    def close(self):
+        os.write(self.fd, ("exit" + EOL).encode())
+        while True:
+            data = self.read(10)
+            if not data:
+                break
+            self.log += data
+        _, status = os.waitpid(self.pid, 0)
+        os.close(self.fd)
+        assert status == 0, "exit status %d: %r" % (status, self.log[-3000:])
+
+
+def put(path, data):
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def get(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def test_commands(sh, root, out):
+    assert "edit FILE" in sh.cmd("help")
+    assert sh.cmd("pwd") == "/"
+    assert sh.cmd("echo hello   world") == "hello world"
+    assert sh.cmd("""echo "a  >  b" 'c "d"' e\\ f""") == 'a  >  b c "d" e f'
+    assert sh.cmd("mkdir docs") == ""
+    sh.cmd('echo one > "docs/my file"')
+    sh.cmd('echo two>>"docs/my file"')
+    assert sh.cmd('cat "docs/my file"') == "one\ntwo"
+    sh.cmd("echo new >> docs/fresh")
+    assert get(root + "/docs/fresh") == b"new\n"
+    sh.cmd("cd docs")
+    assert sh.cmd("pwd") == "/docs"
+    sh.cmd('cp "my file" copy')
+    sh.cmd("mv copy moved")
+    listing = sh.cmd("ls")
+    assert "moved" in listing and "my file" in listing and "copy" not in listing
+    sh.cmd("cd ..")
+    sh.cmd("cp docs/moved /")
+    assert get(root + "/moved") == b"one\ntwo\n"
+    assert "not empty" in sh.cmd("rm docs")
+    sh.cmd('rm moved docs/moved docs/fresh "docs/my file"')
+    sh.cmd("rm docs")
+    assert os.listdir(root) == []
+    assert "static RAM" in sh.cmd("mem")
+    assert "\x1b[2J" in sh.cmd("clear")
+
+
+def test_errors(sh, root, out):
+    for line, message in [
+        ("nope", "unknown command"), ("cat missing", "no such file"),
+        ('echo "open', "missing closing quote"), ("echo a >", "missing file name"),
+        ("ls > x", "only work with echo"), ("cp a", "needs SRC and DST"),
+        ("rm /", "cannot remove"), ("echo x > " + "n" * 300, "too long"),
+        ("mkdir " + "n" * 80, "too long"), ("cd " + "a/" * 200, "too long"),
+        ("echo " + "a " * 100, "too many arguments"),
+        ("echo " + "x" * 2000 + " > big", "line too long"),
+    ]:
+        got = sh.cmd(line)
+        assert message in got, (line[:40], got)
+    sh.cmd("echo keep > f")
+    assert "same" in sh.cmd("cp f ./f")
+    assert get(root + "/f") == b"keep\n"
+    assert os.listdir(root) == ["f"]
+
+
+def test_line_editing(sh, root, out):
+    assert sh.cmd("echo ac" + LEFT + "b") == "abc"
+    assert sh.cmd("echo abX" + BS + "c") == "abc"
+    assert sh.cmd("xcho z" + HOME + DEL + "e" + END + "z") == "zz"
+    assert sh.cmd(UP) == "zz"
+    assert sh.cmd(UP + UP) == "abc"
+    assert sh.cmd("echo draft" + UP + DOWN) == "draft"
+
+
+def test_sandbox(sh, root, out):
+    secret = os.path.join(out, "secret")
+    os.symlink(out, os.path.join(root, "dirlink"))
+    os.symlink(secret, os.path.join(root, "filelink"))
+    sh.cmd("echo mine > mine")
+    for line in [
+        "cat ../secret", "cat /../secret", "cat a/../../secret", "cd ..", "ls ..",
+        "echo bad > ../secret", "cp mine ../secret", "mv ../secret here", "rm ../secret",
+        "mkdir ../newdir", "cat filelink", "cat dirlink/secret", "cd dirlink",
+        "ls dirlink", "echo bad > filelink", "echo bad >> filelink",
+        "echo bad > dirlink/secret", "cp mine filelink", "cp mine dirlink",
+        "cp filelink stolen", "mv mine dirlink/x", "mv dirlink/secret here",
+        "rm dirlink/secret", "mkdir dirlink/newdir", "edit filelink",
+        "edit dirlink/secret", "edit ../secret",
+    ]:
+        got = sh.cmd(line)
+        assert ("outside the root" in got or "links are not allowed" in got), (line, got)
+        assert "TOPSECRET" not in got, line
+    assert get(secret) == b"TOPSECRET\n"
+    assert sorted(os.listdir(out)) == ["root", "secret"]
+    assert sorted(os.listdir(root)) == ["dirlink", "filelink", "mine"]
+
+
+def test_editor_round_trip(sh, root, out):
+    sh.edit("note.txt")
+    sh.ed("helo" + LEFT + "l" + END + EOL + "wrld" + HOME + RIGHT + "o")
+    sh.ed(UP + HOME + ">" + DOWN + END + "!!" + BS)
+    sh.ed(SAVE, rb"saved")
+    sh.quit_editor()
+    assert get(root + "/note.txt") == b">hello\nworld!"
+    sh.edit("note.txt")
+    sh.ed(DEL + "<")
+    sh.ed(QUIT, rb"UNSAVED")
+    sh.quit_editor()
+    assert get(root + "/note.txt") == b">hello\nworld!", "discard must not save"
+    assert os.listdir(root) == ["note.txt"]
+
+
+def test_editor_scrolls(sh, root, out):
+    put(root + "/long", b"".join(b"line%d\t%s\n" % (i, b"w" * 200) for i in range(100)))
+    before = get(root + "/long")
+    sh.edit("long")
+    sh.ed(DOWN * 60 + END + "Z", rb"Ln 61")
+    sh.ed(SAVE, rb"saved")
+    sh.quit_editor()
+    lines = before.split(b"\n")
+    lines[60] += b"Z"
+    assert get(root + "/long") == b"\n".join(lines)
+
+
+def test_editor_size_limit(sh, root, out):
+    big = b"x" * (64 * 1024 + 1)
+    put(root + "/big", big)
+    assert "larger than 64 KB" in sh.cmd("edit big")
+    assert get(root + "/big") == big
+    put(root + "/full", b"y" * (64 * 1024))
+    sh.edit("full")
+    sh.ed("z", rb"file is full")
+    sh.ed(SAVE, rb"saved")
+    sh.quit_editor()
+    assert get(root + "/full") == b"y" * (64 * 1024)
+
+
+def test_failed_save_keeps_data(sh, root, out):
+    put(root + "/ro", b"original\n")
+    os.chmod(root + "/ro", 0o444)
+    sh.edit("ro")
+    sh.ed("new")
+    sh.ed(SAVE, rb"SAVE FAILED: permission denied")
+    sh.ed(QUIT, rb"UNSAVED")
+    sh.quit_editor()
+    assert get(root + "/ro") == b"original\n"
+    assert os.listdir(root) == ["ro"]
+
+
+def test_disk_full_keeps_data(sh, root, out):
+    """Files are limited to 100 bytes here, so writing more fails part way."""
+    put(root + "/f", b"original\n")
+    put(root + "/src", b"s" * 500)
+    sh.edit("f")
+    sh.ed("n" * 300)
+    sh.ed(SAVE, rb"SAVE FAILED: no space")
+    sh.quit_editor(2)
+    assert "no space" in sh.cmd("cp src f")
+    assert "no space" in sh.cmd("echo " + "e" * 200 + " >> f")
+    assert get(root + "/f") == b"original\n"
+    assert sorted(os.listdir(root)) == ["f", "src"]
+
+
+def check_ram(binary):
+    """data + bss of the portable OS objects, against the budget and `mem`."""
+    total = 0
+    for name in ("main", "shell", "edit", "fs", "term"):
+        text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
+        total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
+    with tempfile.TemporaryDirectory() as tmp:
+        sh = OS(binary, tmp)
+        reported = int(re.search(r"total\s+(\d+)", sh.cmd("mem")).group(1))
+        sh.close()
+    print("static RAM: %d bytes measured, %d reported by mem, budget %d" % (total, reported, 200 * 1024))
+    assert 64 * 1024 < total <= 200 * 1024
+    assert abs(total - reported) <= 256, "mem is missing a static buffer"
+
+
+def main():
+    tests = [v for k, v in globals().items() if k.startswith("test_")]
+    failed = 0
+    for binary in sys.argv[1:]:
+        binary = os.path.abspath(binary)
+        for test in tests:
+            out = tempfile.mkdtemp(prefix="picoos-")
+            root = os.path.join(out, "root")
+            os.mkdir(root)
+            put(os.path.join(out, "secret"), b"TOPSECRET\n")
+            sh = None
+            try:
+                limit = 100 if test is test_disk_full_keeps_data else None
+                sh = OS(binary, root, limit)
+                test(sh, root, out)
+                sh.close()
+            except Exception as e:
+                failed += 1
+                print("FAIL %s %s: %r" % (os.path.basename(binary), test.__name__, e))
+                if sh:
+                    os.kill(sh.pid, 9)  # our own child
+            finally:
+                shutil.rmtree(out)
+        print("%s: %d tests run" % (os.path.basename(binary), len(tests)))
+    check_ram(os.path.abspath(sys.argv[1]))
+    print("FAILED: %d" % failed if failed else "OK")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
