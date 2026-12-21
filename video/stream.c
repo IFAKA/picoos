@@ -18,6 +18,7 @@
 _Static_assert(RING>=TCP_WND,"ring smaller than the TCP window");
 static unsigned char ring[RING]; static volatile unsigned rd,wr; static unsigned acked;
 static volatile int over; /* no more bytes will come */
+volatile int want; /* core 0 asks core 1 to stop reading: a jump is coming */
 static struct altcp_pcb *pcb; static struct altcp_tls_config *cfg; static ip_addr_t ip; static int found;
 static char url[3500],host[128]; static const char *path;
 static char head[2048]; static unsigned hlen; static int body,tries;
@@ -89,9 +90,14 @@ void stream_poll(void){
     printf("connecting again at %u KB\n",got/1024);
     drop(); start();
 }
+void stream_idle(void){heard=get_absolute_time(); tries=0;}
+void stream_seek(unsigned byte){
+    drop(); rd=wr; got=byte; over=0; tries=0; start();
+}
 int stream_get(void *dst,unsigned n){ /* core 1; 0 = the video ended */
     unsigned char *d=dst;
     while(n){
+        if(want)return 0;
         unsigned have=wr-rd;
         if(!have){ if(over&&wr==rd)return 0; __wfe(); continue; }
         __dmb();

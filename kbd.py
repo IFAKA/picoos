@@ -108,6 +108,11 @@ class Sound:
             self.playing = True
         self.heard = now
 
+    def pause(self):
+        if self.mpv and self.playing:
+            self.ask("set_property", "pause", True)
+            self.playing = False
+
     def tick(self):
         """No report for a while: the picture is waiting, so the sound waits too."""
         if self.fetch and self.fetch.poll() and not self.told:
@@ -139,7 +144,9 @@ class Video:
     """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
     This Mac finds that address; the Pico downloads and plays it."""
     ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
+    FIND = re.compile(rb"\x1b\]7777;find;([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
+    PAUSE = b"\x1b]7777;p\x07"
     LINK = re.compile(rb"https://(www\.|m\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
     def __init__(self):
@@ -147,9 +154,15 @@ class Video:
 
     def watch(self, data, port):
         self.seen += data
+        if self.PAUSE in self.seen:
+            self.sound.pause()
+            self.seen = self.seen.split(self.PAUSE)[-1]
         if times := list(self.TIME.finditer(self.seen)):
             self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
+        while found := self.FIND.search(self.seen):
+            self.seen = self.seen[found.end():]
+            write_all(port, self.search(found[1].decode(errors="replace")))
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -165,6 +178,23 @@ class Video:
                  "--", found[1].decode()], stdin=subprocess.DEVNULL, stdout=self.out,
                 stderr=subprocess.PIPE, start_new_session=True)
         self.seen = self.seen[-400:]
+
+    @staticmethod
+    def search(words):
+        """Up to 8 lines `title TAB link`, then an empty line: what the Pico shows for `yt WORDS`."""
+        try:
+            out = subprocess.run(
+                ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--flat-playlist", "--print",
+                 "%(title).48s\t%(id)s", "--", "ytsearch8:" + words],
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=25).stdout.decode(errors="replace").encode("ascii", "ignore").decode()  # the screen has no emoji
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        lines = []
+        for line in out.splitlines():
+            title, _, ident = line.rpartition("\t")
+            if title and re.fullmatch(r"[A-Za-z0-9_\-]{11}", ident):
+                lines.append("%s\thttps://www.youtube.com/watch?v=%s\n" % (title.replace("\t", " "), ident))
+        return ("".join(lines) + "\n").encode()
 
     def check(self, port):
         """Send the address to the Pico once yt-dlp has it."""

@@ -123,6 +123,11 @@ int plat_video(const char *url)
     (void)url;
     return PLAT_ENODEV;
 }
+int plat_search(const char *query, char *out, size_t n)
+{
+    (void)query; (void)out; (void)n;
+    return PLAT_ENODEV;
+}
 void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
 unsigned plat_millis(void) { return now_ms; }
 void plat_sleep(unsigned ms) { now_ms += ms; }

@@ -558,6 +558,33 @@ static int ask_computer(const char *url, char *to, size_t n)
     return 0;
 }
 
+int plat_search(const char *query, char *out, size_t n)
+{
+    while (getchar_timeout_us(0) >= 0)
+        ;
+    stdio_put_string("\033]7777;find;", 13, false, false);
+    stdio_put_string(query, (int)strlen(query), false, false);
+    stdio_put_string("\a", 1, false, false);
+    absolute_time_t until = make_timeout_time_ms(30000);
+    size_t len = 0;
+    int lines = 0;
+    while (!time_reached(until)) {
+        int c = getchar_timeout_us(100000);
+        if (c < 0 || c == '\r')
+            continue;
+        if (len + 2 >= n)
+            return -1;
+        out[len++] = (char)c;
+        if (c != '\n')
+            continue;
+        if (len == 1 || out[len - 2] == '\n') /* an empty line ends the list */
+            break;
+        lines++;
+    }
+    out[len] = '\0';
+    return time_reached(until) ? -1 : lines;
+}
+
 int plat_video(const char *url)
 {
     static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */

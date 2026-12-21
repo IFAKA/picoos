@@ -23,9 +23,14 @@ static struct {
     int quit;
 } sh;
 
+/* yt: search words typed, words joined, the answer's lines */
+static struct {
+    char q[OS_LINE_MAX], query[OS_LINE_MAX], list[1200];
+} yt;
+
 size_t shell_ram(void)
 {
-    return sizeof sh;
+    return sizeof sh + sizeof yt;
 }
 
 /* ---- line editing ---- */
@@ -245,7 +250,7 @@ static void cmd_help(void)
               "mem                  static RAM used by the OS\n"
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
-              "yt LINK              play a video (q stops)\n"
+              "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "exit                 leave\n");
 }
@@ -508,13 +513,72 @@ static void cmd_ssh(void)
     ssh_cmd(sh.argc, sh.argv);
 }
 
+/* yt WORDS: the computer searches YouTube, a number picks the video. Returns the link in url, or 0. */
+static int pick_video(const char *query, char *url, size_t n)
+{
+    if (!*query) {
+        size_t len = 0;
+        term_puts("search: ");
+        for (;;) {
+            int c = term_key();
+            if (c == '\r' || c == '\n')
+                break;
+            if ((c == 127 || c == 8) && len) {
+                len--;
+                term_puts("\b \b");
+            } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.q) {
+                yt.q[len++] = (char)c;
+                term_putc((char)c);
+            } else if (c == 27) {
+                term_putc('\n');
+                return 0;
+            }
+        }
+        yt.q[len] = '\0';
+        term_putc('\n');
+        query = yt.q;
+        if (!len)
+            return 0;
+    }
+    term_puts("searching...\n");
+    term_flush();
+    int found = plat_search(query, yt.list, sizeof yt.list);
+    if (found <= 0) {
+        term_puts(found ? "yt: no answer from the Mac (use the picoos command)\n" : "yt: nothing found\n");
+        return 0;
+    }
+    const char *links[8];
+    char *p = yt.list;
+    for (int i = 0; i < found && i < 8; i++) {
+        char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
+        if (!tab || !end || tab > end)
+            return 0;
+        *tab = *end = '\0';
+        char row[8];
+        snprintf(row, sizeof row, "%d ", i + 1);
+        term_puts(row);
+        term_text(p);
+        term_putc('\n');
+        links[i] = tab + 1;
+        p = end + 1;
+    }
+    term_puts("number plays it, q cancels\n");
+    for (;;) {
+        int c = term_key();
+        if (c >= '1' && c < '1' + found && c <= '8') {
+            snprintf(url, n, "%s", links[c - '1']);
+            return 1;
+        }
+        if (c == 'q' || c == 27)
+            return 0;
+    }
+}
+
 static void cmd_yt(void)
 {
+    char picked[96];
+    yt.query[0] = 0;
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
-    if (strncmp(url, "https://", 8)) {
-        term_puts("yt: needs one https:// link (in quotes)\n");
-        return;
-    }
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts("yt: needs the Pico\n");
         return;
@@ -522,6 +586,15 @@ static void cmd_yt(void)
     if (plat_wifi_state() != PLAT_WIFI_UP) {
         term_puts("yt: not connected (see wifi)\n");
         return;
+    }
+    if (strncmp(url, "https://", 8)) {
+        for (int i = 1; i < sh.argc; i++) {
+            strncat(yt.query, sh.argv[i], sizeof yt.query - strlen(yt.query) - 2);
+            strcat(yt.query, " ");
+        }
+        if (!pick_video(yt.query, picked, sizeof picked))
+            return;
+        url = picked;
     }
     term_puts("yt: Mac finds the address, Pico plays it (q stops)\n");
     term_flush();

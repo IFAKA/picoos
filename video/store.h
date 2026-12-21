@@ -10,3 +10,5 @@ int stream_get(void *,unsigned); /* core 1: 0 = the video ended */
 void back_to_os(void);  /* restart into picoos */
 void check_quit(void);  /* back_to_os() if q was typed */
 void lcd_bar(int done,int total,int colour);
+void stream_seek(unsigned byte); /* core 0, while core 1 is parked: continue from this byte of the file */
+void stream_idle(void); /* core 0: nothing is wrong, the player is paused */

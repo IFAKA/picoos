@@ -17,6 +17,7 @@
 #include "lcd.h"
 #include <string.h>
 #include "store.h"
+extern volatile int want;
 #include "hardware/watchdog.h"
 
 #define CS 17
@@ -52,7 +53,8 @@ static void *al(void *c,WORD32 a,WORD32 n){
 }
 static void fr(void *c,void *p){if(p!=pictures)free(p);}
 static volatile unsigned errs;
-static int get(void *p,unsigned n){return stream_get(p,n);}
+static unsigned fpos; /* how far the file has been read */
+static int get(void *p,unsigned n){fpos+=n; return stream_get(p,n);}
 static int put(const void *p,unsigned n);
 static void keep(void);
 #include "demux.h"
@@ -84,7 +86,13 @@ static int put(const void *src,unsigned n){
     memcpy(nal+len,s,n); len+=n; return 1;
 }
 static void keep(void){}
-static volatile int ended;
+static volatile int ended,parked; static volatile unsigned seekto,seekms;
+static void configure(void){
+    ivd_ctl_set_config_ip_t si={0}; ivd_ctl_set_config_op_t so={0}; si.u4_size=sizeof si; so.u4_size=sizeof so;
+    /* out in the order decoded: with the B pictures left out that is the order shown, and it needs 2 buffers less */
+    si.e_cmd=IVD_CMD_VIDEO_CTL; si.e_sub_cmd=IVD_CMD_CTL_SETPARAMS; si.e_vid_dec_mode=IVD_DECODE_FRAME; si.e_frm_skip_mode=IVD_SKIP_NONE; si.e_frm_out_mode=IVD_DECODE_FRAME_OUT;
+    ih264d_api_function(dec,&si,&so);
+}
 static void decode(void){
     ih264d_create_ip_t ci={0}; ih264d_create_op_t co={0};
     ci.s_ivd_create_ip_t.u4_size=sizeof ci; ci.s_ivd_create_ip_t.e_cmd=IVD_CMD_CREATE;
@@ -93,11 +101,19 @@ static void decode(void){
     if(ih264d_api_function(0,&ci,&co)){printf("create fail\n");for(;;)__wfe();}
     iv_obj_t *h=co.s_ivd_create_op_t.pv_handle; h->pv_fxns=(void*)ih264d_api_function; h->u4_size=sizeof(iv_obj_t); dec=h;
     ih264d_ctl_set_num_cores_ip_t ni={sizeof ni,IVD_CMD_VIDEO_CTL,(IVD_CONTROL_API_COMMAND_TYPE_T)IH264D_CMD_CTL_SET_NUM_CORES,1}; ih264d_ctl_set_num_cores_op_t no={sizeof no}; ih264d_api_function(h,&ni,&no);
-    ivd_ctl_set_config_ip_t si={0}; ivd_ctl_set_config_op_t so={0}; si.u4_size=sizeof si; so.u4_size=sizeof so;
-    /* out in the order decoded: with the B pictures left out that is the order shown, and it needs 2 buffers less */
-    si.e_cmd=IVD_CMD_VIDEO_CTL; si.e_sub_cmd=IVD_CMD_CTL_SETPARAMS; si.e_vid_dec_mode=IVD_DECODE_FRAME; si.e_frm_skip_mode=IVD_SKIP_NONE; si.e_frm_out_mode=IVD_DECODE_FRAME_OUT;
-    ih264d_api_function(h,&si,&so);
-    demux(); emit();
+    configure();
+    for(;;){
+        demux();
+        if(!want)break;
+        len=0; fresh=0; left_out=0; after=0; /* a half-read picture is dropped */
+        parked=1; __sev(); while(want)__wfe();
+        ivd_ctl_reset_ip_t ri={0}; ivd_ctl_reset_op_t ro={0}; ri.u4_size=sizeof ri; ro.u4_size=sizeof ro; ri.e_cmd=IVD_CMD_VIDEO_CTL; ri.e_sub_cmd=IVD_CMD_CTL_RESET;
+        ih264d_api_function(dec,&ri,&ro);
+        configure();
+        fpos=seekto; seen=(unsigned)(seekms*1000ull/frame_us); after=0;
+        replay_sets();
+    }
+    emit();
     ended=1; __sev();
     for(;;)__wfe();
 }
@@ -135,6 +151,46 @@ void back_to_os(void){
     watchdog_hw->scratch[0]=0; watchdog_reboot(0,0,100); for(;;)tight_loop_contents();
 }
 void check_quit(void){if(getchar_timeout_us(0)=='q')back_to_os();}
+/* The bar along the bottom: where we are in the video (white), or that the picture waits for data (yellow). */
+static uint64_t t0,bar_until; static int stalled,paused_for;
+static void bar(unsigned ms,int colour){
+    if(!totalms||ms>totalms){lcd_bar(1,1,colour); return;}
+    lcd_bar(1,1,0x2104); lcd_bar(ms?ms:1,totalms,colour);
+}
+static unsigned shown_ms(void){return (unsigned)(fdue*(uint64_t)frame_us/1000);}
+static void seek(int by){
+    if(!segs)return;
+    int at=(int)shown_ms()+by; if(at<0)at=0;
+    unsigned i=0; while(i+1<segs&&(int)segms[i+1]<=at)i++;
+    bar(segms[i],0xFFE0); stalled=1;
+    seekto=segoff[i]; seekms=segms[i]; full=0; __dmb(); want=1; __sev();
+    while(!parked)stream_poll();
+    stream_seek(seekto); full=0; t0=0; parked=0; __dmb(); want=0; __sev();
+}
+static void pause_play(void){
+    uint64_t from=time_us_64();
+    printf("\033]7777;p\007"); bar(shown_ms(),0xFFFF);
+    for(;;){
+        stream_poll(); stream_idle();
+        int c=getchar_timeout_us(0);
+        if(c=='q')back_to_os();
+        if(c==' '||c=='k')break;
+    }
+    if(t0)t0+=time_us_64()-from;
+    bar_until=time_us_64()+1500000;
+}
+static void keys(void){ /* space pauses; left and right jump 10 s, down and up 60 s; q stops */
+    int c=getchar_timeout_us(0),by=0;
+    if(c<0)return;
+    if(c=='q')back_to_os();
+    if(c==' '||c=='k')pause_play();
+    if(c=='j')by=-10000; else if(c=='l')by=10000;
+    if(c==27&&getchar_timeout_us(2000)=='['){
+        int e=getchar_timeout_us(2000);
+        by=e=='D'?-10000:e=='C'?10000:e=='B'?-60000:e=='A'?60000:0;
+    }
+    if(by)seek(by);
+}
 int main(void){
     clock_configure(clk_peri,0,CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS,clock_get_hz(clk_sys),clock_get_hz(clk_sys));
     stdio_init_all();
@@ -150,11 +206,13 @@ int main(void){
     for(int i=0;i<256;i++){ty[i]=(i-16)*75+32; tv_r[i]=(i-128)*102; tv_g[i]=(i-128)*-52; tu_g[i]=(i-128)*-25; tu_b[i]=(i-128)*129;}
     extern char __StackLimit,end; printf("free for decoder: %u KB\n",(unsigned)(&__StackLimit-&end)/1024);
     multicore_launch_core1_with_stack(decode,stack1,sizeof stack1);
-    uint64_t t0=0,mark=time_us_64(); unsigned n=0,late=0,worst=0,total=0; /* report every 150 pictures */
+    uint64_t mark=time_us_64(); unsigned n=0,late=0,worst=0,total=0; /* report every 150 pictures */
     for(;;){
+        uint64_t waited=time_us_64();
         while(!full){
             if(ended){printf("video ended\n"); sleep_ms(2000); back_to_os();}
-            stream_poll(); check_quit();
+            stream_poll(); keys();
+            if(!stalled&&time_us_64()-waited>700000){bar(shown_ms(),0xFFE0); stalled=1;}
         }
         uint64_t now=time_us_64(),at;
         if(!t0)t0=now-fdue*(uint64_t)frame_us;
@@ -171,7 +229,9 @@ int main(void){
         static uint64_t told; /* twice a second, unseen: which moment is on the screen, for the computer's sound */
         if(a-told>500000){told=a; printf("\033]7777;t;%u\007",(unsigned)(fdue*(uint64_t)frame_us/1000));}
         full=0; __sev();
-        check_quit();
+        if(stalled){stalled=0; bar(shown_ms(),0xFFFF); bar_until=time_us_64()+1500000;}
+        else if(bar_until&&time_us_64()>bar_until){bar_until=0; lcd_bar(1,1,1);}
+        keys();
         if(++n==150){now=time_us_64(); printf("%u MHz  video time %u s  pictures/s %.1f  late %u  draw %u us (worst %u)  errors %u\n",(unsigned)(clock_get_hz(clk_sys)/1000000),(unsigned)(fdue*(uint64_t)frame_us/1000000),150e6/(now-mark),late,total/150,worst,errs); mark=now;n=late=worst=total=0;}
     }
 }

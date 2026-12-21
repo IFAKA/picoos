@@ -362,6 +362,12 @@ int plat_video(const char *url)
     return PLAT_ENODEV;
 }
 
+int plat_search(const char *query, char *out, size_t n)
+{
+    (void)query; (void)out; (void)n;
+    return PLAT_ENODEV;
+}
+
 void plat_wifi_leave(void) {}
 void plat_wifi_ip(char ip[16]) { ip[0] = '\0'; }
 int plat_ping(const char *host, char ip[16]) { (void)host; ip[0] = '\0'; return PLAT_ENODEV; }
