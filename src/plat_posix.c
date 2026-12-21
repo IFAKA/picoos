@@ -354,9 +354,9 @@ int plat_rename(const char *from, const char *to)
 
 int plat_wifi_join(const char *ssid, const char *pass) { (void)ssid; (void)pass; return PLAT_ENODEV; }
 int plat_wifi_state(void) { return PLAT_ENODEV; }
-int plat_video(const char *url, plat_video_stats *out)
+int plat_video(const char *url)
 {
-    (void)url, (void)out;
+    (void)url;
     return PLAT_ENODEV;
 }
 

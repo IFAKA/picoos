@@ -34,7 +34,12 @@ check: picoos build/picoos-asan build/sim/picoos-sim
 
 PICO_SDK_PATH ?= $(HOME)/pico-sdk
 PICO_TC ?= $(HOME)/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin
+# TLS for the video player: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
+PICO_MBEDTLS_PATH ?= $(HOME)/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo
 pico:
+	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S video -B build/video -G Ninja \
+		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+	cmake --build build/video
 	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) cmake -S pico -B build/pico -G Ninja \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	cmake --build build/pico

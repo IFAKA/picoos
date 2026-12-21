@@ -1,10 +1,15 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
- * serial, files in on-board flash. Core 1 runs only during `yt` (video_pico.c). */
+ * serial, files in on-board flash. `yt` restarts into the video player (video/). */
+#include <string.h>
+
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
+#include "hardware/structs/nvic.h"
+#include "hardware/structs/scb.h"
+#include "hardware/watchdog.h"
 #include "lwip/dns.h"
 #include "lwip/icmp.h"
 #include "lwip/inet_chksum.h"
@@ -21,6 +26,7 @@
 #include "lcd.h"
 #include "os.h"
 #include "pico_lcd.h"
+#include "../video/store.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -105,9 +111,9 @@ static void run_flash_op(void *arg) /* interrupts are off here */
 {
     const flash_op *op = arg;
     if (op->page)
-        flash_range_program(FS_OFFSET + op->off, op->page, FFS_PAGE);
+        flash_range_program(op->off, op->page, FFS_PAGE);
     else
-        flash_range_erase(FS_OFFSET + op->off, FFS_SECTOR);
+        flash_range_erase(op->off, FFS_SECTOR);
 }
 
 const uint8_t *flash_base(void)
@@ -117,13 +123,13 @@ const uint8_t *flash_base(void)
 
 int flash_erase(uint32_t off)
 {
-    flash_op op = { off, NULL };
+    flash_op op = { FS_OFFSET + off, NULL };
     return flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK;
 }
 
 int flash_program(uint32_t off, const uint8_t *page)
 {
-    flash_op op = { off, page };
+    flash_op op = { FS_OFFSET + off, page };
     return flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK;
 }
 
@@ -353,8 +359,78 @@ void plat_screen_size(int *rows, int *cols)
     *cols = CON_COLS;
 }
 
+/* ---- yt: the player is a program of its own, it needs almost all the RAM ---- */
+
+static void jump_to_player(void)
+{
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
+    for (int i = 0; i < 2; i++) {
+        nvic_hw->icer[i] = ~0u;
+        nvic_hw->icpr[i] = ~0u;
+    }
+    scb_hw->vtor = XIP_BASE + PLAYER_AT;
+    __asm volatile("msr msplim, %0\n msr msp, %1\n bx %2" :: "r"(0), "r"(v[0]), "r"(v[1]));
+}
+
+/* the address of the video itself, as the computer on USB answers it */
+static int ask_computer(const char *url, char *to, size_t n)
+{
+    while (getchar_timeout_us(0) >= 0)
+        ;
+    stdio_put_string("\033]7777;get;", 11, false, false);
+    stdio_put_string(url, (int)strlen(url), false, false);
+    stdio_put_string("\a", 1, false, false);
+    absolute_time_t until = make_timeout_time_ms(90000);
+    size_t len = 0;
+    while (!time_reached(until)) {
+        int c = getchar_timeout_us(100000);
+        if (c < 0)
+            continue;
+        if (c == '\n' || c == '\r') {
+            to[len] = '\0';
+            return len > 8 && !strncmp(to, "https://", 8);
+        }
+        if ((len == 0 && c == 'q') || len + 1 >= n)
+            return 0;
+        to[len++] = (char)c;
+    }
+    return 0;
+}
+
+int plat_video(const char *url)
+{
+    static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
+    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
+        return PLAT_ENOENT;
+    if (url) {
+        memset(note, 0, sizeof note);
+        memcpy(note, "URL1", 4);
+        if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
+            return PLAT_ETIMEDOUT;
+        flash_op op = { URL_AT, NULL };
+        if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
+            return PLAT_EIO;
+        for (uint32_t i = 0; i < sizeof note; i += FFS_PAGE) {
+            flash_op page = { URL_AT + i, note + i };
+            if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
+                return PLAT_EIO;
+        }
+    } else if (memcmp((const void *)(XIP_BASE + VIDEO_AT), "VID1", 4)) {
+        return PLAT_EINVAL;
+    }
+    watchdog_hw->scratch[0] = PLAY_MAGIC;
+    watchdog_reboot(0, 0, 200);
+    for (;;)
+        tight_loop_contents();
+}
+
 int main(void)
 {
+    if (watchdog_hw->scratch[0] == PLAY_MAGIC) {
+        watchdog_hw->scratch[0] = 0;
+        jump_to_player();
+    }
     plat_init(NULL);
     net_boot();
     for (;;)

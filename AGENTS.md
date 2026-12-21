@@ -6,8 +6,10 @@ Run: `make run` (files live in `./disk`, or `./picoos --root DIR`). Check: `make
 Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
-Video: `yt "LINK"` (q stops), typed through `picoos`, which starts `yt.py` on the Mac: it gets the video, sends
-160x120 pictures over Wi-Fi and plays the sound; `video_pico.c` decodes and draws them. Log: `build/yt.log`.
+Video: `yt "LINK"` (q stops; `yt again` replays), typed through `picoos`. The Pico itself downloads and plays it
+(144p H.264, first ~2 min, no sound); the Mac only turns the link into the video's address. The player (`video/`) is
+a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Video storage:
+1 MB of flash at 1 MB.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
