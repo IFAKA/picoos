@@ -198,7 +198,7 @@ class Video:
                 t = int(float(parts[0]))
                 length = "%d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60) if t >= 3600 else "%d:%02d" % (t // 60, t % 60)
             except ValueError:
-                length = "LIVE"  # no length: a live stream
+                continue  # no length: a live stream, which the player cannot play yet
             title = " ".join(parts[1:-1]).strip()[:40]
             lines.append("%8s %s\thttps://www.youtube.com/watch?v=%s\n" % (length, title, parts[-1]))
         return ("".join(lines) + "\n").encode()

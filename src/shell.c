@@ -551,7 +551,7 @@ static int pick_video(int *page_at, char *url, size_t n)
         term_flush();
         int found = plat_search(query, page, yt.list, sizeof yt.list);
         if (found <= 0) {
-            term_puts(found ? "yt: no answer from the Mac (use the picoos command)\n" : "yt: nothing more found\n");
+            term_puts(found ? "yt: no answer (run picoos on the computer)\n" : "yt: nothing more found\n");
             if (found || !page)
                 return 0;
             page--; /* back to the last page that had videos */
@@ -606,11 +606,11 @@ static int pick_video(int *page_at, char *url, size_t n)
 
 static void yt_start(const char *url, int page)
 {
-    term_puts("yt: Mac finds the address, Pico plays it (q stops)\n");
+    term_puts("opening the video...\n");
     term_flush();
     switch (plat_video(url, yt.query, page)) { /* returns only when it cannot start */
     case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
-    case PLAT_ETIMEDOUT: term_puts("yt: no address from the Mac (use the picoos command)\n"); break;
+    case PLAT_ETIMEDOUT: term_puts("yt: no answer (run picoos on the computer)\n"); break;
     default: term_puts("yt: could not start\n");
     }
 }
