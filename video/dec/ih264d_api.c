@@ -1717,7 +1717,7 @@ WORD32 ih264d_allocate_static_bufs(iv_obj_t **dec_hdl, void *pv_api_ip, void *pv
     memset(pv_buf, 0, size);
     ps_dec->pv_pic_buf_mgr = pv_buf;
 
-    size = sizeof(struct pic_buffer_t) * (H264_MAX_REF_PICS * 2);
+    size = sizeof(struct pic_buffer_t) * PICO_PIC_BUFS;
     pv_buf = pf_aligned_alloc(pv_mem_ctxt, 128, size);
     RETURN_IF((NULL == pv_buf), IV_FAIL);
     memset(pv_buf, 0, size);
@@ -1800,12 +1800,12 @@ WORD32 ih264d_allocate_static_bufs(iv_obj_t **dec_hdl, void *pv_api_ip, void *pv
 
 
 
-    size = MAX_REF_BUF_SIZE * 2;
+    size = MAX_REF_BUF_SIZE; /* Pico: only the upper half was ever used */
     pv_buf = pf_aligned_alloc(pv_mem_ctxt, 128, size);
     RETURN_IF((NULL == pv_buf), IV_FAIL);
     memset(pv_buf, 0, size);
     ps_dec->pu1_ref_buff_base = pv_buf;
-    ps_dec->pu1_ref_buff = ps_dec->pu1_ref_buff_base + MAX_REF_BUF_SIZE;
+    ps_dec->pu1_ref_buff = ps_dec->pu1_ref_buff_base;
 
 
     size = ((sizeof(WORD16)) * PRED_BUFFER_WIDTH
@@ -1844,7 +1844,7 @@ WORD32 ih264d_allocate_static_bufs(iv_obj_t **dec_hdl, void *pv_api_ip, void *pv
     ps_dec->pu4_mbaff_wt_mat = pv_buf;
 
     size = sizeof(UWORD32) * 2 * 3
-                        * ((MAX_FRAMES << 1) * (MAX_FRAMES << 1));
+                        * (MAX_FRAMES * MAX_FRAMES); /* frames only: 16 x 16 references */
     pv_buf = pf_aligned_alloc(pv_mem_ctxt, 128, size);
     RETURN_IF((NULL == pv_buf), IV_FAIL);
     memset(pv_buf, 0, size);

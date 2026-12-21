@@ -72,7 +72,8 @@
 #define MB_DISABLE_LEFT_EDGE          0x04
 
 /** Maximum number of reference pics */
-#define MAX_REF_BUFS    32
+#define MAX_REF_BUFS    16 /* frames only: no field pictures on the Pico */
+#define PICO_PIC_BUFS   8 /* pictures kept at once; the RAM holds about 4 at 144p */
 #define MAX_DISP_BUFS_NEW 64
 #define MAX_FRAMES              16
 
