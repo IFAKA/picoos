@@ -230,7 +230,7 @@ int main(void){
     const int pins[]={CS,DC,RST,BL}; for(int i=0;i<4;i++){gpio_init(pins[i]);gpio_put(pins[i],i<3);gpio_set_dir(pins[i],GPIO_OUT);}
     lcd_init(); lcd_bar(0,1,0); gpio_put(BL,1);
     sleep_ms(2500); /* let the Mac open USB first */
-    can_return=!memcmp(IN_FLASH(RET_AT),"RET1",4);
+    can_return=!memcmp(IN_FLASH(RET_AT),"RET2",4);
     stream_open();
     int dma=dma_claim_unused_channel(true); dma_channel_config c=dma_channel_get_default_config(dma);
     channel_config_set_transfer_data_size(&c,DMA_SIZE_8); channel_config_set_dreq(&c,spi_get_dreq(spi0,true));

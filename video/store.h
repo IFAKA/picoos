@@ -1,6 +1,6 @@
 /* Flash layout. picoos keeps its files from 2 MB up, and the Wi-Fi name and password at 3 MB. */
 #define URL_AT 0x1FF000u     /* "URL1" + address: fetch this on the next start (written by picoos) */
-#define RET_AT 0x1FE000u     /* "RET1", page digit, search words: the list the player returns to (written by picoos) */
+#define RET_AT 0x1FE000u     /* "RET2", page digit, search words: the list the player returns to (written by picoos) */
 #define RET_MAGIC 0x79743d33u /* in watchdog scratch 1: picoos shows that list again */
 #define NET_AT_OFF 0x300000u /* written by picoos */
 #define PLAYER_AT 0x310000u   /* this player; picoos jumps to it */
