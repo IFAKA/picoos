@@ -92,6 +92,12 @@ def offer_install():
 
 def install():
     subprocess.run(["make", "-C", HERE, "pico"], check=True)
+    browser = os.path.join(HERE, "../browser")
+    if os.path.isdir(browser):  # always built now: an old one could sit where the files are
+        subprocess.run(["make", "-C", browser, "pico"], check=True)
+        browser = os.path.join(browser, "build/pico/browser.elf")
+    else:
+        browser = None
     if not os.path.isdir("/Volumes/RP2350"):  # ask the running program to restart for flashing
         try:
             subprocess.run(["picotool", "reboot", "-f", "-u"], timeout=10)
@@ -105,8 +111,7 @@ def install():
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
     subprocess.run(["picotool", "load", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../player/build/ytplay.elf")], check=True)
-    browser = os.path.join(HERE, "../browser/build/pico/browser.elf")
-    if os.path.exists(browser):
+    if browser:
         subprocess.run(["picotool", "load", "-v", browser], check=True)
     subprocess.run(["picotool", "load", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     if not os.environ.get("YT_ELF"):  # remember what is on the board now
