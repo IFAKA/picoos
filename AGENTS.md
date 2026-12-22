@@ -7,6 +7,8 @@ Put it on the board: `picoos install` (builds, restarts the Pico and loads it). 
 `cp` of the `.uf2`. `make pico` only builds. From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
+Joining: `pico/wifi_fast.h` (the same file in the player and `../browser/pico`) tries the last router, channel and address
+(flash 0x30F000) first; picoos and the browser write them, the player only reads.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.

@@ -20,6 +20,7 @@
 #include "pico/rand.h"
 #include "pico/aon_timer.h"
 #include "pico/cyw43_arch.h"
+#include "wifi_fast.h"
 #include "pico/flash.h"
 #include "pico/stdio.h"
 #include "pico/stdio_usb.h"
@@ -186,6 +187,7 @@ int plat_wifi_state(void)
 {
     if (!radio)
         return PLAT_WIFI_OFF;
+    wifi_fast_poll();
     switch (cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA)) {
     case CYW43_LINK_UP: return PLAT_WIFI_UP;
     case CYW43_LINK_JOIN:
@@ -216,8 +218,7 @@ int plat_wifi_join(const char *ssid, const char *pass)
     int state = plat_wifi_state();
     if (state == PLAT_WIFI_UP || state == PLAT_WIFI_JOINING)
         plat_wifi_leave();
-    uint32_t auth = pass[0] ? CYW43_AUTH_WPA2_MIXED_PSK : CYW43_AUTH_OPEN;
-    return cyw43_arch_wifi_connect_async(ssid, pass[0] ? pass : NULL, auth) ? PLAT_EIO : PLAT_OK;
+    return wifi_fast_join(ssid, pass) ? PLAT_EIO : PLAT_OK;
 }
 
 void plat_wifi_ip(char ip[16])

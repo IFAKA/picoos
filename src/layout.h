@@ -4,6 +4,7 @@
 #define QUE_AT 0x303000u     /* the player's queue: "QUE1" page, then the waiting rows */
 #define RET_MAGIC 0x79743d33u /* in watchdog scratch 1: picoos shows that list again */
 #define NET_AT_OFF 0x300000u /* written by picoos */
+/* 0x30F000: the last router, channel and address (wifi_fast.h, the same file in all three) */
 #define PLAYER_AT 0x310000u   /* this player; picoos jumps to it */
 #define PLAY_MAGIC 0x79743d31u /* in watchdog scratch 0: start the player, not picoos */
 #define BROWSER_AT 0x398000u /* the browser (repo ../browser, its pico/layout.h has the same numbers) */
