@@ -322,6 +322,15 @@ static void date_cmd(int argc, char **argv)
 {
     long long now = plat_time(), days = now / DAY;
     int secs = (int)(now % DAY), bad = 0;
+    if (argc == 2 && !strcmp(argv[1], "sync")) {
+        plat_time_set(0); /* forget the old one, so the server's counts */
+        if (!web_time()) {
+            plat_time_set(now);
+            say("date: no answer from the network");
+        }
+        argc = 1;
+        now = plat_time();
+    }
     for (int i = 1; i < argc; i++)
         if (!parse_date(argv[i], &days) && !parse_time(argv[i], &secs))
             bad = 1;

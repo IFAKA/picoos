@@ -34,6 +34,11 @@ void calc_cmd(int argc, char **argv);
 void run_cmd(const char *path, const char *shown_name);
 size_t lang_ram(void);
 
+/* web.c: a text browser. `web [ADDRESS]`, `search WORDS`, `date sync` */
+void web_cmd(int argc, char **argv);
+int web_time(void); /* asks a server for the time; 1 on success */
+size_t web_ram(void);
+
 /* fs.c: paths and safe writing */
 const char *fs_error(int err);
 /* Resolves arg against cwd into out[OS_PATH_MAX]. Fails on ".." above "/". */

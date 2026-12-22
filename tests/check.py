@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import fcntl, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, time
+import fcntl, http.server, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, threading, time
 
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
@@ -255,10 +255,56 @@ def test_disk_full_keeps_data(sh, root, out):
     assert sorted(os.listdir(root)) == ["f", "src"]
 
 
+def test_calc_and_programs(sh, root, out):
+    assert sh.cmd("calc 2*(3+4)/5") == "2.8"
+    assert "division by zero" in sh.cmd("calc 1/0")
+    assert "too many brackets" in sh.cmd("calc " + "(" * 40 + "1")
+    put(root + "/p", b'func show\n  print "n", n\nend\nn = 0\nwhile n < 3\n  n = n + 1\n'
+        b'  if n == 2\n    show\n  else\n    print n ^ 2\n  end\nend\nprint nope\n')
+    assert sh.cmd("run p") == "1\nn2\n9\nrun: line 13: unknown name"
+
+
+def test_clock_and_alerts(sh, root, out):
+    assert sh.cmd("date 2026-12-22 10:00") == "2026-12-22 10:00"
+    assert "2026-12-23 07:30" in sh.cmd("alarm 07:30 daily wake")
+    sh.cmd("cal add 2026-12-24 20:00 dinner")
+    assert "cal add" in sh.cmd("cal add 2026-02-31 10:00 no")
+    month = sh.cmd("cal")
+    assert "December 2026" in month and "22*" in month and "dinner" in month
+    sh.cmd("alarm rm 2")
+    assert "dinner" not in sh.cmd("alarm") and b"wake" in get(root + "/.alarms")
+    sh.cmd("timer 1s tea")
+    sh.wait(re.compile(rb"timer: tea - press a key"), timeout=5)
+    sh.keys("x", re.compile(rb""))  # closes the banner and is not typed
+    assert sh.cmd("echo ok") == "ok"
+    sh.cmd("note buy milk")
+    sh.cmd("note and eggs")
+    assert get(root + "/notes.txt") == b"buy milk\nand eggs\n"
+
+
+def test_web(sh, root, out):
+    page = (b"<html><head><title>t</title><script>var no;</script></head><body><nav>menu</nav>"
+            b"<h1>Caf&eacute; &amp; t\xc3\xa9</h1><p>one <a href=\"two\">next</a></p>")
+    web = http.server.HTTPServer(("127.0.0.1", 0), type("H", (http.server.BaseHTTPRequestHandler,), {
+        "log_message": lambda *a: None,
+        "do_GET": lambda h: (h.send_response(200), h.send_header("Content-Type", "text/html"), h.end_headers(),
+                             h.wfile.write(b"<p>second page</p>" if h.path == "/two" else page))}))
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        shown = sh.keys("web http://127.0.0.1:%d/%s" % (web.server_port, EOL), re.compile(rb"q quit"))
+        assert "Cafe & te" in shown and "next[1]" in shown and "menu" not in shown and "var no" not in shown, shown
+        sh.keys("1" + EOL, re.compile(rb"second page(.|\n)*q quit"))
+        sh.keys("b", re.compile(rb"Cafe(.|\n)*q quit"))
+        sh.keys("q", PROMPT)
+    finally:
+        web.shutdown()
+        web.server_close()
+
+
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

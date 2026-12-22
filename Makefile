@@ -6,13 +6,14 @@ NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
 NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
-SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/plat_posix.c
+SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/plat_posix.c
 HDR = src/os.h src/plat.h src/keys.h $(NL)/src/nl.h
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
 PICO_MBEDTLS_PATH ?= $(HOME)/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo
-MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util
+MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util \
+       ssl_tls ssl_client ssl_msg ssl_ciphersuites ssl_tls12_client ssl_debug_helpers_generated x509 x509_crt pk pk_wrap pk_ecc pkparse oid rsa rsa_alt_helpers ecdh md sha1 sha512 cipher cipher_wrap gcm
 MBEDLIB = build/mbed/libmbed.a
 CPPFLAGS += -Isrc -I$(NL)/src -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"'
 
@@ -43,7 +44,7 @@ run: picoos
 	./picoos
 
 # the real console, font and flash store over a fake screen and flash
-SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
+SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
 build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm

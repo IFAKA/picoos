@@ -266,6 +266,8 @@ static void cmd_help(void)
               "stopwatch            space lap, q stop\n"
               "note [TEXT]          add a line, or edit notes\n"
               "calc 2*(3+4)         calculator\n"
+              "web [ADDRESS]        read a page as text\n"
+              "search WORDS         search the web\n"
               "run FILE             run a program (^C stops)\n"
               "exit                 leave\n");
 }
@@ -505,13 +507,14 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
-    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram();
-    char text[260];
+    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram();
+    char text[300];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  web    %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files));
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)web,
+             (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files + web));
     term_puts(text);
 }
 
@@ -873,6 +876,11 @@ static void cmd_script(void)
         run_cmd(sh.path, sh.argv[1]);
 }
 
+static void cmd_web(void)
+{
+    web_cmd(sh.argc, sh.argv);
+}
+
 static void cmd_exit(void)
 {
     sh.quit = 1;
@@ -890,7 +898,7 @@ static const struct {
     { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
     { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
     { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },
-    { "calc", cmd_calc }, { "run", cmd_script },
+    { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
 };
 
 static void run_line(void)

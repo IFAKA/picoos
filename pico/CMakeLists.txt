@@ -9,11 +9,14 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c)
-# the few parts of mbedTLS that ssh needs (their warnings are not ours)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c)
+# the parts of mbedTLS that ssh and web need (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
     ${TLS}/ecdsa.c ${TLS}/sha256.c ${TLS}/asn1parse.c ${TLS}/asn1write.c ${TLS}/platform.c ${TLS}/platform_util.c)
+foreach(f ssl_tls ssl_client ssl_msg ssl_ciphersuites ssl_tls12_client ssl_debug_helpers_generated x509 x509_crt pk pk_wrap pk_ecc pkparse oid rsa rsa_alt_helpers ecdh md sha1 sha512 cipher cipher_wrap gcm)
+    list(APPEND THEIRS ${TLS}/${f}.c)
+endforeach()
 # tinycue (Apache-2.0, generated model): the ARM compiler warns about a path the Mac build proves unreachable
 set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
