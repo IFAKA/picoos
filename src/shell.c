@@ -561,6 +561,38 @@ static int ask_query(void)
     return 1;
 }
 
+/* A music query (the player reads it, ytsearch.h): \x02, then search words, after \x03 albums, \x04 artists or \x05
+ * playlists; or \x06 id (inside an album, artist or playlist), \x07 / \x0e video id (that song's album / artist), each then
+ * \x1f its name, \x1e and the query to go back to. */
+#define MUSIC_QUERY 96 /* plat_search takes no more */
+static const char *music_words(void) /* what was typed, under any albums opened since */
+{
+    const char *s = strrchr(yt.query, '\x1e');
+    s = s ? s + 1 : yt.query + 1;
+    return s + (*s >= 3 && *s <= 5);
+}
+
+static void music_open(char kind, const char *id, size_t idn, const char *name, size_t namen)
+{
+    char next[MUSIC_QUERY];
+    int n = snprintf(next, sizeof next, "\x02%c%.*s\x1f%.*s\x1e", kind, (int)idn, id, (int)(namen > 24 ? 24 : namen), name);
+    const char *back = yt.query + 1;
+    if (n + strlen(back) >= sizeof next) { /* too long a way back: straight to the words */
+        const char *root = strrchr(back, '\x1e');
+        back = root ? root + 1 : back;
+    }
+    snprintf(next + n, sizeof next - (size_t)n, "%s", back);
+    strcpy(yt.query, next);
+}
+
+static void music_kind(char kind) /* the same words as songs (0), albums, artists or playlists */
+{
+    char next[MUSIC_QUERY];
+    char mark[2] = { kind, '\0' };
+    snprintf(next, sizeof next, "\x02%s%s", mark, music_words());
+    strcpy(yt.query, next);
+}
+
 /* yt WORDS: the computer searches YouTube, a number picks the video. Returns the link in url, or 0. */
 static int pick_video(int *page_at, char *url, size_t n)
 {
@@ -595,10 +627,19 @@ static int pick_video(int *page_at, char *url, size_t n)
             page--; /* back to the last page that had videos */
             continue;
         }
-        const char *links[8];
+        const char *links[8], *rows[8];
         char *p = yt.list;
-        char head[40];
-        snprintf(head, sizeof head, "%.30s", query + (*query == '\x02'));
+        char head[44];
+        int music = *query == '\x02';
+        const char *name = music ? strchr(query, '\x1f') : NULL;
+        const char *end_of_name = name ? name + 1 + strcspn(name + 1, "\x1e") : NULL;
+        static const char *const kinds[] = { "", "  albums", "  artists", "  playlists" };
+        if (name && (!strchr(query, '\x1e') || name < strchr(query, '\x1e')))
+            snprintf(head, sizeof head, "%.*s", (int)(end_of_name - name - 1), name + 1);
+        else if (music)
+            snprintf(head, sizeof head, "%.24s%s", music_words(), kinds[query[1] >= 3 && query[1] <= 5 ? query[1] - 2 : 0]);
+        else
+            snprintf(head, sizeof head, "%.30s", query);
         term_puts("\x1b[H\x1b[2J");
         term_text(head);
         snprintf(head, sizeof head, "  (page %d)\n\n", page + 1);
@@ -617,29 +658,76 @@ static int pick_video(int *page_at, char *url, size_t n)
             title += *title == ' ';
             if (by)
                 *by = '\0';
+            int timed = !(digits == 1 && *length == '-'); /* albums, artists and top songs have no length */
             term_text(title);
             term_puts("\n   ");
             if (by && by[1]) {
                 term_text(by + 1);
-                term_puts(" - ");
+                if (timed)
+                    term_puts(" - ");
             }
             if (by)
                 *by = '\x1f';
             char after = length[digits];
             length[digits] = '\0';
-            term_text(length);
+            if (timed)
+                term_text(length);
             length[digits] = after;
             term_puts("\n\n");
+            rows[i] = title;
             *tab = '\t';
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts(" 1-8 play  n next  p back  / new search  q quit\n");
+        term_puts(music ? " 1-8 open  n/p page  / search  b back  q quit\n"
+                          " s songs a albums r artists l lists o/i+# its album/by"
+                        : " 1-8 play  n next  p back  / new search  q quit\n");
+        int of = 0; /* 'o' or 'i' typed: the next digit is the song whose album or artist is wanted */
         for (;;) {
             int c = term_key();
             if (c >= '1' && c < '1' + found && c <= '8') {
-                snprintf(url, n, "%.*s", (int)strcspn(links[c - '1'], "\n"), links[c - '1']);
-                return 1;
+                const char *link = links[c - '1'], *title = rows[c - '1'];
+                size_t len = strcspn(link, "\n");
+                const char *by = title + strcspn(title, "\x1f\t");
+                if (!strncmp(link, "b:", 2)) {
+                    if (of) {
+                        of = 0;
+                        continue;
+                    }
+                    music_open('\x06', link + 2, len - 2, title, (size_t)(by - title));
+                } else if (of) {
+                    if (len < 11)
+                        continue;
+                    by += *by == '\x1f';
+                    if (of == 'o')
+                        music_open('\x07', link + len - 11, 11, title, strcspn(title, "\x1f\t"));
+                    else
+                        music_open('\x0e', link + len - 11, 11, by, strcspn(by, "\t"));
+                } else {
+                    snprintf(url, n, "%.*s", (int)len, link);
+                    return 1;
+                }
+                page = 0;
+                yt.have = 0;
+                break;
+            }
+            if (music && (c == 'o' || c == 'i')) {
+                of = c;
+                continue;
+            }
+            of = 0;
+            if (music && (c == 's' || c == 'a' || c == 'r' || c == 'l')) {
+                music_kind(c == 'a' ? 3 : c == 'r' ? 4 : c == 'l' ? 5 : 0);
+                page = 0;
+                yt.have = 0;
+                break;
+            }
+            const char *back = music ? strchr(query, '\x1e') : NULL;
+            if (back && (c == 'b' || c == 27 || c == 8 || c == 127 || c == KEY_BACKSPACE)) {
+                memmove(yt.query + 1, back + 1, strlen(back + 1) + 1);
+                page = 0;
+                yt.have = 0;
+                break;
             }
             if (c == 'q' || c == 27)
                 return 0;
