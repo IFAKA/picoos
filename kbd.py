@@ -180,7 +180,7 @@ class Sound:
         drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
         # smoothed, so one late report does not count. Jump, never change mpv's speed: that moves its position by up to seconds
         self.drift = self.drift + (drift - self.drift) * 0.5 if self.playing else drift
-        if (not self.playing or abs(self.drift) > 0.15) and now - self.moved > 1.5:
+        if (not self.playing or abs(self.drift) > 0.1) and now - self.moved > 1.5:
             self.ask("set_property", "time-pos", seconds)
             self.moved = now
             self.drift = 0.0
@@ -291,7 +291,7 @@ class Video:
             self.back = False
             if self.LINK.fullmatch(link):
                 self.links = (self.links if kind == b"alt" else frozenset()) | {link}
-                self.launch("139/140", link.decode(), audio=True)
+                self.launch("139/ba[ext=m4a][abr<80]/140/ba", link.decode(), audio=True)  # dubbed videos name them 139-0, 139-1: take the original
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
