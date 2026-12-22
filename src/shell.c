@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app.h"
 #include "nl.h"
 #include "os.h"
 
@@ -294,6 +295,7 @@ static void cmd_help(void)
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
               "music [WORDS]        songs from YouTube Music (n next)\n"
+              "apps                 programs in flash\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "do WORDS             or just type what you want\n"
               "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
@@ -1241,10 +1243,62 @@ static void cmd_exit(void)
     sh.quit = 1;
 }
 
+/* The slot of the app with this name (the n bytes of it), or -1. */
+static int find_app(const char *name, size_t n)
+{
+    struct app_label l;
+    for (int i = 0; i < APP_SLOTS; i++) {
+        if (!plat_app(i, &l))
+            continue;
+        for (const char *w = l.names; *w; w += strspn(w, " ")) {
+            size_t len = strcspn(w, " ");
+            if (len == n && !memcmp(w, name, n))
+                return i;
+            w += len;
+        }
+    }
+    return -1;
+}
+
+static void cmd_apps(void)
+{
+    struct app_label l;
+    int any = 0;
+    for (int i = 0; i < APP_SLOTS; i++) {
+        if (!plat_app(i, &l))
+            continue;
+        any = 1;
+        term_puts(l.names);
+        term_puts(": ");
+        term_puts(l.help);
+        term_puts("\n");
+    }
+    if (!any)
+        term_puts("no apps on the board\n");
+}
+
+/* A name that is no command: an app gets the words as typed (after quotes), its own name first. */
+static void run_app(int slot)
+{
+    char words[250] = "";
+    for (int i = 0; i < sh.argc; i++) {
+        if (strlen(words) + strlen(sh.argv[i]) + 2 > sizeof words) {
+            fail(sh.argv[0], NULL, "too many words");
+            return;
+        }
+        if (i)
+            strcat(words, " ");
+        strcat(words, sh.argv[i]);
+    }
+    plat_app_run(slot, words);
+    fail(sh.argv[0], NULL, "could not start");
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
 } commands[] = {
+    { "apps", cmd_apps },
     { "help", cmd_help }, { "ls", cmd_ls }, { "cd", cmd_cd },
     { "pwd", cmd_pwd }, { "cat", cmd_cat }, { "echo", cmd_echo },
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
@@ -1269,6 +1323,8 @@ static int plain_words(void)
         for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++)
             if (strlen(commands[i].name) == n && !memcmp(p, commands[i].name, n))
                 return 0;
+        if (find_app(p, n) >= 0)
+            return 0;
         rest = p;
     }
     say(rest);
@@ -1291,6 +1347,11 @@ static void run_line(void)
             term_puts("error: > and >> only work with echo\n");
         else
             commands[i].run();
+        return;
+    }
+    int app = find_app(sh.argv[0], strlen(sh.argv[0]));
+    if (app >= 0) {
+        run_app(app);
         return;
     }
     fail(sh.argv[0], NULL, "unknown command (try help)");

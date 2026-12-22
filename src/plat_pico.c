@@ -33,6 +33,7 @@
 #include "os.h"
 #include "pico_lcd.h"
 #include "layout.h"
+#include "app.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -813,8 +814,54 @@ int plat_browse(const char *what)
         tight_loop_contents();
 }
 
+#define APP_JUMP 0x61707000u /* in watchdog scratch 0, plus the slot: start that app */
+
+static const uint32_t app_at[APP_SLOTS] = { PLAYER_AT, BROWSER_AT };
+static const uint32_t app_size[APP_SLOTS] = { BROWSER_AT - PLAYER_AT, BROWSER_END - BROWSER_AT };
+
+/* The label of a program that can start: its stack is in RAM, its entry in its slot. */
+static const struct app_label *app_there(int slot)
+{
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + app_at[slot]);
+    if (v[0] - 0x20000000u > 0x82000u || v[1] - (XIP_BASE + app_at[slot]) >= app_size[slot])
+        return NULL;
+    return app_label_in(v, app_size[slot]);
+}
+
+int plat_app(int slot, struct app_label *out)
+{
+    const struct app_label *l = app_there(slot);
+    if (l)
+        *out = *l;
+    return l != NULL;
+}
+
+int plat_app_run(int slot, const char *words)
+{
+    static uint8_t page[FFS_PAGE];
+    if (!app_there(slot) || strlen(words) >= sizeof page - 4)
+        return PLAT_ENOENT;
+    memset(page, 0, sizeof page);
+    memcpy(page, "ARG1", 4);
+    strcpy((char *)page + 4, words);
+    flash_op gone = { ARGS_AT, NULL }, put = { ARGS_AT, page };
+    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK ||
+        flash_safe_execute(run_flash_op, &put, 1000) != PICO_OK)
+        return PLAT_EIO;
+    watchdog_hw->scratch[0] = APP_JUMP + (uint32_t)slot;
+    restart();
+    for (;;)
+        tight_loop_contents();
+}
+
 int main(void)
 {
+    uint32_t slot = watchdog_hw->scratch[0] - APP_JUMP;
+    if (slot < APP_SLOTS) {
+        watchdog_hw->scratch[0] = 0;
+        if (app_there((int)slot))
+            jump_to(app_at[slot]);
+    }
     if (watchdog_hw->scratch[0] == PLAY_MAGIC) {
         watchdog_hw->scratch[0] = 0;
         jump_to(PLAYER_AT);

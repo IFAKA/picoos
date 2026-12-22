@@ -393,6 +393,8 @@ int plat_rename(const char *from, const char *to)
 
 int plat_wifi_join(const char *ssid, const char *pass) { (void)ssid; (void)pass; return PLAT_ENODEV; }
 int plat_wifi_state(void) { return PLAT_ENODEV; }
+int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
+int plat_app_run(int slot, const char *words) { (void)slot; (void)words; return PLAT_ENODEV; }
 int plat_browse(const char *what)
 {
     (void)what;

@@ -66,7 +66,12 @@ pico:
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico
 	python3 pico/report.py build/pico/picoos.elf
 
+# the example app (app.h); load it with: picotool load -v -x build/hello/hello.elf
+hello:
+	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) cmake -S apps/hello -B build/hello -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake --build build/hello
+
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check clean pico
+.PHONY: all run check clean pico hello

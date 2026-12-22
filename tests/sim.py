@@ -53,6 +53,13 @@ def test_persistence(flash):
     assert out.count("no such file") == 2 and "not a directory" in out, out
 
 
+def test_apps(flash):
+    out = run(flash, "apps\rhello big world\r", SIM_APP="1")[1]
+    assert "hello: example app" in out and "[app 1: hello big world]" in out, out
+    out = run(flash, "apps\rhello\r")[1]
+    assert "no apps on the board" in out and "unknown command" in out, out
+
+
 def test_screen(flash):
     """Redrawing only changed cells must end with the same pixels as drawing the end state."""
     keys = ("help\recho hello from the Pico\rmkdir notes\recho 'pack: screen, cable' > notes/list\r"

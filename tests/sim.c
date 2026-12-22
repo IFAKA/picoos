@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "app.h"
 #include "console.h"
 #include "flashfs.h"
 #include "keys.h"
@@ -118,6 +119,23 @@ long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; retu
 void plat_tcp_close(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
+/* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */
+int plat_app(int slot, struct app_label *out)
+{
+    static _Alignas(4) char flash_slot[256];
+    static const struct app_label label = { APP_MAGIC, "hello", "example app" };
+    memcpy(flash_slot + 64, &label, sizeof label);
+    const struct app_label *l = slot == 1 && getenv("SIM_APP") ? app_label_in(flash_slot, sizeof flash_slot) : NULL;
+    if (l)
+        *out = *l;
+    return l != NULL;
+}
+int plat_app_run(int slot, const char *words)
+{
+    printf("[app %d: %s]\n", slot, words);
+    dump();
+    exit(0);
+}
 int plat_browse(const char *what)
 {
     (void)what;

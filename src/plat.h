@@ -91,6 +91,12 @@ int plat_video(const char *url, const char *query, int page, const char *list); 
  * Returns only when it is not installed. */
 int plat_browse(const char *what);
 
+/* The app in flash slot 0 .. APP_SLOTS - 1 (app.h): 1 and its label, or 0. */
+struct app_label;
+int plat_app(int slot, struct app_label *out);
+/* Starts it in place of the OS with the typed words. Returns only when it cannot. */
+int plat_app_run(int slot, const char *words);
+
 /* True once after the player sent us back to the list: gives its search words and page. */
 int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
 
