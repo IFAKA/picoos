@@ -3,7 +3,8 @@ Small text-only computer OS for the Raspberry Pi Pico 2 W (RP2350, 520 KB RAM, n
 editor. No window manager. Runs in a macOS terminal and on the Pico 2 W with a 2.4" ILI9341 SPI screen.
 
 Run: `make run` (files live in `./disk`, or `./picoos-mac --root DIR`). Check: `make check` (< 20 s).
-Pico: `make pico` -> `build/pico/picoos.uf2` (copy it in BOOTSEL mode). From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
+Put it on the board: `picoos install` (builds, restarts the Pico and loads it). Give the owner that command, never a
+`cp` of the `.uf2`. `make pico` only builds. From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
