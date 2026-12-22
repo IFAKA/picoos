@@ -4,6 +4,9 @@ A text-only operating system for the **Raspberry Pi Pico 2 W** (RP2350, 520 KB R
 screen: shell, files, editor, Wi-Fi, an SSH client, and a **YouTube video player**. The Pico downloads the video over
 Wi-Fi and decodes **H.264** itself, at the stock 150 MHz. No overclock.
 
+Hobby project, not connected to or approved by YouTube or Google. Playing videos this way may break YouTube's
+Terms of Service; use it at your own risk.
+
 ```
 yt "https://youtu.be/aqz-KE-bpKQ"
 music daft punk
@@ -12,11 +15,10 @@ music daft punk
 ## What the video player does
 
 - Plays the whole video while it downloads. Nothing is saved.
-- 144p H.264, drawn at 288x162. B pictures that nothing else needs are skipped, so motion is less fluid than the
-  original.
-- A computer on the USB cable is still needed: it turns the YouTube link into the video's address with
-  [yt-dlp](https://github.com/yt-dlp/yt-dlp). The Pico then fetches and decodes the video.
-- The sound plays on the computer with [mpv](https://mpv.io), in step with the Pico's picture. The Pico has no sound.
+- 144p H.264. Test videos on the board ran at about 24 and 30 pictures per second.
+- The Pico finds the video's address itself. A computer on the USB cable is still needed for the keyboard and the
+  sound: it fetches the sound with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and plays it with [mpv](https://mpv.io),
+  in step with the Pico's picture. The Pico has no sound.
 - YouTube may refuse some videos (HTTP 403).
 - Measured: 371 seconds of one video with 0 decoder errors.
 
@@ -46,7 +48,10 @@ CMake, Ninja, mpv (for sound), [picotool](https://github.com/raspberrypi/picotoo
 mbedTLS 3.6.
 
 ```bash
-git clone https://github.com/IFAKA/picoos && cd picoos
+git clone https://github.com/IFAKA/picoos
+git clone https://github.com/IFAKA/pico-player player   # the video player, next to picoos
+git clone https://github.com/IFAKA/pico-nl nl           # typed sentences, next to picoos
+cd picoos
 make pico PICO_SDK_PATH=~/pico-sdk PICO_TC=/path/to/toolchain/bin PICO_MBEDTLS_PATH=/path/to/mbedtls
 ```
 
