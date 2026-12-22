@@ -373,7 +373,8 @@ def open_port(name):
 
 
 def update():
-    for folder in (os.path.join(HERE, "../yt"), HERE):
+    music_app = os.path.join(HERE, "../ytmusic")
+    for folder in (os.path.join(HERE, "../yt"), HERE) + ((music_app,) if os.path.isdir(music_app) else ()):
         print("updating " + os.path.basename(os.path.realpath(folder)))
         subprocess.run(["git", "-C", folder, "pull", "--ff-only"], check=True)
     install()
