@@ -37,6 +37,13 @@ int plat_init(const char *root);
 void plat_shutdown(void);
 
 int plat_read_key(void); /* blocks */
+int plat_key_ready(int ms); /* 1 when plat_read_key has something within ms */
+
+/* Seconds since 1970 in local time. Below 10^9 the date was never set: it counts from power-on. */
+long long plat_time(void);
+void plat_time_set(long long t);
+void plat_banner(const char *text); /* over the top row until NULL */
+int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */
 void plat_write(const char *s, size_t n);
 void plat_screen_size(int *rows, int *cols);
 

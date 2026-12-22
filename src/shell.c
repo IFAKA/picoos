@@ -258,7 +258,15 @@ static void cmd_help(void)
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "music [WORDS]        YouTube Music on the computer (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
-              "do WORDS             say it in plain words (wifi, files, video)\n"
+              "do WORDS             say it in plain words\n"
+              "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
+              "timer 10m [TEXT]     also 30s, 1h30m\n"
+              "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
+              "cal [add YYYY-MM-DD HH:MM TEXT]\n"
+              "stopwatch            space lap, q stop\n"
+              "note [TEXT]          add a line, or edit notes\n"
+              "calc 2*(3+4)         calculator\n"
+              "run FILE             run a program (^C stops)\n"
               "exit                 leave\n");
 }
 
@@ -497,13 +505,13 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
-    size_t nlram = nl_ram();
-    char text[180];
+    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram();
+    char text[220];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)(edit + shell + term + net + ssh + nlram));
+             (unsigned)clk, (unsigned)lang, (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang));
     term_puts(text);
 }
 
@@ -827,6 +835,44 @@ static void cmd_do(void)
     term_puts("do: no action for that yet\n");
 }
 
+static void cmd_clock(void)
+{
+    clock_cmd(sh.argc, sh.argv);
+}
+
+static void cmd_note(void)
+{
+    static const char path[] = "/notes.txt";
+    if (sh.argc == 1) {
+        edit_run(path, "notes.txt");
+        return;
+    }
+    int r = fs_begin(&sh.writer, path);
+    plat_info info;
+    if (r == PLAT_OK && plat_stat(path, &info) == PLAT_OK)
+        r = fs_append_file(&sh.writer, path);
+    for (int i = 1; r == PLAT_OK && i < sh.argc; i++) {
+        fs_put(&sh.writer, sh.argv[i], strlen(sh.argv[i]));
+        fs_put(&sh.writer, i + 1 < sh.argc ? " " : "\n", 1);
+    }
+    r = fs_commit(&sh.writer);
+    if (r != PLAT_OK)
+        fail("note", NULL, fs_error(r));
+}
+
+static void cmd_calc(void)
+{
+    calc_cmd(sh.argc, sh.argv);
+}
+
+static void cmd_script(void)
+{
+    if (sh.argc != 2)
+        fail("run", NULL, "needs one FILE");
+    else if (resolve("run", sh.argv[1], sh.path))
+        run_cmd(sh.path, sh.argv[1]);
+}
+
 static void cmd_exit(void)
 {
     sh.quit = 1;
@@ -842,6 +888,9 @@ static const struct {
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
     { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
+    { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
+    { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },
+    { "calc", cmd_calc }, { "run", cmd_script },
 };
 
 static void run_line(void)
@@ -865,11 +914,18 @@ static void run_line(void)
     fail(sh.argv[0], NULL, "unknown command (try help)");
 }
 
+void shell_exec(const char *line)
+{
+    snprintf(sh.line, sizeof sh.line, "%s", line);
+    run_line();
+}
+
 void shell_run(void)
 {
     strcpy(sh.cwd, "/");
     sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
+    clock_load();
     yt_back();
     while (!sh.quit && read_line())
         run_line();

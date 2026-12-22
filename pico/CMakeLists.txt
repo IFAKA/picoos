@@ -9,7 +9,7 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c)
 # the few parts of mbedTLS that ssh needs (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
@@ -24,7 +24,7 @@ target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # lwipopts.
 target_compile_definitions(picoos PRIVATE
     PICO_STACK_SIZE=0x1000           # all of scratch Y
     PICO_FLASH_ASSUME_CORE1_SAFE=1)  # core 1 is not used
-target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_dma hardware_spi hardware_flash hardware_clocks
+target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
     pico_cyw43_arch_lwip_threadsafe_background)
 pico_enable_stdio_usb(picoos 1)
 pico_enable_stdio_uart(picoos 0)

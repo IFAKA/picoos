@@ -21,6 +21,19 @@ int term_key(void);            /* flushes, then waits for a key */
 void term_flush(void);
 size_t term_ram(void);
 
+/* clock.c: date, alerts (timers, alarms, calendar) and the apps around them */
+void clock_load(void);
+int alerts_tick(void);    /* 1 while a banner is up */
+void alerts_dismiss(void);
+void clock_sync(const char *http_date); /* "Tue, 22 Dec 2026 10:00:00 GMT" */
+void clock_cmd(int argc, char **argv); /* date tz timer alarm cal stopwatch brightness */
+size_t clock_ram(void);
+
+/* lang.c: calc, and the small language `run` executes */
+void calc_cmd(int argc, char **argv);
+void run_cmd(const char *path, const char *shown_name);
+size_t lang_ram(void);
+
 /* fs.c: paths and safe writing */
 const char *fs_error(int err);
 /* Resolves arg against cwd into out[OS_PATH_MAX]. Fails on ".." above "/". */
@@ -41,6 +54,9 @@ int fs_append_file(fs_writer *w, const char *path);
 int fs_commit(fs_writer *w);
 void fs_abort(fs_writer *w);
 
+long fs_slurp(const char *path, char *buf, size_t n); /* bytes read (cut at n), or error */
+int fs_save(const char *path, const void *data, size_t n);
+
 void edit_run(const char *path, const char *shown_name);
 size_t edit_ram(void);
 
@@ -56,6 +72,7 @@ void ssh_cmd(int argc, char **argv);
 size_t ssh_ram(void);
 
 void shell_run(void);
+void shell_exec(const char *line); /* one command line, for scripts */
 size_t shell_ram(void);
 
 #endif

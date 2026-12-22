@@ -47,7 +47,15 @@ void term_text(const char *s)
 int term_key(void)
 {
     term_flush();
-    return plat_read_key();
+    for (;;) {
+        int ringing = alerts_tick();
+        if (!plat_key_ready(200))
+            continue;
+        int k = plat_read_key();
+        if (!ringing || k == KEY_EOF)
+            return k;
+        alerts_dismiss(); /* that key only closes the banner */
+    }
 }
 
 size_t term_ram(void)

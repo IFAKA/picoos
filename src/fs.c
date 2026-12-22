@@ -136,3 +136,29 @@ int fs_commit(fs_writer *w)
         plat_remove(w->tmp);
     return w->err;
 }
+
+long fs_slurp(const char *path, char *buf, size_t n)
+{
+    int h = plat_open(path, PLAT_READ);
+    if (h < 0)
+        return h;
+    size_t len = 0;
+    long got;
+    while (len < n && (got = plat_read(h, buf + len, n - len)) != 0) {
+        if (got < 0) {
+            plat_close(h);
+            return got;
+        }
+        len += (size_t)got;
+    }
+    plat_close(h);
+    return (long)len;
+}
+
+int fs_save(const char *path, const void *data, size_t n)
+{
+    static fs_writer w; /* holds a path: too big for the Pico's stack */
+    if (fs_begin(&w, path) == PLAT_OK)
+        fs_put(&w, data, n);
+    return fs_commit(&w);
+}

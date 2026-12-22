@@ -21,6 +21,7 @@ static struct {
     int raw_lf;                /* a remote shell: '\n' only goes down */
     int shift, graphics[2];    /* the VT100 line-drawing set */
     cursor_t saved;
+    char banner[CON_COLS + 1];
 } con;
 
 static void clear(int row, int from, int n)
@@ -55,6 +56,10 @@ static void flush(void)
             char v = con.cells[r][c];
             if (con.visible && r == con.cur.row && c == con.cur.col)
                 v = (char)(v ^ INVERSE);
+            if (r == 0 && con.banner[0]) {
+                size_t len = strlen(con.banner);
+                v = (char)((c < (int)len ? con.banner[c] : ' ') | INVERSE);
+            }
             if (v != con.shown[r][c]) {
                 con.shown[r][c] = v;
                 draw_cell(r, c, (unsigned char)v);
@@ -254,6 +259,15 @@ void console_write(const char *s, size_t n)
 {
     for (size_t i = 0; i < n; i++)
         feed((unsigned char)s[i]);
+    flush();
+}
+
+void console_banner(const char *text)
+{
+    size_t n = 0;
+    for (; text && text[n] && n < CON_COLS; n++)
+        con.banner[n] = text[n] >= 32 && text[n] < 127 ? text[n] : '?';
+    con.banner[n] = '\0';
     flush();
 }
 

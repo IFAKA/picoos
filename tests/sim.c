@@ -159,6 +159,12 @@ static int read_byte(int timeout_ms)
     return -1;
 }
 
+int plat_key_ready(int ms) { (void)ms; return 1; }
+static long long time_base;
+long long plat_time(void) { return time_base + now_ms / 1000; }
+void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
+void plat_banner(const char *text) { console_banner(text); }
+int plat_brightness(int percent) { (void)percent; return PLAT_OK; }
 int plat_read_key(void) { return keys_read(read_byte); }
 void plat_write(const char *s, size_t n)
 {

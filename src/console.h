@@ -10,6 +10,7 @@
 
 void console_init(void);
 void console_redraw(void); /* after something else drew on the screen */
+void console_banner(const char *text); /* over row 0 until NULL; the cells stay */
 void console_write(const char *s, size_t n); /* redraws changed cells on return */
 
 #endif

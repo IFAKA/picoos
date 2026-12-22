@@ -6,6 +6,7 @@
 #include "hardware/dma.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
+#include "hardware/pwm.h"
 #include "hardware/spi.h"
 #include "hardware/structs/nvic.h"
 #include "hardware/structs/scb.h"
@@ -16,6 +17,7 @@
 #include "lwip/raw.h"
 #include "lwip/tcp.h"
 #include "pico/rand.h"
+#include "pico/aon_timer.h"
 #include "pico/cyw43_arch.h"
 #include "pico/flash.h"
 #include "pico/stdio.h"
@@ -484,8 +486,19 @@ int plat_random(void *p, size_t n)
     return PLAT_OK;
 }
 
+static int pending = -1; /* a byte plat_key_ready took */
+
+static int take_pending(void)
+{
+    int c = pending;
+    pending = -1;
+    return c;
+}
+
 int plat_poll_byte(void)
 {
+    if (pending >= 0)
+        return take_pending();
     int c = getchar_timeout_us(0);
     return c < 0 ? -1 : c;
 }
@@ -495,6 +508,8 @@ int plat_poll_byte(void)
 static int read_byte(int timeout_ms)
 {
     int c;
+    if (pending >= 0)
+        return take_pending();
     do {
         c = getchar_timeout_us(timeout_ms < 0 ? 100000u : (uint32_t)timeout_ms * 1000u);
         if (c < 0 && timeout_ms < 0)
@@ -506,6 +521,49 @@ static int read_byte(int timeout_ms)
 int plat_read_key(void)
 {
     return keys_read(read_byte);
+}
+
+int plat_key_ready(int ms)
+{
+    if (pending < 0) {
+        int c = getchar_timeout_us((uint32_t)ms * 1000u);
+        if (c >= 0)
+            pending = c;
+        else
+            net_tick();
+    }
+    return pending >= 0;
+}
+
+/* The always-on timer: it should keep counting while the video player runs (not checked on the board). */
+long long plat_time(void)
+{
+    struct timespec t = { 0, 0 };
+    if (!aon_timer_is_running())
+        aon_timer_start(&t);
+    aon_timer_get_time(&t);
+    return (long long)t.tv_sec;
+}
+
+void plat_time_set(long long to)
+{
+    struct timespec t = { (time_t)to, 0 };
+    if (!aon_timer_is_running())
+        aon_timer_start(&t);
+    else
+        aon_timer_set_time(&t);
+}
+
+void plat_banner(const char *text) { console_banner(text); }
+
+int plat_brightness(int percent)
+{
+    unsigned slice = pwm_gpio_to_slice_num(PIN_BL);
+    gpio_set_function(PIN_BL, GPIO_FUNC_PWM);
+    pwm_set_wrap(slice, 999);
+    pwm_set_gpio_level(PIN_BL, (uint16_t)(percent * 10));
+    pwm_set_enabled(slice, true);
+    return PLAT_OK;
 }
 
 void plat_write(const char *s, size_t n)

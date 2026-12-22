@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "keys.h"
@@ -123,6 +124,35 @@ void plat_write(const char *s, size_t n)
         n -= (size_t)w;
     }
 }
+
+int plat_key_ready(int ms)
+{
+    struct pollfd p = { STDIN_FILENO, POLLIN, 0 };
+    return poll(&p, 1, ms) > 0;
+}
+
+static long long time_shift; /* what `date` changed: the Mac's clock stays */
+
+long long plat_time(void)
+{
+    time_t now = time(NULL);
+    struct tm local;
+    localtime_r(&now, &local);
+    return (long long)now + local.tm_gmtoff + time_shift;
+}
+
+void plat_time_set(long long t) { time_shift += t - plat_time(); }
+
+void plat_banner(const char *text)
+{
+    if (!text)
+        return;
+    plat_write("\x1b" "7\x1b[1;1H\x1b[7m", 12);
+    plat_write(text, strlen(text));
+    plat_write("\x1b[0m\x1b" "8", 6);
+}
+
+int plat_brightness(int percent) { (void)percent; return PLAT_ENODEV; }
 
 void plat_screen_size(int *rows, int *cols)
 {
@@ -376,7 +406,12 @@ int plat_search(const char *query, int page, char *out, size_t n)
 void plat_wifi_leave(void) {}
 void plat_wifi_ip(char ip[16]) { ip[0] = '\0'; }
 int plat_ping(const char *host, char ip[16]) { (void)host; ip[0] = '\0'; return PLAT_ENODEV; }
-unsigned plat_millis(void) { return 0; }
+unsigned plat_millis(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (unsigned)((unsigned long long)t.tv_sec * 1000u + (unsigned long long)t.tv_nsec / 1000000u);
+}
 void plat_sleep(unsigned ms) { (void)ms; }
 int plat_net_save(const void *buf, size_t n) { (void)buf; (void)n; return PLAT_ENODEV; }
 int plat_net_load(void *buf, size_t n) { (void)buf; (void)n; return PLAT_ENODEV; }
