@@ -292,6 +292,7 @@ static void cmd_help(void)
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
+              "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
               "music [WORDS]        songs from YouTube Music (n next)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "do WORDS             or just type what you want\n"
@@ -891,6 +892,22 @@ static void video(int music) /* `yt` and `music`: the same list and player */
     yt_start(url, page);
 }
 
+/* Pinterest pictures: the search, the grid and the zoom are all in the player (its pins.h). \x03 marks the words. */
+static void cmd_pins(void)
+{
+    char words[96] = "\x03"; /* plat_search_box takes no more */
+    if (plat_wifi_state() == PLAT_ENODEV) {
+        term_puts("pins: needs the Pico\n");
+        return;
+    }
+    for (int i = 1; i < sh.argc && strlen(words) + 2 < sizeof words; i++) {
+        if (i > 1)
+            strcat(words, " ");
+        strncat(words, sh.argv[i], sizeof words - strlen(words) - 1);
+    }
+    plat_search_box(words, 0); /* returns only where there is no player */
+    term_puts("pins: no player on the board (picoos install)\n");
+}
 static void cmd_yt(void) { video(0); }
 static void cmd_music(void) { video(1); }
 
@@ -1233,7 +1250,7 @@ static const struct {
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
-    { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
+    { "yt", cmd_yt }, { "music", cmd_music }, { "pins", cmd_pins }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
     { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
     { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },
     { "find", cmd_find }, { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
