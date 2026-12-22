@@ -721,15 +721,23 @@ static int pick_video(int *page_at, char *url, size_t n)
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts(music ? " up/down enter or 1-8  n/p page  / search  b q\n"
-                          " s songs a albums r artists l lists\n o# its album i# its artist e# queue w# play next"
+        term_puts(music ? " j/k enter or 1-8  n/p page  / search  b q\n"
+                          " s songs a albums r artists l lists\n o album i artist e queue w play next"
                         : " 1-8 play  n next  p back  / new search  q quit\n");
         int sel = 0; /* the row the arrows are on: each row is 3 lines, after 2 */
         if (found > 0)
             term_puts("\x1b[s\x1b[3;1H>\x1b[u");
-        int of = 0; /* 'o' or 'i' typed: the next digit is the song whose album or artist is wanted */
         for (;;) {
             int c = term_key();
+            int of = 0; /* 'o', 'i', 'e' or 'w': what to do with the row the arrow is on */
+            if (music && found > 0 && (c == 'o' || c == 'i' || c == 'e' || c == 'w')) {
+                of = c;
+                c = '1' + sel;
+            }
+            if (c == 'k')
+                c = KEY_UP;
+            if (c == 'j')
+                c = KEY_DOWN;
             if ((c == KEY_UP && sel > 0) || (c == KEY_DOWN && sel + 1 < found && sel < 7)) {
                 char move[48];
                 int to = sel + (c == KEY_UP ? -1 : 1);
@@ -746,17 +754,14 @@ static int pick_video(int *page_at, char *url, size_t n)
                 size_t len = strcspn(link, "\n");
                 const char *by = title + strcspn(title, "\x1f\t");
                 if (!strncmp(link, "b:", 2)) {
-                    if (of) {
-                        of = 0;
+                    if (of)
                         continue;
-                    }
                     music_open('\x06', link + 2, len - 2, title, (size_t)(by - title));
                 } else if (of == 'e' || of == 'w') {
                     const char *row = title; /* the row as the player reads it: "LENGTH title \x1f channel TAB link" */
                     while (row > yt.list && row[-1] != '\n')
                         row--;
                     int waiting = plat_queue(row, (size_t)(link - row) + len, of == 'w');
-                    of = 0;
                     char note[40];
                     snprintf(note, sizeof note, waiting < 0 ? "\r queue is full" : "\r queued: %d waiting  ", waiting);
                     term_puts(note);
@@ -778,11 +783,6 @@ static int pick_video(int *page_at, char *url, size_t n)
                 yt.have = 0;
                 break;
             }
-            if (music && (c == 'o' || c == 'i' || c == 'e' || c == 'w')) {
-                of = c;
-                continue;
-            }
-            of = 0;
             if (music && (c == 's' || c == 'a' || c == 'r' || c == 'l')) {
                 music_kind(c == 'a' ? 3 : c == 'r' ? 4 : c == 'l' ? 5 : 0);
                 page = 0;
