@@ -8,7 +8,7 @@
 
 Once connected, type `help` to see what the Pico itself can do.
 The sound of a video plays on this computer (needs mpv)."""
-import glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
+import errno, fcntl, glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
@@ -390,6 +390,7 @@ class Video:
 
 def open_port(name):
     port = os.open(name, os.O_RDWR | os.O_NOCTTY)
+    fcntl.ioctl(port, termios.TIOCEXCL)  # two readers would take each other's replies
     tty.setraw(port, termios.TCSANOW)
     write_all(port, b"\x1b[99~")  # an unused key: makes picoos redraw its line
     return port
@@ -417,7 +418,12 @@ def main():
     ports = args or find_ports()
     if len(ports) != 1:
         sys.exit("More than one board. Pick one: " + " or ".join("picoos " + p for p in ports))
-    port = open_port(ports[0])
+    try:
+        port = open_port(ports[0])
+    except OSError as e:
+        if e.errno != errno.EBUSY:
+            raise
+        sys.exit("picoos is already open in another window. Close that one first.")
     saved = termios.tcgetattr(0) if os.isatty(0) else None
     print("Connected. Type help. Ctrl-] quits. Nothing answers? Run: picoos install")
     size = shutil.get_terminal_size()
