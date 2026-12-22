@@ -397,6 +397,11 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
     return 0;
 }
 
+int plat_queue(const char *row, size_t len, int front)
+{
+    (void)row; (void)len; (void)front;
+    return -1;
+}
 int plat_search(const char *query, int page, char *out, size_t n)
 {
     (void)query; (void)page; (void)out; (void)n;

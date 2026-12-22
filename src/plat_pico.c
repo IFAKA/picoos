@@ -639,6 +639,41 @@ static int put_note(const uint8_t *note)
     return PLAT_OK;
 }
 
+int plat_queue(const char *row, size_t len, int front)
+{
+    static uint8_t next[FFS_SECTOR];
+    const char *at = (const char *)IN_FLASH(QUE_AT), *rows = at + FFS_PAGE;
+    int have = !memcmp(at, "QUE1", 4) && memchr(rows, 0, FFS_SECTOR - FFS_PAGE);
+    size_t old = have ? strlen(rows) : 0;
+    memset(next, 0, sizeof next);
+    memcpy(next, "QUE1", 4);
+    if (have)
+        memcpy(next, at, FFS_PAGE);
+    if (row) {
+        if (old + len + 2 > FFS_SECTOR - FFS_PAGE)
+            return -1;
+        char *to = (char *)next + FFS_PAGE;
+        memcpy(to + (front ? len + 1 : old), row, len);
+        to[(front ? len : old + len)] = '\n';
+        if (old)
+            memcpy(to + (front ? len + 1 : 0), rows, old);
+    } else if (!have) {
+        return 0;
+    }
+    flash_op gone = { QUE_AT, NULL };
+    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
+        return -1;
+    for (size_t i = 0; i < FFS_SECTOR; i += FFS_PAGE) {
+        flash_op page = { QUE_AT + i, next + i };
+        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
+            return -1;
+    }
+    int count = 0;
+    for (const char *q = (const char *)next + FFS_PAGE; (q = strchr(q, '\n')); q++)
+        count++;
+    return count;
+}
+
 int plat_search(const char *query, int page, char *out, size_t n)
 {
     static uint8_t note[FFS_SECTOR];

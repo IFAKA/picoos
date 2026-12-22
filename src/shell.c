@@ -680,7 +680,7 @@ static int pick_video(int *page_at, char *url, size_t n)
             p = end + 1;
         }
         term_puts(music ? " 1-8 open  n/p page  / search  b back  q quit\n"
-                          " s songs a albums r artists l lists o/i+# its album/by"
+                          " s songs a albums r artists l lists\n o# its album i# its artist e# queue w# play next"
                         : " 1-8 play  n next  p back  / new search  q quit\n");
         int of = 0; /* 'o' or 'i' typed: the next digit is the song whose album or artist is wanted */
         for (;;) {
@@ -695,6 +695,17 @@ static int pick_video(int *page_at, char *url, size_t n)
                         continue;
                     }
                     music_open('\x06', link + 2, len - 2, title, (size_t)(by - title));
+                } else if (of == 'e' || of == 'w') {
+                    const char *row = title; /* the row as the player reads it: "LENGTH title \x1f channel TAB link" */
+                    while (row > yt.list && row[-1] != '\n')
+                        row--;
+                    int waiting = plat_queue(row, (size_t)(link - row) + len, of == 'w');
+                    of = 0;
+                    char note[40];
+                    snprintf(note, sizeof note, waiting < 0 ? "\r queue is full" : "\r queued: %d waiting  ", waiting);
+                    term_puts(note);
+                    term_flush();
+                    continue;
                 } else if (of) {
                     if (len < 11)
                         continue;
@@ -711,7 +722,7 @@ static int pick_video(int *page_at, char *url, size_t n)
                 yt.have = 0;
                 break;
             }
-            if (music && (c == 'o' || c == 'i')) {
+            if (music && (c == 'o' || c == 'i' || c == 'e' || c == 'w')) {
                 of = c;
                 continue;
             }
@@ -797,6 +808,8 @@ static void video(int music) /* `yt` and `music`: the same list and player */
         return;
     }
     strcpy(yt.query, music ? "\x02" : "");
+    if (music)
+        plat_queue(NULL, 0, 0); /* a new `music` starts with an empty queue */
     yt.shown = 0;
     yt.have = 0;
     if (strncmp(url, "https://", 8)) {

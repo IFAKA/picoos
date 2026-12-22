@@ -14,7 +14,8 @@ Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 1 MB (`pico/report.py`); the link to play and
 the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).
 
-Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02.
+Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see `shell.c` and the player's `ytsearch.h`).
+In the list: `s a r l` songs/albums/artists/playlists, a number opens, `b` back, `o`/`i` + number = that song's album/artist, `e`/`w` + number = queue / play next (a new `music` empties the queue). In the player: `p` previous, `r` repeat, `s` shuffle, `-`/`=` volume, `a`/`i` album/artist.
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 

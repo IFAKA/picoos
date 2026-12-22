@@ -89,6 +89,9 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
 
 /* Asks the computer on USB to search YouTube (page 0, 1, ... of 8 results). out gets up to 8 lines "title<TAB>link\n".
  * Returns the number of lines, 0 if none, negative on failure. */
+/* The player's queue. row: a list row "... TAB link" (len bytes) added at the end, or at the front; NULL empties the
+ * queue. Returns how many songs wait, or -1 if it cannot (full, or no player). */
+int plat_queue(const char *row, size_t len, int front);
 int plat_search(const char *query, int page, char *out, size_t n);
 
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
