@@ -307,6 +307,8 @@ def test_do_apps(sh, root, out):
     assert "> cal" in sh.cmd("do show my calendar")
     sh.cmd("do remind me to buy milk")
     assert get(root + "/notes.txt") == b"buy milk\n"
+    assert "timer 2 set" in sh.cmd("set a timer for five minutes")
+    assert "> cal" in sh.cmd("show my calendar")
 
 
 def check_ram(binary):

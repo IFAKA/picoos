@@ -258,7 +258,7 @@ static void cmd_help(void)
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "music [WORDS]        YouTube Music on the computer (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
-              "do WORDS             say it in plain words\n"
+              "do WORDS             or just type what you want\n"
               "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
               "timer 10m [TEXT]     also 30s, 1h30m\n"
               "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
@@ -945,19 +945,20 @@ static int app_line(const char *intent, const char *s)
     return -1;
 }
 
-static void cmd_do(void)
+/* The words of the line from argv[from] on, as something to do. */
+static void say(int from)
 {
     char sentence[OS_LINE_MAX];
     size_t n = 0;
-    for (int i = 1; i < sh.argc && n < sizeof sentence; i++)
-        n += snprintf(sentence + n, sizeof sentence - n, "%s%s", i > 1 ? " " : "", sh.argv[i]);
+    for (int i = from; i < sh.argc && n < sizeof sentence; i++)
+        n += snprintf(sentence + n, sizeof sentence - n, "%s%s", i > from ? " " : "", sh.argv[i]);
     if (n == 0 || n >= sizeof sentence) {
-        term_puts("do: say what you want, for example: do am i online\n");
+        term_puts("do: say what you want, for example: do am i online\n"); /* only `do` alone */
         return;
     }
     const char *intent = nl_intent(sentence);
     if (!intent) {
-        term_puts("do: not sure what you mean (try help)\n");
+        term_puts("not sure what you mean (try help)\n");
         return;
     }
     int app = app_line(intent, sentence);
@@ -983,7 +984,12 @@ static void cmd_do(void)
             run_line();
         return;
     }
-    term_puts("do: no action for that yet\n");
+    term_puts("no action for that yet\n");
+}
+
+static void cmd_do(void)
+{
+    say(1);
 }
 
 static void cmd_clock(void)
@@ -1067,7 +1073,10 @@ static void run_line(void)
             commands[i].run();
         return;
     }
-    fail(sh.argv[0], NULL, "unknown command (try help)");
+    if (sh.argc > 1 && !sh.redirect)
+        say(0); /* not a command, several words: plain language */
+    else
+        fail(sh.argv[0], NULL, "unknown command (try help)");
 }
 
 void shell_exec(const char *line)

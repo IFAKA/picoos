@@ -16,7 +16,7 @@ the link to play and the way back.
 
 Music: `music [WORDS]` = YouTube Music songs, no account. the app is its own repo (pico-ytmusic, `../ytmusic`), run on the Mac; the Pico is only its screen (`plat_music`: text and the player as pictures). The keys stay on the Mac.
 
-Plain words: `do WORDS` (`do am i online`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
+Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the video player or `music`); `note`; `calc`, `run FILE` (`lang.c`: print, input,
