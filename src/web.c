@@ -849,6 +849,8 @@ void web_cmd(int argc, char **argv)
     for (int i = 1; i < argc && used < sizeof wb.words; i++)
         used += (size_t)snprintf(words + used, sizeof wb.words - used, "%s%s", i > 1 ? " " : "", argv[i]);
     int searching = !strcmp(argv[0], "search");
+    if (!words[0] && !searching)
+        plat_browse("home"); /* returns only without the browser: then the small one here */
     if (!words[0]) {
         term_puts(searching ? "search: " : "web address: ");
         size_t n = 0;
@@ -873,6 +875,9 @@ void web_cmd(int argc, char **argv)
         if (!n)
             return;
     }
+    char ask[sizeof wb.words + 1];
+    snprintf(ask, sizeof ask, "%s%s", searching ? "?" : "", words);
+    plat_browse(ask);
     if (plat_wifi_state() == PLAT_WIFI_OFF || plat_wifi_state() == PLAT_WIFI_JOINING) {
         for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++)
             plat_sleep(100);

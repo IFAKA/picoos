@@ -84,6 +84,10 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
  * the video player in place of the OS, so it returns only on failure. */
 int plat_video(const char *url, const char *query, int page, const char *list); /* query, page: the list to come back to ("" = none) */
 
+/* Starts the browser in place of the OS on an address, on words ("?words": always a search) or on "home", its start page.
+ * Returns only when it is not installed. */
+int plat_browse(const char *what);
+
 /* True once after the player sent us back to the list: gives its search words and page. */
 int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
 

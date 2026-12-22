@@ -589,14 +589,14 @@ void plat_screen_size(int *rows, int *cols)
 
 /* ---- yt: the player is a program of its own, it needs almost all the RAM ---- */
 
-static void jump_to_player(void)
+static void jump_to(uint32_t program)
 {
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + program);
     for (int i = 0; i < 2; i++) {
         nvic_hw->icer[i] = ~0u;
         nvic_hw->icpr[i] = ~0u;
     }
-    scb_hw->vtor = XIP_BASE + PLAYER_AT;
+    scb_hw->vtor = XIP_BASE + program;
     __asm volatile("msr msplim, %0\n msr msp, %1\n bx %2" :: "r"(0), "r"(v[0]), "r"(v[1]));
 }
 
@@ -763,11 +763,45 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         tight_loop_contents();
 }
 
+static int browser_there(void)
+{
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + BROWSER_AT);
+    return v[0] - 0x20000000u <= 0x82000u && v[1] - (XIP_BASE + BROWSER_AT) < BROWSER_END - BROWSER_AT;
+}
+
+int plat_browse(const char *what)
+{
+    static union { struct page_note note; uint8_t bytes[3 * FFS_PAGE]; } to;
+    _Static_assert(sizeof(struct page_note) <= sizeof to.bytes, "the note fits");
+    if (!browser_there() || strlen(what) >= sizeof to.note.url)
+        return PLAT_ENODEV;
+    memset(&to, 0, sizeof to);
+    memcpy(to.note.magic, "BRW1", 4);
+    strcpy(to.note.url, what);
+    flash_op op = { PAGE_AT, NULL };
+    int err = flash_safe_execute(run_flash_op, &op, 1000);
+    for (uint32_t i = 0; !err && i < sizeof to.bytes; i += FFS_PAGE) {
+        flash_op page = { PAGE_AT + i, to.bytes + i };
+        err = flash_safe_execute(run_flash_op, &page, 1000);
+    }
+    if (err)
+        return PLAT_EIO;
+    watchdog_hw->scratch[0] = BROWSE_MAGIC;
+    watchdog_reboot(0, 0, 200);
+    for (;;)
+        tight_loop_contents();
+}
+
 int main(void)
 {
     if (watchdog_hw->scratch[0] == PLAY_MAGIC) {
         watchdog_hw->scratch[0] = 0;
-        jump_to_player();
+        jump_to(PLAYER_AT);
+    }
+    if (watchdog_hw->scratch[0] == BROWSE_MAGIC || watchdog_hw->scratch[2] == BROWSE_MAGIC) { /* asked for, or the video it opened is over */
+        watchdog_hw->scratch[0] = watchdog_hw->scratch[2] = 0;
+        if (browser_there())
+            jump_to(BROWSER_AT);
     }
     plat_init(NULL);
     net_boot();
