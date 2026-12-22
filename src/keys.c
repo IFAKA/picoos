@@ -15,6 +15,14 @@ int keys_read(int (*byte)(int timeout_ms))
         return c;
 
     int intro = byte(50);
+    if (intro < 0)
+        return 27; /* Esc alone */
+    if (intro == 127 || intro == 8)
+        return 'W' & 31; /* Alt-Delete: the same as Ctrl-W */
+    if (intro == 'b')
+        return KEY_WORD_LEFT;
+    if (intro == 'f')
+        return KEY_WORD_RIGHT;
     if (intro != '[' && intro != 'O')
         return KEY_NONE;
     int param = 0, final, more = 0;
@@ -34,8 +42,8 @@ int keys_read(int (*byte)(int timeout_ms))
     switch (final) {
     case 'A': return KEY_UP;
     case 'B': return KEY_DOWN;
-    case 'C': return KEY_RIGHT;
-    case 'D': return KEY_LEFT;
+    case 'C': return more ? KEY_WORD_RIGHT : KEY_RIGHT;
+    case 'D': return more ? KEY_WORD_LEFT : KEY_LEFT;
     case 'H': return KEY_HOME;
     case 'F': return KEY_END;
     case '~':

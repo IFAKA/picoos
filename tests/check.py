@@ -154,6 +154,10 @@ def test_line_editing(sh, root, out):
     assert sh.cmd(UP) == "zz"
     assert sh.cmd(UP + UP) == "abc"
     assert sh.cmd("echo draft" + UP + DOWN) == "draft"
+    assert sh.cmd("echo one two\x17three") == "one three"  # Ctrl-W
+    assert sh.cmd("echo one two\x1b\x7fsix") == "one six"  # Alt-Delete
+    assert sh.cmd("junk\x15echo ok") == "ok"  # Ctrl-U (Cmd-Delete)
+    assert sh.cmd("echo ac\x1b[1;3Db\x01\x05d") == "bacd"  # Alt-left, Ctrl-A, Ctrl-E
 
 
 def test_do_words(sh, root, out):

@@ -72,6 +72,13 @@ static char *history(int back) /* 1 = newest */
     return sh.hist[(sh.hist_next - back + HIST_MAX) % HIST_MAX];
 }
 
+static size_t word_left(const char *s, size_t at)
+{
+    while (at && s[at - 1] == ' ') at--;
+    while (at && s[at - 1] != ' ') at--;
+    return at;
+}
+
 /* Returns 1 with a line, 0 at end of input. */
 static int read_line(void)
 {
@@ -111,10 +118,22 @@ static int read_line(void)
             if (cur > 0) cur--;
         } else if (k == KEY_RIGHT) {
             if (cur < len) cur++;
-        } else if (k == KEY_HOME) {
+        } else if (k == KEY_HOME || k == CTRL('a')) {
             cur = 0;
-        } else if (k == KEY_END) {
+        } else if (k == KEY_END || k == CTRL('e')) {
             cur = len;
+        } else if (k == KEY_WORD_LEFT) {
+            cur = word_left(sh.line, cur);
+        } else if (k == KEY_WORD_RIGHT) {
+            while (cur < len && sh.line[cur] == ' ') cur++;
+            while (cur < len && sh.line[cur] != ' ') cur++;
+        } else if (k == CTRL('u') || k == CTRL('w')) { /* delete back to the start, or one word */
+            size_t to = k == CTRL('u') ? 0 : word_left(sh.line, cur);
+            memmove(sh.line + to, sh.line + cur, len - cur + 1);
+            len -= cur - to;
+            cur = to;
+        } else if (k == CTRL('k')) {
+            sh.line[len = cur] = '\0';
         } else if (k == KEY_BACKSPACE || k == KEY_DELETE) {
             if (k == KEY_BACKSPACE && cur > 0)
                 cur--;
@@ -565,10 +584,14 @@ static int ask_query(void)
         if ((c == KEY_BACKSPACE || c == 127 || c == 8) && len) {
             len--;
             term_puts("\b \b");
+        } else if (c == CTRL('u') || c == CTRL('w')) {
+            size_t to = c == CTRL('u') ? 0 : word_left(yt.list, len);
+            for (; len > to; len--)
+                term_puts("\b \b");
         } else if (c >= ' ' && c < 127 && len + 2 < sizeof yt.query) {
             yt.list[len++] = (char)c;
             term_putc((char)c);
-        } else if (c == 27) {
+        } else if (c == 27 || c == CTRL('c')) {
             return 0;
         }
     }
