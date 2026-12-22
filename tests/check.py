@@ -313,10 +313,48 @@ def test_do_apps(sh, root, out):
     assert b"rent" in get(root + "/notes.txt")
 
 
+FILES = {
+    "notes.txt": "buy milk and eggs\ncall the dentist on friday\npay rent before the first\nthe wifi password is on the router\n",
+    "trip.txt": "flight to Madrid leaves at 9:40\nhotel near the station\nbring the passport\n",
+    "docs/recipes.txt": "pancakes: flour, milk, two eggs\ntomato soup with basil\n",
+    "docs/car.txt": "oil change due in march\ntyre pressure 2.3 bar\ninsurance ends in june\n",
+    "projects/pico.txt": "solder the screen wires\nflash the board\nbattery lasts 6 hours\n",
+    "shopping.txt": "batteries\nsoap\ncoffee beans\n",
+    ".ssh_key": "dentist secretkey\n",
+}
+# words typed -> the line that must be first ("" = not found)
+SEARCHES = [
+    ("dentist", "notes.txt:2"), ("dentsit", "notes.txt:2"), ("dentis", "notes.txt:2"), ("DENTIST", "notes.txt:2"),
+    ("rent", "notes.txt:3"), ("router password", "notes.txt:4"), ("pasword", "notes.txt:4"),
+    ("madrid flight", "trip.txt:1"), ("flihgt", "trip.txt:1"), ("hotel", "trip.txt:2"), ("passport", "trip.txt:3"),
+    ("pasport", "trip.txt:3"), ("pancakes", "docs/recipes.txt:1"), ("pancaks eggs", "docs/recipes.txt:1"),
+    ("tomatoe soup", "docs/recipes.txt:2"), ("basil", "docs/recipes.txt:2"), ("oil change", "docs/car.txt:1"),
+    ("tire pressure", "docs/car.txt:2"), ("insurence", "docs/car.txt:3"), ("car insurance", "docs/car.txt:3"),
+    ("where did i write about the dentist", "notes.txt:2"), ("solder", "projects/pico.txt:1"),
+    ("batery hours", "projects/pico.txt:3"), ("coffee", "shopping.txt:3"), ("recipes", "docs/recipes.txt"),
+    ("shoping", "shopping.txt"), ("doctor", ""), ("elephant", ""), ("zebra crossing", ""), ("secretkey", ""),
+]
+
+
+def test_find(sh, root, out):
+    os.mkdir(root + "/docs")
+    os.mkdir(root + "/projects")
+    for name, text in FILES.items():
+        put(os.path.join(root, name), text.encode())
+    wrong = []
+    for words, want in SEARCHES:
+        got = sh.cmd("find " + words).split("\n")[0].lstrip("/")
+        if got != (want or "not found"):
+            wrong.append((words, want, got))
+    said = sh.cmd("where did i write about the dentist?")
+    assert "> find dentist" in said and "notes.txt:2" in said, said
+    assert not wrong, "%d of %d searches wrong: %r" % (len(wrong), len(SEARCHES), wrong)
+
+
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "find", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

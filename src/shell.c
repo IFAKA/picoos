@@ -268,6 +268,7 @@ static void cmd_help(void)
               "calc 2*(3+4)         calculator\n"
               "web [ADDRESS]        read a page as text\n"
               "search WORDS         search the web\n"
+              "find WORDS           search your files\n"
               "run FILE             run a program (^C stops)\n"
               "exit                 leave\n");
 }
@@ -507,14 +508,14 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
-    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram();
+    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
     char text[300];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  web    %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  web    %u\n  find   %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)web,
-             (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files + web));
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)web, (unsigned)find,
+             (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files + web + find));
     term_puts(text);
 }
 
@@ -799,6 +800,28 @@ static const char *find_file(const char *sentence, char *name)
     }
 }
 
+/* "where did i write about the dentist" -> "find dentist": drops the words that only ask */
+static void find_line(const char *s)
+{
+    static const char asking[] = " find search look mention mentions mentioned write wrote written save saved put jot note "
+                                 "noted notes file files document documents text folder stuff word words say says "
+                                 "which anything something did me in my the through inside for where about ";
+    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "find");
+    while (*s) {
+        size_t len = strcspn(s, " ");
+        char spaced[OS_NAME_MAX + 3];
+        snprintf(spaced, sizeof spaced, " %.*s ", (int)(len < OS_NAME_MAX ? len : OS_NAME_MAX), s);
+        if (len && !strstr(asking, spaced) && n + len + 2 < sizeof sh.line) {
+            sh.line[n++] = ' ';
+            for (size_t i = 0; i < len; i++)
+                if (!strchr("'\"\\>?", s[i]))
+                    sh.line[n++] = s[i];
+            sh.line[n] = '\0';
+        }
+        s += len + strspn(s + len, " ");
+    }
+}
+
 /* ---- the apps' details, lifted out of the sentence ---- */
 
 /* what follows the first of these phrases, or NULL */
@@ -909,6 +932,10 @@ static int app_line(const char *intent, const char *s)
         snprintf(sh.line, sizeof sh.line, "alarm HH:MM");
         return 0;
     }
+    if (!strcmp(intent, "find_text")) {
+        find_line(s);
+        return 1;
+    }
     if (!strcmp(intent, "note")) {
         rest = after(s, notes);
         with_text("note", rest ? rest : strstr(s, "note") ? "" : s); /* "open my notes" has nothing to save */
@@ -1004,6 +1031,11 @@ static void cmd_note(void)
         fail("note", NULL, fs_error(r));
 }
 
+static void cmd_find(void)
+{
+    find_cmd(sh.argc, sh.argv);
+}
+
 static void cmd_calc(void)
 {
     calc_cmd(sh.argc, sh.argv);
@@ -1039,7 +1071,7 @@ static const struct {
     { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
     { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
     { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },
-    { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
+    { "find", cmd_find }, { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
 };
 
 /* A line of 2+ words that starts with `do` or with no command is plain language. It is taken before parse(), so that

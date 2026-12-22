@@ -31,6 +31,8 @@ size_t clock_ram(void);
 
 /* lang.c: calc, and the small language `run` executes */
 void calc_cmd(int argc, char **argv);
+void find_cmd(int argc, char **argv); /* find.c: search the files */
+size_t find_ram(void);
 void run_cmd(const char *path, const char *shown_name);
 size_t lang_ram(void);
 

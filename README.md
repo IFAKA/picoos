@@ -20,6 +20,10 @@ music daft punk
 - YouTube may refuse some videos (HTTP 403).
 - Measured: 371 seconds of one video with 0 decoder errors.
 
+## Find
+
+`find WORDS` shows the 3 best files with the matching line. A word of 4 or more letters may have one typo. Names that start with `.` are not read. Plain words work too: `where did i write about the dentist`.
+
 ## Fit in 520 KB
 
 | Trick | Why |
