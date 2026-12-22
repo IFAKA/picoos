@@ -1,6 +1,7 @@
 CC ?= cc
-# the sentence -> action part is the sibling repo ../nl (like ../yt); in a lane pass NL=/path/to/nl
-NL ?= ../nl
+# the sentence -> action part is the sibling repo ../nl (like ../yt)
+# ../nl next to os, or ../../../nl from a lane in .lanes/os/X
+NL ?= $(firstword $(wildcard ../nl ../../../nl))
 NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
 NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
