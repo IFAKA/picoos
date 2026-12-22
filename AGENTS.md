@@ -16,6 +16,8 @@ only the link to play (its last 4 KB).
 
 Music: `music [WORDS]` = YouTube Music songs, no account. the app is its own repo (pico-ytmusic, `../ytmusic`), run on the Mac; the Pico is only its screen (`plat_music`: text and the player as pictures). The keys stay on the Mac.
 
+Plain words: `do WORDS` (`do am i online`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; in a lane pass `NL=PATH`). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
+
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
