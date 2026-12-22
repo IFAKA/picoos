@@ -3,6 +3,7 @@
 
   picoos           type on the Pico, here in this terminal (waits for the board; Ctrl-] quits)
   picoos install   put the OS on the board (replaces the program on it, e.g. a game)
+  picoos update    get the newest code of the OS and the player from GitHub, then install it
   picoos help      this text
 
 Once connected, type `help` to see what the Pico itself can do.
@@ -274,10 +275,19 @@ def open_port(name):
     return port
 
 
+def update():
+    for folder in (os.path.join(HERE, "../yt"), HERE):
+        print("updating " + os.path.basename(os.path.realpath(folder)))
+        subprocess.run(["git", "-C", folder, "pull", "--ff-only"], check=True)
+    install()
+
+
 def main():
     args = sys.argv[1:]
     if args == ["install"]:
         return install()
+    if args == ["update"]:
+        return update()
     if args and not args[0].startswith("/dev/"):
         print(__doc__)
         return
