@@ -556,6 +556,8 @@ void plat_time_set(long long to)
 }
 
 /* On the screen, and over USB (top line, inverse, bell) for whoever types through a computer. */
+int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
+
 void plat_banner(const char *text)
 {
     console_banner(text);

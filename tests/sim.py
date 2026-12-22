@@ -168,6 +168,21 @@ def test_full(flash):
     assert "no space" not in out and "again" in out
 
 
+def test_hints(flash):
+    """Ctrl-O: the small letter types the target, the capital acts, the screen comes back."""
+    setup = "mkdir d\recho one > d/f\recho two >> d/f\rclear\recho see d/f:2\r"
+    run(flash, setup)
+    assert cat(flash, "d/f") == "one\ntwo\n"
+    out = run(flash, "clear\recho see d/f\recho got \x0fa > g\r")[1]
+    assert cat(flash, "g") == "got d/f\n", cat(flash, "g")
+    run(flash, "clear\recho see d/f:2\r\x0fAX" + CTRL_S + CTRL_Q)
+    assert cat(flash, "d/f") == "one\nXtwo\n", cat(flash, "d/f")
+    shown = run(flash, "clear\recho see d/f\r\x0f1")[3]
+    assert cells(shown) == cells(run(flash, "clear\recho see d/f\r")[3]), "labels left on the screen"
+    labels = run(flash, "clear\rls\recho at 10.0.0.1 and me@host d/f\r\x0f")[3]
+    png(labels, SCREEN.replace("screen", "hints"))
+
+
 failed = 0
 os.makedirs("build/sim", exist_ok=True)
 for name, test in list(globals().items()):

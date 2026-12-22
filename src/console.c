@@ -255,6 +255,15 @@ static void feed(unsigned char c)
     }
 }
 
+int console_row(int row, char *out, int max)
+{
+    int n = max < CON_COLS ? max : CON_COLS;
+    if (row < 0 || row >= CON_ROWS)
+        return 0;
+    memcpy(out, con.cells[row], (size_t)n);
+    return n;
+}
+
 void console_write(const char *s, size_t n)
 {
     for (size_t i = 0; i < n; i++)

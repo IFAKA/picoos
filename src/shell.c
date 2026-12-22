@@ -85,7 +85,24 @@ static int read_line(void)
             return 0;
         if (k == KEY_ENTER)
             break;
-        if (k == CTRL('c')) {
+        if (k == CTRL('o')) {
+            char got[OS_LINE_MAX];
+            int at = 0, what = hints_run(sh.cwd, got, sizeof got, &at);
+            size_t n = what ? strlen(got) : 0;
+            if (what == HINT_RUN) {
+                edit_at(at);
+                memcpy(sh.line, got, n + 1);
+                len = n;
+                overflow = 0;
+                break;
+            }
+            if (n && len + n < OS_LINE_MAX) {
+                memmove(sh.line + cur + n, sh.line + cur, len - cur + 1);
+                memcpy(sh.line + cur, got, n);
+                cur += n;
+                len += n;
+            }
+        } else if (k == CTRL('c')) {
             term_puts("^C\n");
             len = cur = 0;
             sh.line[0] = '\0';
@@ -270,6 +287,7 @@ static void cmd_help(void)
               "search WORDS         search the web\n"
               "find WORDS           search your files\n"
               "run FILE             run a program (^C stops)\n"
+              "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
               "exit                 leave\n");
 }
 

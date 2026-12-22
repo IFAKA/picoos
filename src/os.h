@@ -66,6 +66,7 @@ int fs_save(const char *path, const void *data, size_t n);
 size_t fs_ram(void);
 
 void edit_run(const char *path, const char *shown_name);
+void edit_at(int line); /* the next edit_run starts on this line */
 size_t edit_ram(void);
 
 /* net.c: the wifi and ping commands */
@@ -78,6 +79,10 @@ size_t net_ram(void);
 /* ssh.c */
 void ssh_cmd(int argc, char **argv);
 size_t ssh_ram(void);
+
+/* hints.c: letters on the things on the screen. out: text to type or a command to run */
+enum { HINT_NONE, HINT_TYPE, HINT_RUN };
+int hints_run(const char *cwd, char *out, size_t n, int *line);
 
 void shell_run(void);
 void shell_exec(const char *line); /* one command line, for scripts */

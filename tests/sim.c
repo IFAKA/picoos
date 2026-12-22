@@ -170,6 +170,8 @@ int plat_key_ready(int ms) { (void)ms; return 1; }
 static long long time_base;
 long long plat_time(void) { return time_base + now_ms / 1000; }
 void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
+int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
+
 void plat_banner(const char *text) { console_banner(text); }
 int plat_brightness(int percent) { (void)percent; return PLAT_OK; }
 int plat_read_key(void) { return keys_read(read_byte); }

@@ -46,6 +46,8 @@ void plat_banner(const char *text); /* over the top row until NULL */
 int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */
 void plat_write(const char *s, size_t n);
 void plat_screen_size(int *rows, int *cols);
+/* The text on a row, one byte per cell (0x80 = inverse). Returns the cells, 0 if the screen cannot be read. */
+int plat_screen_row(int row, char *out, int max);
 
 int plat_stat(const char *path, plat_info *out);
 int plat_open(const char *path, int mode);          /* handle >= 0, or error */

@@ -12,6 +12,7 @@ static struct {
     size_t top, left; /* first visible line and column */
     size_t want;      /* column kept while moving up and down */
     int dirty;
+    int start_line; /* from edit_at */
     char msg[96];
     fs_writer writer;
     char text[EDIT_MAX + 1]; /* one spare byte to detect oversized files */
@@ -183,9 +184,16 @@ static void erase(size_t at)
     ed.dirty = 1;
 }
 
+void edit_at(int line)
+{
+    ed.start_line = line;
+}
+
 void edit_run(const char *path, const char *shown_name)
 {
     int r = load(path);
+    int goto_line = ed.start_line;
+    ed.start_line = 0;
     if (r != PLAT_OK) {
         term_puts("edit: ");
         term_text(shown_name);
@@ -199,6 +207,8 @@ void edit_run(const char *path, const char *shown_name)
     }
 
     int quit_asked = 0;
+    for (; goto_line > 1 && line_end(ed.cur) < ed.len; goto_line--)
+        ed.cur = line_end(ed.cur) + 1;
     term_puts("\x1b[?1049h\x1b[2J");
     for (;;) {
         draw(shown_name);
