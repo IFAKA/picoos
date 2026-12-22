@@ -41,6 +41,20 @@ music daft punk
 - 2.4" ILI9341 320x240 SPI screen: SCK GP18, MOSI GP19, CS GP17, DC GP20, RST GP21, backlight GP22, plus power and ground
 - 2.4 GHz Wi-Fi
 
+## Install without building
+
+1. Download `picoos.uf2` from the [latest release](https://github.com/IFAKA/picoos/releases/latest).
+2. Hold BOOTSEL, plug in the Pico, and drag the file onto the `RP2350` drive.
+3. On the computer (macOS): install [uv](https://github.com/astral-sh/uv) and [mpv](https://mpv.io), then
+
+```bash
+git clone https://github.com/IFAKA/picoos
+cd picoos
+./kbd.py
+```
+
+Type `wifi NAME`, then `yt cats`. The keyboard and the sound are the computer's, over the USB cable.
+
 ## Build and install
 
 Tested on macOS only. You need the [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.2.0, the Arm GNU toolchain,

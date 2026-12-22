@@ -71,7 +71,14 @@ hello:
 	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) cmake -S apps/hello -B build/hello -G Ninja -DCMAKE_BUILD_TYPE=Release
 	cmake --build build/hello
 
+# one file with everything, for people who do not build: build/picoos.uf2
+BROWSER ?= ../browser
+release: pico
+	mkdir -p $(BROWSER)/build
+	$(MAKE) -C $(BROWSER) pico PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TC=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH)
+	python3 pico/release.py build/picoos.uf2 build/pico/picoos.uf2 $(YT)/build/ytplay.uf2 $(BROWSER)/build/pico/browser.uf2
+
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check clean pico hello
+.PHONY: all run check clean pico hello release

@@ -75,6 +75,8 @@ def offer_install():
     if os.environ.get("PICOOS_NO_UPDATE") or not os.isatty(0) or heads() == "? ?":
         return
     state, now = load_state(), time.time()
+    if not state.get("installed"):
+        return  # never built here: the board has the downloaded file, and there may be no tools to build
     if now - state.get("asked", 0) < DAY:
         return
     if state.get("installed") != heads():
