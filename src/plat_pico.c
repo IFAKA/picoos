@@ -33,7 +33,7 @@
 #include "os.h"
 #include "pico_lcd.h"
 #include "layout.h"
-#include "app.h"
+#include "picoapp.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17

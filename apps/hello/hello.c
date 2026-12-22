@@ -3,7 +3,7 @@
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
 #include "hardware/watchdog.h"
-#include "app.h"
+#include "picoapp.h"
 #include "console.h"
 #include "lcd.h"
 #include "pico_lcd.h"

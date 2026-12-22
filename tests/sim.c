@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "app.h"
+#include "picoapp.h"
 #include "console.h"
 #include "flashfs.h"
 #include "keys.h"
