@@ -84,6 +84,7 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
 /* Plays a video from its https:// link. Starts
  * the video player in place of the OS, so it returns only on failure. */
+void plat_sound_stop(void); /* music played on under the list: enough */
 int plat_video(const char *url, const char *query, int page, const char *list); /* query, page: the list to come back to ("" = none) */
 
 /* Starts the browser in place of the OS on an address, on words ("?words": always a search) or on "home", its start page.

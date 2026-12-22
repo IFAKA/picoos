@@ -721,12 +721,26 @@ static int pick_video(int *page_at, char *url, size_t n)
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts(music ? " 1-8 open  n/p page  / search  b back  q quit\n"
+        term_puts(music ? " up/down enter or 1-8  n/p page  / search  b q\n"
                           " s songs a albums r artists l lists\n o# its album i# its artist e# queue w# play next"
                         : " 1-8 play  n next  p back  / new search  q quit\n");
+        int sel = 0; /* the row the arrows are on: each row is 3 lines, after 2 */
+        if (found > 0)
+            term_puts("\x1b[s\x1b[3;1H>\x1b[u");
         int of = 0; /* 'o' or 'i' typed: the next digit is the song whose album or artist is wanted */
         for (;;) {
             int c = term_key();
+            if ((c == KEY_UP && sel > 0) || (c == KEY_DOWN && sel + 1 < found && sel < 7)) {
+                char move[48];
+                int to = sel + (c == KEY_UP ? -1 : 1);
+                snprintf(move, sizeof move, "\x1b[s\x1b[%d;1H \x1b[%d;1H>\x1b[u", 3 + 3 * sel, 3 + 3 * to);
+                sel = to;
+                term_puts(move);
+                term_flush();
+                continue;
+            }
+            if ((c == KEY_ENTER || c == '\r' || c == '\n') && found > 0)
+                c = '1' + sel;
             if (c >= '1' && c < '1' + found && c <= '8') {
                 const char *link = links[c - '1'], *title = rows[c - '1'];
                 size_t len = strcspn(link, "\n");
@@ -782,8 +796,11 @@ static int pick_video(int *page_at, char *url, size_t n)
                 yt.have = 0;
                 break;
             }
-            if (c == 'q' || c == 27)
+            if (c == 'q' || c == 27) {
+                if (music)
+                    plat_sound_stop();
                 return 0;
+            }
             if (c == '/') {
                 if (ask_query(1)) {
                     page = 0;

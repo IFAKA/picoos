@@ -728,6 +728,8 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
     return why == RET_MAGIC ? 1 : 2;
 }
 
+void plat_sound_stop(void) { stdio_put_string("\033]7777;stop\a", 12, false, false); }
+
 int plat_video(const char *url, const char *query, int page, const char *list)
 {
     static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */

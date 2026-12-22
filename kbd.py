@@ -127,7 +127,9 @@ class Sound:
 
     def load(self, info):
         """`info` is what yt-dlp said about the sound, one line of JSON."""
+        kept = self.kept
         self.stop()
+        self.kept = kept  # Tab can come before the sound is found
         self.speed = 1.0
         if not shutil.which("mpv"):
             print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
@@ -172,6 +174,10 @@ class Sound:
         where = self.ask("get_property", "time-pos")
         if where is None:
             return  # still loading: the next report will find it
+        if self.join is not None:  # the Pico starts the song again and has to catch up first
+            if seconds < self.join - 12:
+                return
+            self.join, self.kept = None, False
         drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
         if not self.playing or abs(drift) > 1.0:
             if now - self.moved > 1.5:
@@ -206,11 +212,13 @@ class Sound:
         if self.fetch and self.fetch.poll() and not self.told:
             print("\r\npicoos: no sound (the download of it failed)", end="\r\n")
             self.told = True
-        if self.playing and time.monotonic() - self.heard > 1.5:
+        if self.playing and not self.kept and time.monotonic() - self.heard > 1.5:
             self.ask("set_property", "pause", True)
             self.playing = False
 
     volume = 100
+    kept = False  # the Pico shows a list: play on without it
+    join = None  # where the sound was when the Pico came back
     playing = told = False
     speed = 1.0
     drift = 0.0
@@ -235,10 +243,13 @@ class Video:
     """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
     This Mac finds that address; the Pico downloads and plays it."""
     ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
-    SND = re.compile(rb"\x1b\]7777;snd;([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
+    SND = re.compile(rb"\x1b\]7777;(snd|alt);([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
     FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
+    KEEP = b"\x1b]7777;keep\x07"  # Tab: the Pico goes to its list, the music plays on
+    STOP = b"\x1b]7777;stop\x07"  # the list was left
+    back = False
     VOLUME = re.compile(rb"\x1b\]7777;v;([+-])\x07")
     LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
@@ -251,19 +262,44 @@ class Video:
             self.sound.pause()
             self.seen = self.seen.split(self.PAUSE)[-1]
         if times := list(self.TIME.finditer(self.seen)):
-            self.sound.at(int(times[-1][1]) / 1000)
+            if not self.back:
+                self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
+            if self.back:  # the player is up again on the same song: tell it where the sound is
+                self.back = False
+                where = self.sound.ask("get_property", "time-pos")
+                if where:
+                    self.sound.join = int(where["data"])
+                    write_all(port, b"@%d\n" % self.sound.join)
+                else:
+                    self.sound.kept = False  # it ended meanwhile
+                    self.sound.stop()
         while found := self.VOLUME.search(self.seen):
             self.seen = self.seen[:found.start()] + self.seen[found.end():]
             self.sound.louder(5 if found[1] == b"+" else -5)
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
             write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
+        if self.KEEP in self.seen:
+            self.seen = self.seen.split(self.KEEP)[-1]
+            self.sound.kept = True
+        if self.STOP in self.seen:
+            self.seen = self.seen.split(self.STOP)[-1]
+            if self.sound.kept:
+                self.stop()
         while found := self.SND.search(self.seen):
             self.seen = self.seen[found.end():]
+            kind, link = found[1], found[2]
+            if link in self.links and self.sound.kept:  # the song that is playing: do not start it over
+                self.back = True
+                continue
+            if kind == b"alt" and link in self.links:
+                continue
             self.stop()
-            if self.LINK.fullmatch(found[1]):
-                self.launch("139/140", found[1].decode(), audio=True)
+            self.back = False
+            if self.LINK.fullmatch(link):
+                self.links = (self.links if kind == b"alt" else frozenset()) | {link}
+                self.launch("139/140", link.decode(), audio=True)
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -338,10 +374,13 @@ class Video:
 
     def gone(self):
         """The board restarted. Once a video has started, that means it is over."""
-        if self.sound.heard:
+        if self.sound.heard and not self.sound.kept:
             self.sound.stop()
 
+    links = frozenset()  # the links that mean the song now playing
+
     def stop(self):
+        self.sound.kept, self.sound.join = False, None
         self.sound.stop()
         if self.run and self.run.poll() is None:
             os.killpg(self.run.pid, signal.SIGINT)

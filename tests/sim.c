@@ -124,6 +124,7 @@ int plat_browse(const char *what)
     return PLAT_ENODEV;
 }
 
+void plat_sound_stop(void) { }
 int plat_video(const char *url, const char *query, int page, const char *list)
 {
     (void)url; (void)query; (void)page; (void)list;
