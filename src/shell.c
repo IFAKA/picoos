@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "nl.h"
 #include "os.h"
 
 #define ARGS_MAX 32
@@ -257,6 +258,7 @@ static void cmd_help(void)
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "music [WORDS]        YouTube Music on the computer (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
+              "do WORDS             say it in plain words (wifi, files, video)\n"
               "exit                 leave\n");
 }
 
@@ -495,11 +497,13 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
-    char text[160];
+    size_t nlram = nl_ram();
+    char text[180];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
-             (unsigned)net, (unsigned)ssh, (unsigned)(edit + shell + term + net + ssh));
+             (unsigned)net, (unsigned)ssh, (unsigned)nlram,
+             (unsigned)(edit + shell + term + net + ssh + nlram));
     term_puts(text);
 }
 
@@ -741,6 +745,71 @@ static void yt_back(void)
         yt_start(picked, page);
 }
 
+static void run_line(void);
+
+/* what each action does: run it, show it for you to type, or run it when a file in the words exists */
+static const struct {
+    const char *intent, *line;
+    int mode; /* 0 show, 1 run, 2 run with a file found, else show */
+} actions[] = {
+    { "wifi_state", "wifi", 1 }, { "wifi_leave", "wifi off", 1 }, { "list_files", "ls", 1 },
+    { "help", "help", 1 }, { "video", "yt", 1 }, { "edit", "edit %s", 2 },
+    { "wifi_join", "wifi NAME", 0 }, { "ping", "ping HOST", 0 }, { "ssh", "ssh NAME@HOST", 0 },
+    { "mkdir", "mkdir DIR", 0 }, { "rename", "mv %s NEW", 0 }, { "remove", "rm %s", 0 },
+};
+
+/* first word of the sentence that names a file here, or NULL */
+static const char *find_file(const char *sentence, char *name)
+{
+    size_t n = 0;
+    for (const char *p = sentence;; p++) {
+        if (*p && *p != ' ') {
+            if (n + 1 < OS_NAME_MAX)
+                name[n++] = *p;
+            continue;
+        }
+        name[n] = '\0';
+        plat_info info;
+        if (n && fs_resolve(sh.cwd, name, sh.path) == PLAT_OK && plat_stat(sh.path, &info) == PLAT_OK)
+            return name;
+        n = 0;
+        if (!*p)
+            return NULL;
+    }
+}
+
+static void cmd_do(void)
+{
+    char sentence[OS_LINE_MAX];
+    size_t n = 0;
+    for (int i = 1; i < sh.argc && n < sizeof sentence; i++)
+        n += snprintf(sentence + n, sizeof sentence - n, "%s%s", i > 1 ? " " : "", sh.argv[i]);
+    if (n == 0 || n >= sizeof sentence) {
+        term_puts("do: say what you want, for example: do am i online\n");
+        return;
+    }
+    const char *intent = nl_intent(sentence);
+    if (!intent) {
+        term_puts("do: not sure what you mean (try help)\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++) {
+        if (strcmp(intent, actions[i].intent))
+            continue;
+        char name[OS_NAME_MAX];
+        const char *file = find_file(sentence, name);
+        int run = actions[i].mode == 1 || (actions[i].mode == 2 && file);
+        snprintf(sh.line, sizeof sh.line, actions[i].line, file ? file : "FILE");
+        term_puts(run ? "> " : "type: ");
+        term_text(sh.line);
+        term_putc('\n');
+        if (run)
+            run_line();
+        return;
+    }
+    term_puts("do: no action for that yet\n");
+}
+
 static void cmd_exit(void)
 {
     sh.quit = 1;
@@ -755,7 +824,7 @@ static const struct {
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
-    { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "exit", cmd_exit },
+    { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
 };
 
 static void run_line(void)

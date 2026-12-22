@@ -156,6 +156,16 @@ def test_line_editing(sh, root, out):
     assert sh.cmd("echo draft" + UP + DOWN) == "draft"
 
 
+def test_do_words(sh, root, out):
+    sh.cmd("echo hi > notes")
+    assert "> ls" in sh.cmd("do show my files")
+    assert "type: rm notes" in sh.cmd("do delete notes")
+    assert os.path.exists(os.path.join(root, "notes"))  # a delete is only shown, never run
+    assert "type: wifi NAME" in sh.cmd("do get me on wifi")
+    for line in ["do whats the weather", "do tell me a joke", "do sing me a song", "do ", "do " + "x " * 400]:
+        assert "> " not in sh.cmd(line), line  # not a command: nothing runs
+
+
 def test_sandbox(sh, root, out):
     secret = os.path.join(out, "secret")
     os.symlink(out, os.path.join(root, "dirlink"))
@@ -248,7 +258,7 @@ def test_disk_full_keeps_data(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

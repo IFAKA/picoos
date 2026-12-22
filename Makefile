@@ -1,15 +1,19 @@
 CC ?= cc
+# the sentence -> action part is the sibling repo ../nl (like ../yt); in a lane pass NL=/path/to/nl
+NL ?= ../nl
+NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
+NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/plat_posix.c
-HDR = src/os.h src/plat.h src/keys.h
-OBJ = $(SRC:src/%.c=build/%.o)
+HDR = src/os.h src/plat.h src/keys.h $(NL)/src/nl.h
+OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
 PICO_MBEDTLS_PATH ?= $(HOME)/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo
 MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util
 MBEDLIB = build/mbed/libmbed.a
-CPPFLAGS += -Isrc -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"'
+CPPFLAGS += -Isrc -I$(NL)/src -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"'
 
 all: picoos
 
@@ -19,25 +23,29 @@ $(MBEDLIB): src/ssh_mbedtls.h
 	ar rcs $@ build/mbed/*.o
 
 picoos: $(OBJ) $(MBEDLIB)
-	$(CC) -o $@ $(OBJ) $(MBEDLIB)
+	$(CC) -o $@ $(OBJ) $(MBEDLIB) -lm
 
 build/%.o: src/%.c $(HDR) Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
 
-# frame limit off: sanitizers inflate stack frames
-build/picoos-asan: $(SRC) $(HDR) $(MBEDLIB) Makefile
+build/%.o: $(NL)/src/%.c $(HDR) Makefile
 	@mkdir -p build
-	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SRC) $(MBEDLIB)
+	$(CC) $(CFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+# frame limit off: sanitizers inflate stack frames
+build/picoos-asan: $(SRC) $(NL_SRC) $(HDR) $(MBEDLIB) Makefile
+	@mkdir -p build
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SRC) $(NL_SRC) $(MBEDLIB) -lm
 
 run: picoos
 	./picoos
 
 # the real console, font and flash store over a fake screen and flash
-SIM_SRC = src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
+SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
 build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
 	@mkdir -p build/sim
-	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB)
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
 check: picoos build/picoos-asan build/sim/picoos-sim
 	python3 tests/check.py ./picoos build/picoos-asan
@@ -51,7 +59,7 @@ pico:
 	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S $(YT) -B $(YT)/build -G Ninja \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	cmake --build $(YT)/build
-	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S pico -B build/pico -G Ninja \
+	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S pico -B build/pico -G Ninja -DNL=$(abspath $(NL)) \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico
 	python3 pico/report.py build/pico/picoos.elf

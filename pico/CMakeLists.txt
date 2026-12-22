@@ -7,14 +7,17 @@ set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
+set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${SRC}/plat_pico.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c)
 # the few parts of mbedTLS that ssh needs (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
     ${TLS}/ecdsa.c ${TLS}/sha256.c ${TLS}/asn1parse.c ${TLS}/asn1write.c ${TLS}/platform.c ${TLS}/platform_util.c)
+# tinycue (Apache-2.0, generated model): the ARM compiler warns about a path the Mac build proves unreachable
+set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
-target_include_directories(picoos PRIVATE ${SRC} $ENV{PICO_MBEDTLS_PATH}/include)
+target_include_directories(picoos PRIVATE ${SRC} ${NL}/src $ENV{PICO_MBEDTLS_PATH}/include)
 target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h")
 set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024")
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # lwipopts.h
