@@ -882,8 +882,9 @@ static int sum(const char *s)
 /* Writes the line for an app's intent: 1 run it, 0 only show it, -1 not an app. */
 static int app_line(const char *intent, const char *s)
 {
-    static const char *const notes[] = { "note down", "note that", "write down", "remember to", "remind me to",
-                                         "take a note", "note", NULL };
+    static const char *const notes[] = { "note down", "note that", "write down that", "write down", "jot down",
+                                         "remember to", "remember that", "remind me to", "forget to", "forget",
+                                         "i remember", "keep in mind", "take a note", "note", NULL };
     static const char *const searches[] = { "search the web for", "search for", "web search", "search", "look up",
                                             "google", "find information about", NULL };
     const char *rest;
@@ -905,12 +906,12 @@ static int app_line(const char *intent, const char *s)
                 snprintf(sh.line, sizeof sh.line, "alarm %d:%02d", h, m);
                 return 1;
             }
-        snprintf(sh.line, sizeof sh.line, "alarm 07:30");
+        snprintf(sh.line, sizeof sh.line, "alarm HH:MM");
         return 0;
     }
     if (!strcmp(intent, "note")) {
         rest = after(s, notes);
-        with_text("note", rest ? rest : "");
+        with_text("note", rest ? rest : strstr(s, "note") ? "" : s); /* "open my notes" has nothing to save */
         return 1; /* without text it opens the notes */
     }
     if (!strcmp(intent, "calc")) {
@@ -938,17 +939,10 @@ static int app_line(const char *intent, const char *s)
     return -1;
 }
 
-/* The words of the line from argv[from] on, as something to do. */
-static void say(int from)
+static void say(const char *words)
 {
     char sentence[OS_LINE_MAX];
-    size_t n = 0;
-    for (int i = from; i < sh.argc && n < sizeof sentence; i++)
-        n += snprintf(sentence + n, sizeof sentence - n, "%s%s", i > from ? " " : "", sh.argv[i]);
-    if (n == 0 || n >= sizeof sentence) {
-        term_puts("do: say what you want, for example: do am i online\n"); /* only `do` alone */
-        return;
-    }
+    snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
     const char *intent = nl_intent(sentence);
     if (!intent) {
         term_puts("not sure what you mean (try help)\n");
@@ -982,7 +976,7 @@ static void say(int from)
 
 static void cmd_do(void)
 {
-    say(1);
+    term_puts("do: say what you want, for example: do am i online\n"); /* only `do` alone: see plain_words */
 }
 
 static void cmd_clock(void)
@@ -1048,9 +1042,28 @@ static const struct {
     { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
 };
 
+/* A line of 2+ words that starts with `do` or with no command is plain language. It is taken before parse(), so that
+   an apostrophe (don't) is not an open quote. */
+static int plain_words(void)
+{
+    const char *p = sh.line + strspn(sh.line, " ");
+    size_t n = strcspn(p, " ");
+    const char *rest = p + n + strspn(p + n, " ");
+    if (!*rest || strchr(p, '>'))
+        return 0;
+    if (n != 2 || memcmp(p, "do", 2)) {
+        for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++)
+            if (strlen(commands[i].name) == n && !memcmp(p, commands[i].name, n))
+                return 0;
+        rest = p;
+    }
+    say(rest);
+    return 1;
+}
+
 static void run_line(void)
 {
-    if (!parse())
+    if (plain_words() || !parse())
         return;
     if (sh.argc == 0) {
         if (sh.redirect)
@@ -1066,10 +1079,7 @@ static void run_line(void)
             commands[i].run();
         return;
     }
-    if (sh.argc > 1 && !sh.redirect)
-        say(0); /* not a command, several words: plain language */
-    else
-        fail(sh.argv[0], NULL, "unknown command (try help)");
+    fail(sh.argv[0], NULL, "unknown command (try help)");
 }
 
 void shell_exec(const char *line)
