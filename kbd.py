@@ -251,7 +251,7 @@ class Video:
 
             def show(data):
                 write_all(port, data)
-                if not data.startswith(b"\x01"):  # pixels are for the Pico only
+                if data[:1] not in (b"\x01", b"\x02"):  # pictures are for the Pico only
                     write_all(1, data)
 
             def leave():
@@ -262,7 +262,7 @@ class Video:
             if not music:
                 print("\r\npicoos: no music app (clone pico-ytmusic next to this folder)", end="\r\n")
                 return leave()
-            self.music = music.Music(show, leave)
+            self.music = music.Music(show, leave, lambda data: write_all(1, data))
             self.music.start(found[1].decode(errors="replace"))
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]

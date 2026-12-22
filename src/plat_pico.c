@@ -572,9 +572,18 @@ static int put_note(const uint8_t *note)
     return PLAT_OK;
 }
 
-#define ART 120 /* the cover's side, the same number as in music.py */
-
 static int music_byte(unsigned ms) { return getchar_timeout_us(ms * 1000u); }
+
+static uint8_t music_row[LCD_W * 2];
+
+/* Wipes the picture, the 1 px beside the text cells too. */
+static void music_wipe(void)
+{
+    memset(music_row, 0, sizeof music_row);
+    for (int y = 0; y < LCD_H; y++)
+        lcd_blit(0, y, LCD_W, 1, music_row);
+    console_redraw();
+}
 
 int plat_music(const char *words)
 {
@@ -587,17 +596,24 @@ int plat_music(const char *words)
     if (c < 0)
         return PLAT_ETIMEDOUT;
     for (; c != 4; c = music_byte(100)) {
-        if (c == 1) { /* the cover: at the top, in the middle, a row at a time */
-            static uint8_t row[ART * 2];
-            for (int y = 0; y < ART; y++) {
-                for (int i = 0; i < ART * 2; i++) {
-                    int b = music_byte(1000);
-                    if (b < 0)
-                        return PLAT_OK; /* the computer went away half way */
-                    row[i] = (uint8_t)b;
+        if (c == 1) { /* a picture, full width: first row, how many, then the pixels */
+            int top = music_byte(1000), rows = music_byte(1000);
+            if (top < 0 || rows < 0 || top + rows > LCD_H)
+                break;
+            for (int y = top; y < top + rows; y++) {
+                absolute_time_t until = make_timeout_time_ms(1000);
+                for (int i = 0; i < LCD_W * 2;) {
+                    int got = stdio_get_until((char *)music_row + i, LCD_W * 2 - i, until);
+                    if (got <= 0) { /* the computer went away half way */
+                        music_wipe();
+                        return PLAT_OK;
+                    }
+                    i += got;
                 }
-                lcd_blit((LCD_W - ART) / 2, y, ART, 1, row);
+                lcd_blit(0, y, LCD_W, 1, music_row);
             }
+        } else if (c == 2) {
+            music_wipe();
         } else if (c >= 0) {
             char ch = (char)c;
             console_write(&ch, 1);
@@ -605,6 +621,7 @@ int plat_music(const char *words)
             break;
         }
     }
+    music_wipe();
     return PLAT_OK;
 }
 
