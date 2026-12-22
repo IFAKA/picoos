@@ -10,9 +10,13 @@ Once connected, type `help` to see what the Pico itself can do.
 The sound of a video plays on this computer (needs mpv)."""
 import glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
 
-import music
-
 HERE = os.path.dirname(os.path.realpath(__file__))
+# the music app: github.com/IFAKA/pico-ytmusic
+sys.path.append(os.environ.get("PICOOS_MUSIC") or os.path.join(HERE, "../ytmusic"))
+try:
+    import music
+except ImportError:
+    music = None
 PORTS = "/dev/cu.usbmodem*"
 YT = os.path.join(HERE, "../yt")
 STATE = os.path.expanduser("~/.cache/picoos/state.json")
@@ -139,26 +143,6 @@ class Sound:
              "--input-ipc-server=" + self.path, "-"], stdin=self.fetch.stdout, start_new_session=True)
         self.fetch.stdout.close()
 
-    def stream(self, info):
-        """A song: curl gets the address, seconds sooner than a second yt-dlp."""
-        self.stop()
-        if not shutil.which("mpv"):
-            print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
-            return
-        info = json.loads(info)
-        self.dir = tempfile.mkdtemp(prefix="picoos-")
-        self.path = os.path.join(self.dir, "mpv")
-        # curl, not mpv itself: YouTube answers mpv's way of asking with 403
-        wait = min(max((info.get("available_at") or 0) - time.time(), 0), 15)  # YouTube answers 403 before that
-        # -r 0-: without a range the server sends at a crawl
-        self.fetch = subprocess.Popen(["sh", "-c", 'sleep "$1"; shift; exec curl -sfL -4 -r 0- "$@"', "sh", "%.1f" % wait,
-                                       "-A", info["http_headers"]["User-Agent"], "--", info["url"]],
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
-        self.mpv = subprocess.Popen(
-            ["mpv", "--no-config", "--no-terminal", "--no-video", "--ytdl=no", "--pause", "--cache=yes",
-             "--input-ipc-server=" + self.path, "-"], stdin=self.fetch.stdout, start_new_session=True)
-        self.fetch.stdout.close()
-
     def ask(self, *command):
         """One mpv command. None if mpv is not ready or says no."""
         try:
@@ -227,7 +211,7 @@ class Sound:
         if self.sock:
             self.sock.close()
         if self.mpv:
-            for program in filter(None, (self.mpv, self.fetch)):
+            for program in (self.mpv, self.fetch):
                 try:
                     os.killpg(program.pid, signal.SIGKILL)  # uvx starts yt-dlp as a second process
                 except (ProcessLookupError, PermissionError):
@@ -275,7 +259,10 @@ class Video:
                 write_all(1, b"\x1b[?25h\x1b[H\x1b[2J")
                 self.music = None
 
-            self.music = music.Music(self.sound, show, leave)
+            if not music:
+                print("\r\npicoos: no music app (clone pico-ytmusic next to this folder)", end="\r\n")
+                return leave()
+            self.music = music.Music(show, leave)
             self.music.start(found[1].decode(errors="replace"))
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
