@@ -130,7 +130,6 @@ class Sound:
         kept = self.kept
         self.stop()
         self.kept = kept  # Tab can come before the sound is found
-        self.speed = 1.0
         if not shutil.which("mpv"):
             print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
             return
@@ -171,7 +170,7 @@ class Sound:
         if not self.mpv:
             return
         now = time.monotonic()
-        where = self.ask("get_property", "time-pos")
+        where = self.ask("get_property", "audio-pts")  # what is heard now; time-pos moves in 0.25 s steps
         if where is None:
             return  # still loading: the next report will find it
         if self.join is not None:  # the Pico starts the song again and has to catch up first
@@ -179,18 +178,12 @@ class Sound:
                 return
             self.join, self.kept = None, False
         drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
-        if not self.playing or abs(drift) > 1.0:
-            if now - self.moved > 1.5:
-                self.ask("set_property", "time-pos", seconds)  # a jump is heard: only to start, or for a big gap
-                self.moved = now
-                self.drift = 0.0
-        else:
-            # reports land on picture frames (+-80 ms of noise) and both clocks are quartz: smooth it, and leave it alone unless it is really off
-            self.drift += (drift - self.drift) * 0.2
-            speed = 1.0 if abs(self.drift) < 0.1 else 0.98 if self.drift > 0.25 else 1.02 if self.drift < -0.25 else self.speed
-            if speed != self.speed:
-                self.speed = speed
-                self.ask("set_property", "speed", speed)
+        # smoothed, so one late report does not count. Jump, never change mpv's speed: that moves its position by up to seconds
+        self.drift = self.drift + (drift - self.drift) * 0.5 if self.playing else drift
+        if (not self.playing or abs(self.drift) > 0.15) and now - self.moved > 1.5:
+            self.ask("set_property", "time-pos", seconds)
+            self.moved = now
+            self.drift = 0.0
         if not self.playing:
             self.ask("set_property", "pause", False)
             self.playing = True
@@ -220,7 +213,6 @@ class Sound:
     kept = False  # the Pico shows a list: play on without it
     join = None  # where the sound was when the Pico came back
     playing = told = False
-    speed = 1.0
     drift = 0.0
     heard = moved = 0.0
 
