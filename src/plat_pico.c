@@ -554,7 +554,16 @@ void plat_time_set(long long to)
         aon_timer_set_time(&t);
 }
 
-void plat_banner(const char *text) { console_banner(text); }
+/* On the screen, and over USB (top line, inverse, bell) for whoever types through a computer. */
+void plat_banner(const char *text)
+{
+    console_banner(text);
+    if (!text)
+        return;
+    stdio_put_string("\x1b" "7\x1b[1;1H\x1b[7m", 12, false, false);
+    stdio_put_string(text, (int)strlen(text), false, false);
+    stdio_put_string("\x1b[0m\x1b" "8\a", 7, false, false);
+}
 
 int plat_brightness(int percent)
 {

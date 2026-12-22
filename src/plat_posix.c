@@ -149,7 +149,7 @@ void plat_banner(const char *text)
         return;
     plat_write("\x1b" "7\x1b[1;1H\x1b[7m", 12);
     plat_write(text, strlen(text));
-    plat_write("\x1b[0m\x1b" "8", 6);
+    plat_write("\x1b[0m\x1b" "8\a", 7);
 }
 
 int plat_brightness(int percent) { (void)percent; return PLAT_ENODEV; }
