@@ -255,6 +255,7 @@ static void cmd_help(void)
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
+              "music [WORDS]        YouTube Music on the computer (q stops)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "exit                 leave\n");
 }
@@ -655,6 +656,26 @@ static void yt_start(const char *url, int page)
     }
 }
 
+static void cmd_music(void)
+{
+    char words[OS_LINE_MAX] = "";
+    size_t used = 0;
+    for (int i = 1; i < sh.argc; i++) {
+        int k = snprintf(words + used, sizeof words - used, "%s%s", i > 1 ? " " : "", sh.argv[i]);
+        if (k < 0 || (size_t)k >= sizeof words - used)
+            break;
+        used += (size_t)k;
+    }
+    term_flush();
+    int got = plat_music(words);
+    if (got == PLAT_ENODEV)
+        term_puts("music: needs the Pico\n");
+    else if (got == PLAT_ETIMEDOUT)
+        term_puts("music: no answer (run picoos on the computer)\n");
+    else
+        term_puts("\x1b[?25h\x1b[H\x1b[2J");
+}
+
 static void cmd_yt(void)
 {
     char picked[96];
@@ -734,7 +755,7 @@ static const struct {
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
     { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
-    { "yt", cmd_yt }, { "ssh", cmd_ssh }, { "exit", cmd_exit },
+    { "yt", cmd_yt }, { "music", cmd_music }, { "ssh", cmd_ssh }, { "exit", cmd_exit },
 };
 
 static void run_line(void)

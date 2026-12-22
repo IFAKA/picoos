@@ -195,3 +195,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "ops %ld\n", ops);
     return 0;
 }
+
+int plat_music(const char *words)
+{
+    (void)words;
+    return PLAT_ENODEV;
+}

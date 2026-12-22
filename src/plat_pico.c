@@ -572,6 +572,42 @@ static int put_note(const uint8_t *note)
     return PLAT_OK;
 }
 
+#define ART 120 /* the cover's side, the same number as in music.py */
+
+static int music_byte(unsigned ms) { return getchar_timeout_us(ms * 1000u); }
+
+int plat_music(const char *words)
+{
+    while (getchar_timeout_us(0) >= 0)
+        ;
+    stdio_put_string("\033]7777;music;", 13, false, false);
+    stdio_put_string(words, (int)strlen(words), false, false);
+    stdio_put_string("\a", 1, false, false);
+    int c = music_byte(10000);
+    if (c < 0)
+        return PLAT_ETIMEDOUT;
+    for (; c != 4; c = music_byte(100)) {
+        if (c == 1) { /* the cover: at the top, in the middle, a row at a time */
+            static uint8_t row[ART * 2];
+            for (int y = 0; y < ART; y++) {
+                for (int i = 0; i < ART * 2; i++) {
+                    int b = music_byte(1000);
+                    if (b < 0)
+                        return PLAT_OK; /* the computer went away half way */
+                    row[i] = (uint8_t)b;
+                }
+                lcd_blit((LCD_W - ART) / 2, y, ART, 1, row);
+            }
+        } else if (c >= 0) {
+            char ch = (char)c;
+            console_write(&ch, 1);
+        } else if (!stdio_usb_connected()) {
+            break;
+        }
+    }
+    return PLAT_OK;
+}
+
 int plat_search(const char *query, int page, char *out, size_t n)
 {
     static uint8_t note[FFS_SECTOR];

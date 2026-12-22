@@ -6,6 +6,7 @@ Wi-Fi and decodes **H.264** itself, at the stock 150 MHz. No overclock.
 
 ```
 yt "https://youtu.be/aqz-KE-bpKQ"
+music daft punk
 ```
 
 ## What the video player does

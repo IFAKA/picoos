@@ -14,6 +14,9 @@ Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. Flash from 1 MB to 2 MB holds
 only the link to play (its last 4 KB).
 
+Music: `music [WORDS]` = YouTube Music songs, no account. `music.py` (on the Mac) searches, plays with mpv, follows the
+song's radio; the Pico is only its screen (`plat_music`: text, and a 120x120 cover as pixels). The keys stay on the Mac.
+
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash

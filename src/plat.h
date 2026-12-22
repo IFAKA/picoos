@@ -84,6 +84,10 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
  * Returns the number of lines, 0 if none, negative on failure. */
 int plat_search(const char *query, int page, char *out, size_t n);
 
+/* Hands the screen to the computer on USB for `music words`: it sends text, and covers as 0x01 + pixels, until 0x04.
+ * PLAT_ENODEV without the Pico, PLAT_ETIMEDOUT if no computer answers. */
+int plat_music(const char *words);
+
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */
 int plat_net_save(const void *buf, size_t n);
