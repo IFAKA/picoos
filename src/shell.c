@@ -805,7 +805,7 @@ static void find_line(const char *s)
 {
     static const char asking[] = " find search look mention mentions mentioned write wrote written save saved put jot note "
                                  "noted notes file files document documents text folder stuff word words say says "
-                                 "which anything something did me in my the through inside for where about ";
+                                 "which anything something did i me in my the through inside for where about ";
     size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "find");
     while (*s) {
         size_t len = strcspn(s, " ");
