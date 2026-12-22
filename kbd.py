@@ -133,7 +133,7 @@ class Sound:
             ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--load-info-json", f.name, "-o", "-"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         self.mpv = subprocess.Popen(
-            ["mpv", "--no-config", "--no-terminal", "--no-video", "--ytdl=no", "--pause", "--cache=yes", "--force-seekable=yes",
+            ["mpv", "--no-config", "--no-terminal", "--no-video", "--ytdl=no", "--pause", "--cache=yes", "--force-seekable=yes", "--volume=%d" % self.volume,
              "--input-ipc-server=" + self.path, "-"], stdin=self.fetch.stdout, start_new_session=True)
         self.fetch.stdout.close()
 
@@ -182,6 +182,12 @@ class Sound:
             self.playing = True
         self.heard = now
 
+    def louder(self, by):
+        """Kept for the next songs too: each one is a new mpv."""
+        self.volume = min(max(self.volume + by, 0), 130)
+        if self.mpv:
+            self.ask("set_property", "volume", self.volume)
+
     def pause(self):
         if self.mpv and self.playing:
             self.ask("set_property", "pause", True)
@@ -196,6 +202,7 @@ class Sound:
             self.ask("set_property", "pause", True)
             self.playing = False
 
+    volume = 100
     playing = told = False
     speed = 1.0
     drift = 0.0
@@ -224,6 +231,7 @@ class Video:
     FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
+    VOLUME = re.compile(rb"\x1b\]7777;v;([+-])\x07")
     LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
     def __init__(self):
@@ -237,6 +245,9 @@ class Video:
         if times := list(self.TIME.finditer(self.seen)):
             self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
+        while found := self.VOLUME.search(self.seen):
+            self.seen = self.seen[:found.start()] + self.seen[found.end():]
+            self.sound.louder(5 if found[1] == b"+" else -5)
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
             write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
