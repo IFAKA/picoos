@@ -11,6 +11,7 @@
 #include "hardware/structs/nvic.h"
 #include "hardware/structs/scb.h"
 #include "hardware/watchdog.h"
+#include "tusb.h"
 #include "lwip/dns.h"
 #include "lwip/icmp.h"
 #include "lwip/inet_chksum.h"
@@ -626,6 +627,16 @@ static int ask_computer(const char *url, char *to, size_t n)
 }
 
 /* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words; it saves the list and comes back. */
+/* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
+static void restart(void)
+{
+    stdio_flush();
+    busy_wait_ms(100);
+    tud_disconnect();
+    busy_wait_ms(150);
+    watchdog_reboot(0, 0, 1);
+}
+
 static int put_note(const uint8_t *note)
 {
     flash_op op = { URL_AT, NULL };
@@ -688,7 +699,7 @@ int plat_search(const char *query, int page, char *out, size_t n)
     if (put_note(note) != PLAT_OK)
         return -1;
     watchdog_hw->scratch[0] = PLAY_MAGIC;
-    watchdog_reboot(0, 0, 200);
+    restart();
     for (;;)
         tight_loop_contents();
 }
@@ -758,7 +769,7 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         }
     }
     watchdog_hw->scratch[0] = PLAY_MAGIC;
-    watchdog_reboot(0, 0, 200);
+    restart();
     for (;;)
         tight_loop_contents();
 }
@@ -787,7 +798,7 @@ int plat_browse(const char *what)
     if (err)
         return PLAT_EIO;
     watchdog_hw->scratch[0] = BROWSE_MAGIC;
-    watchdog_reboot(0, 0, 200);
+    restart();
     for (;;)
         tight_loop_contents();
 }
