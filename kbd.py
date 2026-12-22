@@ -3,7 +3,7 @@
 
   picoos           type on the Pico, here in this terminal (waits for the board; Ctrl-] quits)
   picoos install   put the OS on the board (replaces the program on it, e.g. a game)
-  picoos update    get the newest code of the OS and the player from GitHub, then install it
+  picoos update    get the newest code of the OS, the player and the words model from GitHub, then install it
   picoos help      this text
 
 Once connected, type `help` to see what the Pico itself can do.
@@ -374,7 +374,7 @@ def open_port(name):
 
 def update():
     music_app = os.path.join(HERE, "../ytmusic")
-    for folder in (os.path.join(HERE, "../yt"), HERE) + ((music_app,) if os.path.isdir(music_app) else ()):
+    for folder in (os.path.join(HERE, "../yt"), os.path.join(HERE, "../nl"), HERE) + ((music_app,) if os.path.isdir(music_app) else ()):
         print("updating " + os.path.basename(os.path.realpath(folder)))
         subprocess.run(["git", "-C", folder, "pull", "--ff-only"], check=True)
     install()
