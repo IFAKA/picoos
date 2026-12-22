@@ -2,3 +2,4 @@
 /build/
 /disk/
 __pycache__/
+.opt/

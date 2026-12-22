@@ -58,3 +58,10 @@ Standalone computer:
 - [ ] 6 battery
 - [ ] 7 OS updates over Wi-Fi
 - [ ] 8 one week without the Mac
+
+## Optimize
+- measure: `tests/findbench.sh`
+- prove: `tests/findbench.sh prove`
+- protect: tests/findbench.c tests/findbench.sh tests/findbench.out tests/check.py
+- unit: us
+- repeats: 5
