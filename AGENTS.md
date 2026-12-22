@@ -19,7 +19,7 @@ three programs (`pico/wifi_fw.h`), up to 1 MB (`pico/report.py`); the link to pl
 the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see `shell.c` and the player's `ytsearch.h`).
-In the list: `s a r l` songs/albums/artists/playlists, a number opens, `b` back, `o`/`i` = the `>` song's album/artist, `e`/`w` = queue it / play it next (a new `music` empties the queue). `j`/`k` (or up/down) move, Enter opens or plays. In the player: Tab shows the list with the music playing on (stops after that song), `p` previous, `r` repeat, `s` shuffle, `-`/`=` volume, `a`/`i` album/artist.
+In the list: `s a r l` songs/albums/artists/playlists, a number opens, `b` back, `o`/`i` = the `>` song's album/artist, `e`/`w` = queue it / play it next (a new `music` empties the queue). `j`/`k` (or up/down) move, Enter opens or plays. In the player: Tab shows the list with the music playing on (stops after that song), `p` previous, `r` repeat, `s` shuffle, `-`/`=` volume, `a`/`i` album/artist. When an album or playlist ends, its radio plays on, then the last song's (`radio()` in the player's `stream.c`).
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
