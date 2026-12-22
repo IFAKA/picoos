@@ -434,6 +434,8 @@ static int step(int i)
             if (!*lg.at || *lg.at == '\n')
                 break;
             evaluate(v);
+            if (lg.err)
+                break;
             text_of(v, out, sizeof lg.out);
             term_text(out);
         } while (!lg.err && take(","));
