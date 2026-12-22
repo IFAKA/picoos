@@ -12,6 +12,9 @@ import glob, json, os, re, select, shutil, signal, socket, subprocess, sys, temp
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
+YT = os.path.join(HERE, "../yt")
+STATE = os.path.expanduser("~/.cache/picoos/state.json")
+DAY = 86400
 
 
 def write_all(fd, data):
@@ -30,6 +33,63 @@ def find_ports():
     return ports
 
 
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(**changes):
+    state = {**load_state(), **changes}
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(state, f)
+
+
+def git(folder, *args):
+    """The output of one git command, or None if it fails (no git, not a repo, no network)."""
+    try:
+        done = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def heads():
+    """The version of the code here: the newest commit of the player and of the OS."""
+    return " ".join(git(folder, "rev-parse", "HEAD") or "?" for folder in (YT, HERE))
+
+
+def behind():
+    """True if GitHub has newer code than this computer."""
+    for folder in (YT, HERE):
+        if git(folder, "fetch", "--quiet") is not None and int(git(folder, "rev-list", "--count", "HEAD..@{u}") or 0):
+            return True
+    return False
+
+
+def offer_install():
+    """Once a day, and only when someone is typing: say when the Pico is behind, and ask before flashing."""
+    if os.environ.get("PICOOS_NO_UPDATE") or not os.isatty(0) or heads() == "? ?":
+        return
+    state, now = load_state(), time.time()
+    if now - state.get("asked", 0) < DAY:
+        return
+    if state.get("installed") != heads():
+        question, action = "The Pico may not have the newest code from this computer. Install it now (about 3 minutes)?", install
+    elif now - state.get("checked", 0) > DAY and behind():
+        question, action = "A newer version is on GitHub. Update the Pico now (about 3 minutes)?", update
+    else:
+        save_state(checked=now)
+        return
+    save_state(asked=now, checked=now)
+    print(question + " (y/n) ", end="", flush=True)
+    if sys.stdin.readline().strip().lower().startswith("y"):
+        action()
+
+
 def install():
     subprocess.run(["make", "-C", HERE, "pico"], check=True)
     if not os.path.isdir("/Volumes/RP2350"):  # ask the running program to restart for flashing
@@ -46,6 +106,8 @@ def install():
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
     subprocess.run(["picotool", "load", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../yt/build/ytplay.elf")], check=True)
     subprocess.run(["picotool", "load", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
+    if not os.environ.get("YT_ELF"):  # remember what is on the board now
+        save_state(installed=heads())
     print("Installed. Now run: picoos")
 
 
@@ -291,6 +353,7 @@ def main():
     if args and not args[0].startswith("/dev/"):
         print(__doc__)
         return
+    offer_install()
     ports = args or find_ports()
     if len(ports) != 1:
         sys.exit("More than one board. Pick one: " + " or ".join("picoos " + p for p in ports))
