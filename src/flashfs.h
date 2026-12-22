@@ -12,7 +12,9 @@
 
 #include <stdint.h>
 
-#define FFS_SLOT (512u * 1024u)
+#define FFS_SLOT (1024u * 1024u)
+/* where the second of the old 512 KB slots sat; the first one is where slot 1 is now */
+#define FFS_OLD_SLOT1 (FFS_SLOT + FFS_SLOT / 2)
 #define FFS_SIZE (2u * FFS_SLOT)
 #define FFS_SECTOR 4096u
 #define FFS_PAGE 256u

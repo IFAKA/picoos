@@ -56,7 +56,8 @@ static uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n)
 
 static const uint8_t *slot_base(int slot)
 {
-    return flash_base() + (uint32_t)slot * FFS_SLOT;
+    /* slot 2: files saved by the old 512 KB layout, only ever read */
+    return flash_base() + (slot == 2 ? FFS_OLD_SLOT1 : (uint32_t)slot * FFS_SLOT);
 }
 
 static uint32_t head_crc(const header *h)
@@ -75,8 +76,10 @@ void flashfs_mount(void)
 {
     memset(&fsys, 0, sizeof fsys);
     fsys.active = -1;
-    for (int s = 0; s < 2; s++) {
+    for (int s = 0; s < 3; s++) {
         header h;
+        if (s == 2 && fsys.active == 0)
+            break; /* slot 0 exists only in the new layout */
         if (valid(s, &h) && (fsys.active < 0 || h.seq > fsys.head.seq)) {
             fsys.active = s;
             fsys.head = h;

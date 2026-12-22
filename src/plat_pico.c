@@ -40,9 +40,9 @@
 #define PIN_RST 21
 #define PIN_BL 22
 
-/* 2 MB to 3 MB of the 4 MB flash. The program is below (make pico checks it).
+/* 1 MB to 3 MB of the 4 MB flash. The program is below (make pico checks it).
  * The last MB stays free: the UF2's RP2350-E10 block is aimed at the flash end. */
-#define FS_OFFSET 0x200000u
+#define FS_OFFSET 0x100000u
 
 /* ---- screen wire ---- */
 

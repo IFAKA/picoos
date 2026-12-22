@@ -11,8 +11,8 @@ SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the P
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
 (144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (repo pico-player, `../player`) is
-a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program may grow past 1 MB, up to 0x1FE000 (`pico/report.py`); the last 8 KB below 2 MB hold
-the link to play and the way back.
+a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 1 MB (`pico/report.py`); the link to play and
+the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02.
 
@@ -28,8 +28,8 @@ the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `cons
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
 (screen picture: `build/sim/screen.png`).
 
-Pico files: 1 MB of flash at 2 MB, two 512 KB snapshots used in turn (sequence + CRC, header written last), so
-power loss during a change leaves the old files. Limits: 524,032 bytes for data + 12 bytes + path per entry; one
+Pico files: 2 MB of flash at 1 MB, two 1 MB snapshots used in turn (sequence + CRC, header written last), so
+power loss during a change leaves the old files. Limits: 1,048,320 bytes for data + 12 bytes + path per entry; one
 file written at a time; every change rewrites all data (more data = slower saves, more flash wear). Flashing a new
 program keeps the files.
 The saved Wi-Fi name + password are plain bytes in their own 4 KB sector at 3 MB (no command shows them).

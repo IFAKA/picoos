@@ -126,14 +126,36 @@ def test_power_loss(flash):
     return ops
 
 
+def test_old_layout(flash):
+    """Files saved by the 512 KB layout (slots at 2 MB and 2.5 MB) are still there."""
+    mb = 1 << 20
+    run(flash, "echo one > f\r")
+    first = open(flash, "rb").read()
+    run(flash, "echo two >> f\r")
+    second = open(flash, "rb").read()
+    one, two = first[:4096], second[mb:mb + 4096]  # seq 1 and seq 2
+    for at_2mb, at_2mb5, want in ((one, two, "one\ntwo\n"), (two, one, "one\ntwo\n"), (one, None, "one\n")):
+        image = bytearray(b"\xff" * len(first))
+        image[mb:mb + 4096] = at_2mb
+        if at_2mb5:
+            image[mb * 3 // 2:mb * 3 // 2 + 4096] = at_2mb5
+        with open(flash, "wb") as f:
+            f.write(image)
+        assert cat(flash, "f") == want
+        run(flash, "echo new >> f\r")
+        assert cat(flash, "f") == want + "new\n"
+        run(flash, "echo more >> f\r")
+        assert cat(flash, "f") == want + "new\nmore\n"
+
+
 def test_full(flash):
     line = "y" * 498
     run(flash, ("echo %s >> f0\r" % line) * 120)
     content = (line + "\n") * 119 + line
-    out = run(flash, "".join("cp f0 f%d\r" % i for i in range(1, 12)) + "ls\r")[1]
+    out = run(flash, "".join("cp f0 f%d\r" % i for i in range(1, 21)) + "ls\r")[1]
     assert "no space" in out
     files = re.findall(r"(\d+)  (f\d+)", out)
-    assert len(files) == 8 and all(s == "59880" for s, _ in files), files
+    assert len(files) == 17 and all(s == "59880" for s, _ in files), files
     # fill what is left with small appends, then an editor save cannot fit
     out = run(flash, ("echo %s >> pad\r" % line) * 95)[1]
     assert "no space" in out
