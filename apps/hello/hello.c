@@ -1,4 +1,4 @@
-/* The smallest app: shows the words it was started with; a key goes back to picoos. Copy this folder to make an app. */
+/* The smallest app: shows the words it was started with; q goes back to picoos. Copy this folder to make an app. */
 #include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/spi.h"
@@ -67,8 +67,8 @@ int main(void)
     say("hello app. You typed: ");
     if (!memcmp(args, "ARG1", 4))
         say(args + 4);
-    say("\r\nAny key: back to picoos");
-    while (getchar_timeout_us(100000) < 0)
+    say("\r\nq: back to picoos");
+    while (getchar_timeout_us(100000) != 'q') /* not any key: the computer sends bytes of its own when it connects */
         ;
     watchdog_hw->scratch[0] = 0;
     watchdog_reboot(0, 0, 1);
