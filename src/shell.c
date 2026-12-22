@@ -596,15 +596,32 @@ static int pick_video(int *page_at, char *url, size_t n)
                 return 0;
             *tab = '\0'; /* the list stays whole: it is saved when a video starts */
             char row[8];
-            snprintf(row, sizeof row, "%d ", i + 1);
+            snprintf(row, sizeof row, " %d ", i + 1);
             term_puts(row);
-            term_text(p);
-            term_putc('\n');
+            /* "LENGTH title \x1f channel": the title, under it "channel - length", then a gap */
+            char *length = p + strspn(p, " "), *title = length + strcspn(length, " "), *by = strchr(p, '\x1f');
+            int digits = (int)(title - length);
+            title += *title == ' ';
+            if (by)
+                *by = '\0';
+            term_text(title);
+            term_puts("\n   ");
+            if (by && by[1]) {
+                term_text(by + 1);
+                term_puts(" - ");
+            }
+            if (by)
+                *by = '\x1f';
+            char after = length[digits];
+            length[digits] = '\0';
+            term_text(length);
+            length[digits] = after;
+            term_puts("\n\n");
             *tab = '\t';
             links[i] = tab + 1;
             p = end + 1;
         }
-        term_puts("\n1-8 play  n next  p back  / new search  q quit\n");
+        term_puts(" 1-8 play  n next  p back  / new search  q quit\n");
         for (;;) {
             int c = term_key();
             if (c >= '1' && c < '1' + found && c <= '8') {
