@@ -415,6 +415,7 @@ int plat_queue(const char *row, size_t len, int front)
     (void)row; (void)len; (void)front;
     return -1;
 }
+void plat_search_box(const char *mark, int from_list) { (void)mark; (void)from_list; }
 int plat_search(const char *query, int page, char *out, size_t n)
 {
     (void)query; (void)page; (void)out; (void)n;

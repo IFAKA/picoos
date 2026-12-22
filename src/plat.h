@@ -99,6 +99,8 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
  * queue. Returns how many songs wait, or -1 if it cannot (full, or no player). */
 int plat_queue(const char *row, size_t len, int front);
 int plat_search(const char *query, int page, char *out, size_t n);
+/* The player's own search box; from_list: Esc goes back to the list. Returns only where there is none. */
+void plat_search_box(const char *mark, int from_list);
 
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */

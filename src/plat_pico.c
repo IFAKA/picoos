@@ -707,6 +707,11 @@ int plat_search(const char *query, int page, char *out, size_t n)
         tight_loop_contents();
 }
 
+void plat_search_box(const char *mark, int from_list)
+{
+    plat_search(mark, from_list, NULL, 0); /* no words: the player asks for them */
+}
+
 int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
 {
     uint32_t why = watchdog_hw->scratch[1]; /* RET_MAGIC: the list again; one less: and ask for a new search */

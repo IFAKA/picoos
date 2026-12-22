@@ -572,10 +572,11 @@ static void cmd_ssh(void)
 }
 
 /* Asks for search words (Esc cancels). On success they are in yt.query. */
-static int ask_query(void)
+static int ask_query(int from_list)
 {
     size_t len = 0;
     size_t music = yt.query[0] == '\x02'; /* the mark a YouTube Music search carries, to the player and back */
+    plat_search_box(music ? "\x02" : "", from_list); /* the Pico asks in the player, while Wi-Fi joins */
     term_puts(music ? "\x1b[H\x1b[2Jsearch YouTube Music: " : "\x1b[H\x1b[2Jsearch YouTube: ");
     for (;;) {
         int c = term_key();
@@ -638,7 +639,7 @@ static void music_kind(char kind) /* the same words as songs (0), albums, artist
 static int pick_video(int *page_at, char *url, size_t n)
 {
     const char *query = yt.query;
-    if (!query[*query == '\x02'] && !ask_query())
+    if (!query[*query == '\x02'] && !ask_query(0))
         return 0;
     for (int page = *page_at;;) {
         *page_at = page;
@@ -784,7 +785,7 @@ static int pick_video(int *page_at, char *url, size_t n)
             if (c == 'q' || c == 27)
                 return 0;
             if (c == '/') {
-                if (ask_query()) {
+                if (ask_query(1)) {
                     page = 0;
                     yt.have = 0;
                 }
@@ -840,6 +841,11 @@ static void video(int music) /* `yt` and `music`: the same list and player */
         term_puts(name);
         term_puts(": needs the Pico\n");
         return;
+    }
+    if (sh.argc < 2) { /* nothing to search yet: no wait for Wi-Fi here */
+        if (music)
+            plat_queue(NULL, 0, 0);
+        plat_search_box(music ? "\x02" : "", 0); /* returns only where there is no player */
     }
     for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
         plat_sleep(100);
@@ -900,7 +906,7 @@ static void yt_back(void)
     memcpy(yt.list, blob, first);
     yt.list[first] = '\0';
     yt.shown = 1; /* the saved list: no search, no Wi-Fi wait */
-    if (back == 2 && ask_query()) { /* key / in the player */
+    if (back == 2 && ask_query(1)) { /* key / in the player */
         yt.shown = 0;
         yt.have = 0;
         page = 0;
