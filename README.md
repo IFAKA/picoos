@@ -56,7 +56,7 @@ Try the OS without a board: `make run`. Tests: `make check`.
 | Folder | Content |
 |---|---|
 | `src/` | the OS: shell, editor, files, console, network, SSH |
-| [pico-yt](https://github.com/IFAKA/pico-yt) (`../yt`) | the player: HTTPS stream, MP4 reader, H.264 decoder, screen. `make pico` builds it from there |
+| [pico-player](https://github.com/IFAKA/pico-player) (`../player`) | the player: HTTPS stream, MP4 reader, H.264 decoder, screen. `make pico` builds it from there |
 | `kbd.py` | the computer side: keyboard over USB, video address |
 
 ## License

@@ -480,8 +480,3 @@ int plat_poll_byte(void)
     return poll(&f, 1, 0) == 1 && read(STDIN_FILENO, &c, 1) == 1 ? c : -1;
 }
 
-int plat_music(const char *words)
-{
-    (void)words;
-    return PLAT_ENODEV;
-}

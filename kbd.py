@@ -11,14 +11,8 @@ The sound of a video plays on this computer (needs mpv)."""
 import glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-# the music app: github.com/IFAKA/pico-ytmusic
-sys.path.append(os.environ.get("PICOOS_MUSIC") or os.path.join(HERE, "../ytmusic"))
-try:
-    import music
-except ImportError:
-    music = None
 PORTS = "/dev/cu.usbmodem*"
-YT = os.path.join(HERE, "../yt")
+YT = os.path.join(HERE, "../player")
 STATE = os.path.expanduser("~/.cache/picoos/state.json")
 DAY = 86400
 
@@ -110,7 +104,7 @@ def install():
         else:
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
-    subprocess.run(["picotool", "load", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../yt/build/ytplay.elf")], check=True)
+    subprocess.run(["picotool", "load", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../player/build/ytplay.elf")], check=True)
     subprocess.run(["picotool", "load", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     if not os.environ.get("YT_ELF"):  # remember what is on the board now
         save_state(installed=heads())
@@ -230,12 +224,10 @@ class Video:
     FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
-    MUSIC = re.compile(rb"\x1b\]7777;music;([^\x07]{0,300})\x07")
-    LINK = re.compile(rb"https://(www\.|m\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
+    LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
     def __init__(self):
         self.run, self.seen, self.sound = None, b"", Sound()
-        self.music = None  # while it is on, the keys are its own and the Pico only shows
 
     def watch(self, data, port):
         self.seen += data
@@ -245,25 +237,6 @@ class Video:
         if times := list(self.TIME.finditer(self.seen)):
             self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
-        if found := self.MUSIC.search(self.seen):
-            self.seen = b""
-            self.stop()
-
-            def show(data):
-                write_all(port, data)
-                if data[:1] not in (b"\x01", b"\x02"):  # pictures are for the Pico only
-                    write_all(1, data)
-
-            def leave():
-                write_all(port, b"\x04")
-                write_all(1, b"\x1b[?25h\x1b[H\x1b[2J")
-                self.music = None
-
-            if not music:
-                print("\r\npicoos: no music app (clone pico-ytmusic next to this folder)", end="\r\n")
-                return leave()
-            self.music = music.Music(show, leave, lambda data: write_all(1, data))
-            self.music.start(found[1].decode(errors="replace"))
         while found := self.FIND.search(self.seen):
             self.seen = self.seen[found.end():]
             write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
@@ -319,8 +292,6 @@ class Video:
 
     def check(self, port):
         """Send the address to the Pico once yt-dlp has it."""
-        if self.music:
-            return self.music.tick()
         self.sound.tick()
         if not self.run or self.run.poll() is None:
             return
@@ -348,16 +319,10 @@ class Video:
 
     def gone(self):
         """The board restarted. Once a video has started, that means it is over."""
-        if self.music:
-            self.music.close()
-            self.music = None
         if self.sound.heard:
             self.sound.stop()
 
     def stop(self):
-        if self.music:
-            self.music.close()
-            self.music = None
         self.sound.stop()
         if self.run and self.run.poll() is None:
             os.killpg(self.run.pid, signal.SIGINT)
@@ -373,8 +338,9 @@ def open_port(name):
 
 
 def update():
-    music_app = os.path.join(HERE, "../ytmusic")
-    for folder in (os.path.join(HERE, "../yt"), os.path.join(HERE, "../nl"), HERE) + ((music_app,) if os.path.isdir(music_app) else ()):
+    if not os.path.isdir(YT):  # the player moved to its own repo
+        subprocess.run(["git", "clone", "https://github.com/IFAKA/pico-player.git", YT], check=True)
+    for folder in (YT, os.path.join(HERE, "../nl"), HERE):
         print("updating " + os.path.basename(os.path.realpath(folder)))
         subprocess.run(["git", "-C", folder, "pull", "--ff-only"], check=True)
     install()
@@ -421,10 +387,7 @@ def main():
                     data = os.read(0, 256)
                     if not data or b"\x1d" in data:
                         break
-                    if video.music:
-                        video.music.key(data)
-                    else:
-                        write_all(port, data)
+                    write_all(port, data)
             except OSError:  # the Pico restarts between the OS and the video player
                 os.close(port)
                 port = None

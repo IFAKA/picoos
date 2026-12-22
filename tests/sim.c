@@ -202,8 +202,3 @@ int main(int argc, char **argv)
     return 0;
 }
 
-int plat_music(const char *words)
-{
-    (void)words;
-    return PLAT_ENODEV;
-}

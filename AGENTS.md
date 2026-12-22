@@ -10,16 +10,16 @@ SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the P
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
-(144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (repo pico-yt, `../yt`) is
+(144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (repo pico-player, `../player`) is
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program may grow past 1 MB, up to 0x1FE000 (`pico/report.py`); the last 8 KB below 2 MB hold
 the link to play and the way back.
 
-Music: `music [WORDS]` = YouTube Music songs, no account. the app is its own repo (pico-ytmusic, `../ytmusic`), run on the Mac; the Pico is only its screen (`plat_music`: text and the player as pictures). The keys stay on the Mac.
+Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02.
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
-`/.alarms` ring over any picoos app, not in the video player or `music`); `note`; `calc`, `run FILE` (`lang.c`: print, input,
+`/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
 JavaScript, certificates not checked, page cut at 24 KB). The clock is lost at power off (`date sync`).
 

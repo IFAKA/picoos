@@ -256,7 +256,7 @@ static void cmd_help(void)
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
               "ping HOST            check the network\n"
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
-              "music [WORDS]        YouTube Music on the computer (q stops)\n"
+              "music [WORDS]        songs from YouTube Music (n next)\n"
               "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
               "do WORDS             or just type what you want\n"
               "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
@@ -537,7 +537,8 @@ static void cmd_ssh(void)
 static int ask_query(void)
 {
     size_t len = 0;
-    term_puts("\x1b[H\x1b[2Jsearch YouTube: ");
+    size_t music = yt.query[0] == '\x02'; /* the mark a YouTube Music search carries, to the player and back */
+    term_puts(music ? "\x1b[H\x1b[2Jsearch YouTube Music: " : "\x1b[H\x1b[2Jsearch YouTube: ");
     for (;;) {
         int c = term_key();
         if (c == KEY_ENTER || c == '\r' || c == '\n')
@@ -545,7 +546,7 @@ static int ask_query(void)
         if ((c == KEY_BACKSPACE || c == 127 || c == 8) && len) {
             len--;
             term_puts("\b \b");
-        } else if (c >= ' ' && c < 127 && len + 1 < sizeof yt.query) {
+        } else if (c >= ' ' && c < 127 && len + 2 < sizeof yt.query) {
             yt.list[len++] = (char)c;
             term_putc((char)c);
         } else if (c == 27) {
@@ -555,7 +556,7 @@ static int ask_query(void)
     yt.list[len] = '\0';
     if (!len)
         return 0;
-    memcpy(yt.query, yt.list, len + 1);
+    memcpy(yt.query + music, yt.list, len + 1);
     return 1;
 }
 
@@ -563,7 +564,7 @@ static int ask_query(void)
 static int pick_video(int *page_at, char *url, size_t n)
 {
     const char *query = yt.query;
-    if (!*query && !ask_query())
+    if (!query[*query == '\x02'] && !ask_query())
         return 0;
     for (int page = *page_at;;) {
         *page_at = page;
@@ -596,7 +597,7 @@ static int pick_video(int *page_at, char *url, size_t n)
         const char *links[8];
         char *p = yt.list;
         char head[40];
-        snprintf(head, sizeof head, "%.30s", query);
+        snprintf(head, sizeof head, "%.30s", query + (*query == '\x02'));
         term_puts("\x1b[H\x1b[2J");
         term_text(head);
         snprintf(head, sizeof head, "  (page %d)\n\n", page + 1);
@@ -688,42 +689,25 @@ static void yt_start(const char *url, int page)
     }
 }
 
-static void cmd_music(void)
-{
-    char words[OS_LINE_MAX] = "";
-    size_t used = 0;
-    for (int i = 1; i < sh.argc; i++) {
-        int k = snprintf(words + used, sizeof words - used, "%s%s", i > 1 ? " " : "", sh.argv[i]);
-        if (k < 0 || (size_t)k >= sizeof words - used)
-            break;
-        used += (size_t)k;
-    }
-    term_flush();
-    int got = plat_music(words);
-    if (got == PLAT_ENODEV)
-        term_puts("music: needs the Pico\n");
-    else if (got == PLAT_ETIMEDOUT)
-        term_puts("music: no answer (run picoos on the computer)\n");
-    else
-        term_puts("\x1b[?25h\x1b[H\x1b[2J");
-}
-
-static void cmd_yt(void)
+static void video(int music) /* `yt` and `music`: the same list and player */
 {
     char picked[96];
     int page = 0;
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
+    const char *name = music ? "music" : "yt";
     if (plat_wifi_state() == PLAT_ENODEV) {
-        term_puts("yt: needs the Pico\n");
+        term_puts(name);
+        term_puts(": needs the Pico\n");
         return;
     }
     for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
         plat_sleep(100);
     if (plat_wifi_state() != PLAT_WIFI_UP) {
-        term_puts("yt: not connected (see wifi)\n");
+        term_puts(name);
+        term_puts(": not connected (see wifi)\n");
         return;
     }
-    yt.query[0] = '\0';
+    strcpy(yt.query, music ? "\x02" : "");
     yt.shown = 0;
     yt.have = 0;
     if (strncmp(url, "https://", 8)) {
@@ -732,7 +716,7 @@ static void cmd_yt(void)
             strcat(yt.query, " ");
         }
         size_t n = strlen(yt.query);
-        if (n && yt.query[n - 1] == ' ')
+        if (n > (size_t)music && yt.query[n - 1] == ' ')
             yt.query[n - 1] = '\0';
         if (!pick_video(&page, picked, sizeof picked))
             return;
@@ -741,13 +725,17 @@ static void cmd_yt(void)
     yt_start(url, page);
 }
 
+static void cmd_yt(void) { video(0); }
+static void cmd_music(void) { video(1); }
+
 /* The player sent us back (key b, or the video ended): show the same list again. */
 static void yt_back(void)
 {
     char picked[96];
     int page;
     char *blob = yt.blob;
-    if (!plat_resume(yt.query, sizeof yt.query, &page, blob, sizeof yt.blob))
+    int back = plat_resume(yt.query, sizeof yt.query, &page, blob, sizeof yt.blob);
+    if (!back)
         return;
     yt.have = 0;
     char *more = strchr(blob, '\x01'); /* the other pages saved with it: paging works without searching again */
@@ -769,6 +757,11 @@ static void yt_back(void)
     memcpy(yt.list, blob, first);
     yt.list[first] = '\0';
     yt.shown = 1; /* the saved list: no search, no Wi-Fi wait */
+    if (back == 2 && ask_query()) { /* key / in the player */
+        yt.shown = 0;
+        yt.have = 0;
+        page = 0;
+    }
     if (pick_video(&page, picked, sizeof picked))
         yt_start(picked, page);
 }

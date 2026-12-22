@@ -630,59 +630,6 @@ static int put_note(const uint8_t *note)
     return PLAT_OK;
 }
 
-static int music_byte(unsigned ms) { return getchar_timeout_us(ms * 1000u); }
-
-static uint8_t music_row[LCD_W * 2];
-
-/* Wipes the picture, the 1 px beside the text cells too. */
-static void music_wipe(void)
-{
-    memset(music_row, 0, sizeof music_row);
-    for (int y = 0; y < LCD_H; y++)
-        lcd_blit(0, y, LCD_W, 1, music_row);
-    console_redraw();
-}
-
-int plat_music(const char *words)
-{
-    while (getchar_timeout_us(0) >= 0)
-        ;
-    stdio_put_string("\033]7777;music;", 13, false, false);
-    stdio_put_string(words, (int)strlen(words), false, false);
-    stdio_put_string("\a", 1, false, false);
-    int c = music_byte(10000);
-    if (c < 0)
-        return PLAT_ETIMEDOUT;
-    for (; c != 4; c = music_byte(100)) {
-        if (c == 1) { /* a picture, full width: first row, how many, then the pixels */
-            int top = music_byte(1000), rows = music_byte(1000);
-            if (top < 0 || rows < 0 || top + rows > LCD_H)
-                break;
-            for (int y = top; y < top + rows; y++) {
-                absolute_time_t until = make_timeout_time_ms(1000);
-                for (int i = 0; i < LCD_W * 2;) {
-                    int got = stdio_get_until((char *)music_row + i, LCD_W * 2 - i, until);
-                    if (got <= 0) { /* the computer went away half way */
-                        music_wipe();
-                        return PLAT_OK;
-                    }
-                    i += got;
-                }
-                lcd_blit(0, y, LCD_W, 1, music_row);
-            }
-        } else if (c == 2) {
-            music_wipe();
-        } else if (c >= 0) {
-            char ch = (char)c;
-            console_write(&ch, 1);
-        } else if (!stdio_usb_connected()) {
-            break;
-        }
-    }
-    music_wipe();
-    return PLAT_OK;
-}
-
 int plat_search(const char *query, int page, char *out, size_t n)
 {
     static uint8_t note[FFS_SECTOR];
@@ -704,7 +651,8 @@ int plat_search(const char *query, int page, char *out, size_t n)
 
 int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
 {
-    if (watchdog_hw->scratch[1] != RET_MAGIC)
+    uint32_t why = watchdog_hw->scratch[1]; /* RET_MAGIC: the list again; one less: and ask for a new search */
+    if (why != RET_MAGIC && why != RET_MAGIC - 1)
         return 0;
     watchdog_hw->scratch[1] = 0;
     const char *at = (const char *)IN_FLASH(RET_AT);
@@ -714,7 +662,7 @@ int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
     strcpy(list, rows);
     *page = at[4] - '0';
     strcpy(query, at + 5);
-    return 1;
+    return why == RET_MAGIC ? 1 : 2;
 }
 
 int plat_video(const char *url, const char *query, int page, const char *list)
@@ -731,7 +679,9 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         snprintf(full, sizeof full, "%s%s", watch, url + sizeof shortlink - 1);
         url = full;
     }
-    if (!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11)
+    static const char song[] = "https://music.youtube.com/watch?v=";
+    if ((!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11) ||
+        (!strncmp(url, song, sizeof song - 1) && strlen(url) == sizeof song - 1 + 11))
     {
         strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
         stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */

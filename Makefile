@@ -53,8 +53,8 @@ check: picoos build/picoos-asan build/sim/picoos-sim
 	python3 tests/check.py ./picoos build/picoos-asan
 	python3 tests/sim.py build/sim/picoos-sim
 
-# the player: github.com/IFAKA/pico-yt
-YT ?= ../yt
+# the player: github.com/IFAKA/pico-player
+YT ?= ../player
 PICO_SDK_PATH ?= $(HOME)/pico-sdk
 PICO_TC ?= $(HOME)/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin
 pico:
