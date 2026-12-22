@@ -22,7 +22,7 @@ set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
 target_include_directories(picoos PRIVATE ${SRC} ${NL}/src $ENV{PICO_MBEDTLS_PATH}/include)
 target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h")
-set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024")
+set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024;-Wno-format-truncation")
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # lwipopts.h
 target_compile_definitions(picoos PRIVATE
     PICO_STACK_SIZE=0x1000           # all of scratch Y

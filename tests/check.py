@@ -301,6 +301,14 @@ def test_web(sh, root, out):
         web.server_close()
 
 
+def test_do_apps(sh, root, out):
+    assert "timer 1 set" in sh.cmd("do set a timer for ten minutes")
+    assert sh.cmd("do calculate 12 times 15").endswith("180")
+    assert "> cal" in sh.cmd("do show my calendar")
+    sh.cmd("do remind me to buy milk")
+    assert get(root + "/notes.txt") == b"buy milk\n"
+
+
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0

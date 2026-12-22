@@ -806,6 +806,145 @@ static const char *find_file(const char *sentence, char *name)
     }
 }
 
+/* ---- the apps' details, lifted out of the sentence ---- */
+
+/* what follows the first of these phrases, or NULL */
+static const char *after(const char *s, const char *const *phrases)
+{
+    for (; *phrases; phrases++) {
+        const char *at = strstr(s, *phrases);
+        if (at && at[strlen(*phrases)] == ' ')
+            return at + strlen(*phrases) + 1;
+    }
+    return NULL;
+}
+
+/* "cmd text", without the characters the command line would read */
+static void with_text(const char *cmd, const char *text)
+{
+    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "%s ", cmd);
+    for (; *text && n + 1 < sizeof sh.line; text++)
+        if (!strchr("'\"\\>", *text))
+            sh.line[n++] = *text;
+    sh.line[n] = '\0';
+}
+
+static int how_long(const char *s)
+{
+    static const char *const words[] = { "a", "one", "two", "three", "four", "five", "six", "seven", "eight",
+                                         "nine", "ten", "fifteen", "twenty", "thirty", "forty", "an" };
+    static const int values[] = { 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 40, 1 };
+    int number = 0;
+    while (*s) {
+        size_t n = strcspn(s, " ");
+        if (*s >= '0' && *s <= '9')
+            sscanf(s, "%d", &number);
+        for (size_t i = 0; i < sizeof values / sizeof values[0]; i++)
+            if (strlen(words[i]) == n && !strncmp(s, words[i], n))
+                number = values[i];
+        const char *unit = !strncmp(s, "sec", 3) ? "s" : !strncmp(s, "min", 3) ? "m" : !strncmp(s, "hour", 4) ? "h" : NULL;
+        if (unit && number > 0 && number < 100000) {
+            snprintf(sh.line, sizeof sh.line, "timer %d%s", number, unit);
+            return 1;
+        }
+        s += n;
+        while (*s == ' ')
+            s++;
+    }
+    return 0;
+}
+
+/* digits and operators ("12 times 15") as a calc line */
+static int sum(const char *s)
+{
+    static const struct {
+        const char *word, *op;
+    } ops[] = { { "plus", "+" }, { "minus", "-" }, { "times", "*" }, { "divided by", "/" }, { "over", "/" }, { "x", "*" } };
+    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "calc ");
+    int digits = 0, operators = 0;
+    while (*s && n + 4 < sizeof sh.line) {
+        size_t i = 0, len = 0;
+        for (; i < sizeof ops / sizeof ops[0]; i++) {
+            len = strlen(ops[i].word);
+            if (!strncmp(s, ops[i].word, len) && (s[len] == ' ' || !s[len]))
+                break;
+        }
+        if (i < sizeof ops / sizeof ops[0]) {
+            sh.line[n++] = *ops[i].op;
+            operators++;
+            s += len;
+        } else if (strchr("0123456789.+-*/()^%", *s)) {
+            digits += *s >= '0' && *s <= '9';
+            operators += strchr("+-*/^%", *s) != NULL;
+            sh.line[n++] = *s++;
+        } else {
+            s += strcspn(s, " ");
+            s += *s == ' ';
+        }
+    }
+    sh.line[n] = '\0';
+    return digits > 1 && operators;
+}
+
+/* Writes the line for an app's intent: 1 run it, 0 only show it, -1 not an app. */
+static int app_line(const char *intent, const char *s)
+{
+    static const char *const notes[] = { "note down", "note that", "write down", "remember to", "remind me to",
+                                         "take a note", "note", NULL };
+    static const char *const searches[] = { "search the web for", "search for", "web search", "search", "look up",
+                                            "google", "find information about", NULL };
+    const char *rest;
+    if (!strcmp(intent, "time") || !strcmp(intent, "calendar") || !strcmp(intent, "stopwatch")) {
+        snprintf(sh.line, sizeof sh.line, "%s",
+                 intent[0] == 't' ? "date" : intent[0] == 'c' ? "cal" : "stopwatch");
+        return 1;
+    }
+    if (!strcmp(intent, "timer")) {
+        if (how_long(s))
+            return 1;
+        snprintf(sh.line, sizeof sh.line, "timer 10m");
+        return 0;
+    }
+    if (!strcmp(intent, "alarm")) {
+        int h, m;
+        for (const char *p = s; *p; p++)
+            if ((p == s || p[-1] == ' ') && sscanf(p, "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
+                snprintf(sh.line, sizeof sh.line, "alarm %d:%02d", h, m);
+                return 1;
+            }
+        snprintf(sh.line, sizeof sh.line, "alarm 07:30");
+        return 0;
+    }
+    if (!strcmp(intent, "note")) {
+        rest = after(s, notes);
+        with_text("note", rest ? rest : "");
+        return 1; /* without text it opens the notes */
+    }
+    if (!strcmp(intent, "calc")) {
+        if (sum(s))
+            return 1;
+        snprintf(sh.line, sizeof sh.line, "calc 2+2");
+        return 0;
+    }
+    if (!strcmp(intent, "web")) {
+        rest = after(s, searches);
+        const char *dot = strchr(s, '.');
+        if (rest) {
+            with_text("search", rest);
+        } else if (dot && dot > s && dot[1] > ' ') {
+            const char *word = dot;
+            while (word > s && word[-1] != ' ')
+                word--;
+            with_text("web", word);
+            sh.line[4 + strcspn(word, " ")] = '\0';
+        } else {
+            snprintf(sh.line, sizeof sh.line, "web");
+        }
+        return 1;
+    }
+    return -1;
+}
+
 static void cmd_do(void)
 {
     char sentence[OS_LINE_MAX];
@@ -819,6 +958,15 @@ static void cmd_do(void)
     const char *intent = nl_intent(sentence);
     if (!intent) {
         term_puts("do: not sure what you mean (try help)\n");
+        return;
+    }
+    int app = app_line(intent, sentence);
+    if (app >= 0) {
+        term_puts(app ? "> " : "type: ");
+        term_text(sh.line);
+        term_putc('\n');
+        if (app)
+            run_line();
         return;
     }
     for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++) {
