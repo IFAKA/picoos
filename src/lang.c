@@ -45,6 +45,9 @@ static struct {
     int vars;
     value stack[VALUES];
     int sp, nest;
+    value spare, result;            /* overflow sink; what the running statement computed */
+    char out[STR + 2];
+    char calc[OS_LINE_MAX];
     struct {
         int kind, line;
     } block[BLOCKS];
@@ -112,10 +115,9 @@ static int word(char *out)
 
 static value *push(void)
 {
-    static value spare;
     if (lg.sp >= VALUES) {
         fault("expression too long");
-        return &spare;
+        return &lg.spare;
     }
     value *v = &lg.stack[lg.sp++];
     v->n = 0;
@@ -337,12 +339,11 @@ static void evaluate(value *out)
 
 void calc_cmd(int argc, char **argv)
 {
-    static char line[OS_LINE_MAX];
-    static value v;
+    char *line = lg.calc;
     size_t used = 0;
     line[0] = '\0';
-    for (int i = 1; i < argc && used < sizeof line; i++)
-        used += (size_t)snprintf(line + used, sizeof line - used, "%s ", argv[i]);
+    for (int i = 1; i < argc && used < sizeof lg.calc; i++)
+        used += (size_t)snprintf(line + used, sizeof lg.calc - used, "%s ", argv[i]);
     if (lg.running) {
         term_puts("calc: not from a program\n");
         return;
@@ -350,12 +351,12 @@ void calc_cmd(int argc, char **argv)
     lg.vars = 0;
     lg.err = NULL;
     lg.at = line;
-    evaluate(&v);
+    evaluate(&lg.result);
     space();
     if (!lg.err && *lg.at)
         fault("did not understand the end");
-    char text[STR + 2];
-    text_of(&v, text, sizeof text);
+    char *text = lg.out;
+    text_of(&lg.result, text, sizeof lg.out);
     term_puts(lg.err ? "calc: " : "");
     term_text(lg.err ? lg.err : text);
     term_putc('\n');
@@ -419,8 +420,8 @@ static int stopped(void)
 /* Runs line i; returns the next one (lg.lines ends the program). */
 static int step(int i)
 {
-    static value v; /* one at a time: statements never nest */
-    static char out[STR + 2];
+    value *const v = &lg.result; /* one at a time: statements never nest */
+    char *const out = lg.out;
     char name[NAME];
 
     lg.at = start_of(i);
@@ -432,18 +433,18 @@ static int step(int i)
             space();
             if (!*lg.at || *lg.at == '\n')
                 break;
-            evaluate(&v);
-            text_of(&v, out, sizeof out);
+            evaluate(v);
+            text_of(v, out, sizeof lg.out);
             term_text(out);
         } while (!lg.err && take(","));
         term_putc('\n');
         term_flush();
     } else if (take("if") || take("while")) {
         int loop = start_of(i)[strspn(start_of(i), " \t")] == 'w';
-        evaluate(&v);
+        evaluate(v);
         if (lg.err)
             return i + 1;
-        if (number(&v) != 0 || (v.str && v.s[0])) {
+        if (number(v) != 0 || (v->str && v->s[0])) {
             open_block(loop ? LOOP : IF, i);
         } else {
             int to = closing(i, !loop);
@@ -480,9 +481,9 @@ static int step(int i)
     } else if (take("clear")) {
         term_puts("\x1b[H\x1b[2J");
     } else if (take("sleep")) {
-        evaluate(&v);
+        evaluate(v);
         term_flush();
-        for (double left = number(&v); left > 0; left -= 0.1) {
+        for (double left = number(v); left > 0; left -= 0.1) {
             plat_sleep(left < 0.1 ? (unsigned)(left * 1000) : 100);
             if (stopped())
                 return lg.lines;
@@ -518,9 +519,9 @@ static int step(int i)
             snprintf(to->s, STR, "%.79s", out);
         }
     } else if (take("run")) {
-        evaluate(&v);
+        evaluate(v);
         if (!lg.err) {
-            text_of(&v, out, sizeof out);
+            text_of(v, out, sizeof lg.out);
             shell_exec(out);
         }
     } else {
@@ -531,10 +532,10 @@ static int step(int i)
         space();
         if (*lg.at == '=' && lg.at[1] != '=') {
             lg.at++;
-            evaluate(&v);
+            evaluate(v);
             value *to = lg.err ? NULL : find(name, 1);
             if (to)
-                *to = v;
+                *to = *v;
         } else {
             int f = function_line(name);
             if (f < 0)

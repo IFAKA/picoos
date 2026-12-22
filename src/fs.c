@@ -155,10 +155,16 @@ long fs_slurp(const char *path, char *buf, size_t n)
     return (long)len;
 }
 
+static fs_writer saver; /* holds a path: too big for the Pico's stack */
+
+size_t fs_ram(void)
+{
+    return sizeof saver;
+}
+
 int fs_save(const char *path, const void *data, size_t n)
 {
-    static fs_writer w; /* holds a path: too big for the Pico's stack */
-    if (fs_begin(&w, path) == PLAT_OK)
-        fs_put(&w, data, n);
-    return fs_commit(&w);
+    if (fs_begin(&saver, path) == PLAT_OK)
+        fs_put(&saver, data, n);
+    return fs_commit(&saver);
 }

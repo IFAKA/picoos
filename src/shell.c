@@ -505,13 +505,13 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
-    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram();
-    char text[220];
+    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram();
+    char text[260];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  total  %u\n",
+             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  total  %u\n",
              (unsigned)edit, (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang));
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files));
     term_puts(text);
 }
 

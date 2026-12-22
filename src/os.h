@@ -56,6 +56,7 @@ void fs_abort(fs_writer *w);
 
 long fs_slurp(const char *path, char *buf, size_t n); /* bytes read (cut at n), or error */
 int fs_save(const char *path, const void *data, size_t n);
+size_t fs_ram(void);
 
 void edit_run(const char *path, const char *shown_name);
 size_t edit_ram(void);
