@@ -48,7 +48,7 @@ static int match(int w, const char *s, int *at)
 {
     const uint32_t *mask = f.mask[w];
     uint32_t end = 1u << (f.len[w] - 1), r0 = 0, r1 = 0, swap = 0;
-    int typos = f.len[w] >= 4, found = 0;
+    int typos = f.len[w] >= 4 && !f.exact_lines[w], found = 0; /* once spelled right somewhere, typos never count */
     for (int i = 0; s[i]; i++) {
         uint32_t m = mask[(unsigned char)s[i]];
         uint32_t old = r0;
