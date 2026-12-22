@@ -439,7 +439,8 @@ static int step(int i)
             text_of(v, out, sizeof lg.out);
             term_text(out);
         } while (!lg.err && take(","));
-        term_putc('\n');
+        if (!lg.err)
+            term_putc('\n');
         term_flush();
     } else if (take("if") || take("while")) {
         int loop = start_of(i)[strspn(start_of(i), " \t")] == 'w';
