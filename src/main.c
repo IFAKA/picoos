@@ -10,7 +10,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--root") && i + 1 < argc) {
             root = argv[++i];
         } else {
-            fprintf(stderr, "usage: picoos [--root DIR]\n");
+            fprintf(stderr, "usage: picoos-mac [--root DIR]\n");
             return 2;
         }
     }

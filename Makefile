@@ -17,14 +17,14 @@ MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1pars
 MBEDLIB = build/mbed/libmbed.a
 CPPFLAGS += -Isrc -I$(NL)/src -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"'
 
-all: picoos
+all: picoos-mac
 
 $(MBEDLIB): src/ssh_mbedtls.h
 	@mkdir -p build/mbed
 	for f in $(MBED); do $(CC) -O2 $(CPPFLAGS) -c -o build/mbed/$$f.o $(PICO_MBEDTLS_PATH)/library/$$f.c || exit 1; done
 	ar rcs $@ build/mbed/*.o
 
-picoos: $(OBJ) $(MBEDLIB)
+picoos-mac: $(OBJ) $(MBEDLIB)
 	$(CC) -o $@ $(OBJ) $(MBEDLIB) -lm
 
 build/%.o: src/%.c $(HDR) Makefile
@@ -40,8 +40,8 @@ build/picoos-asan: $(SRC) $(NL_SRC) $(HDR) $(MBEDLIB) Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SRC) $(NL_SRC) $(MBEDLIB) -lm
 
-run: picoos
-	./picoos
+run: picoos-mac
+	./picoos-mac
 
 # the real console, font and flash store over a fake screen and flash
 SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
@@ -49,8 +49,8 @@ build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/console.h src/lcd.h src/flashfs.h sr
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
-check: picoos build/picoos-asan build/sim/picoos-sim
-	python3 tests/check.py ./picoos build/picoos-asan
+check: picoos-mac build/picoos-asan build/sim/picoos-sim
+	python3 tests/check.py ./picoos-mac build/picoos-asan
 	python3 tests/sim.py build/sim/picoos-sim
 
 # the player: github.com/IFAKA/pico-player
@@ -67,6 +67,6 @@ pico:
 	python3 pico/report.py build/pico/picoos.elf
 
 clean:
-	rm -rf build picoos
+	rm -rf build picoos-mac
 
 .PHONY: all run check clean pico
