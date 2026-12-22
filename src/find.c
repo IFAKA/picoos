@@ -25,7 +25,8 @@ static struct {
     int words, len[WORDS];
     uint32_t mask[WORDS][256];
     int lines[WORDS], exact_lines[WORDS]; /* first pass: how many lines have the word */
-    int ranking, skipped, found;
+    int ranking, skipped, found, file, seen;
+    uint32_t has[32];       /* first pass: the files with a hit inside; the others are not read again */
     hit top[RESULTS], best; /* best: of the file being read */
     char queue[4096];       /* paths still to read, each with its NUL */
     size_t head, tail;
@@ -120,6 +121,7 @@ static void one_line(const char *name, int number)
             int at, kind = match(w, f.line, &at);
             f.lines[w] += kind != 0;
             f.exact_lines[w] += kind == 2;
+            f.seen |= kind;
         }
         return;
     }
@@ -149,7 +151,16 @@ static void keep(const hit *h)
 static void one_file(const char *path)
 {
     const char *name = strrchr(path, '/') + 1;
-    int h = plat_open(path, PLAT_READ);
+    int i_file = f.file++, known = i_file < (int)(8 * sizeof f.has);
+    uint32_t *bits = &f.has[known ? i_file / 32 : 0], bit = 1u << (i_file % 32);
+    /* nothing inside: only the name can answer */
+    int h = -1, empty = f.ranking && known && !(*bits & bit);
+    if (empty) {
+        f.best.score = 0;
+        goto rank;
+    }
+    f.seen = 0;
+    h = plat_open(path, PLAT_READ);
     if (h < 0) {
         f.skipped += !f.ranking;
         return;
@@ -187,8 +198,12 @@ static void one_file(const char *path)
         f.line[len] = '\0';
         one_line(name, number);
     }
-    if (!f.ranking)
+    if (!f.ranking) {
+        if (f.seen && known)
+            *bits |= bit;
         return;
+    }
+rank:
     if (!f.best.score) { /* nothing inside: the name alone may still answer */
         int first;
         f.best.score = score(NULL, name, &first);
@@ -226,6 +241,7 @@ static void entry(const char *name, const plat_info *info, void *ctx)
 static void walk(void)
 {
     f.head = f.tail = 0;
+    f.file = 0;
     snprintf(f.dir, sizeof f.dir, "/");
     for (;;) {
         if (plat_list(f.dir, entry, NULL) != PLAT_OK)
