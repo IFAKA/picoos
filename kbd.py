@@ -169,7 +169,7 @@ def listen():
                     time.sleep(1)
                     continue
                 video.check(port)
-                if select.select([port], [], [], 0.2 if video.run or video.sound.mpv else 1)[0]:
+                if select.select([port], [], [], 0.05 if video.waiting else 0.2 if video.run or video.sound.mpv else 1)[0]:
                     data = os.read(port, 4096)
                     if not data:
                         raise OSError("the port closed")
@@ -309,6 +309,10 @@ class Sound:
             self.playing = True
         self.heard = now
 
+    def loading(self):
+        """Is it on its way, with nothing to hear yet?"""
+        return bool(self.mpv) and self.mpv.poll() is None and not self.fetch.poll() and self.ask("get_property", "audio-pts") is None
+
     def louder(self, by):
         """Kept for the next songs too: each one is a new mpv."""
         self.volume = min(max(self.volume + by, 0), 130)
@@ -361,6 +365,8 @@ class Video:
     PAUSE = b"\x1b]7777;p\x07"
     KEEP = b"\x1b]7777;keep\x07"  # Tab: the Pico goes to its list, the music plays on
     STOP = b"\x1b]7777;stop\x07"  # the list was left
+    WAIT = b"\x1b]7777;wait\x07"  # the first picture is ready: may it start?
+    waiting = False  # told it to hold the picture until the sound is ready
     back = False
     VOLUME = re.compile(rb"\x1b\]7777;v;([+-])\x07")
     LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
@@ -412,6 +418,11 @@ class Video:
             if self.LINK.fullmatch(link):
                 self.links = (self.links if kind == b"alt" else frozenset()) | {link}
                 self.launch("139/ba[ext=m4a][abr<80]/140/ba", link.decode(), audio=True)  # dubbed videos name them 139-0, 139-1: take the original
+        if self.WAIT in self.seen:
+            self.seen = self.seen.split(self.WAIT)[-1]
+            self.waiting = True
+            write_all(port, b"\x1b[98~")
+            self.go(port)
         while found := self.ASK.search(self.seen):
             self.seen = self.seen[found.end():]
             self.stop()
@@ -457,9 +468,16 @@ class Video:
             lines.append("%8s %s\x1f%s\thttps://www.youtube.com/watch?v=%s\n" % (length, title, channel, parts[-1]))
         return ("".join(lines) + "\n").encode()
 
+    def go(self, port):
+        """The picture waits for the sound: start it once that is ready, or will not come."""
+        if self.waiting and port is not None and (self.back or not self.run and not self.sound.loading()):
+            self.waiting = False
+            write_all(port, b"\x1b[97~")
+
     def check(self, port):
         """Send the address to the Pico once yt-dlp has it."""
         self.sound.tick()
+        self.go(port)
         if not self.run or self.run.poll() is None:
             return
         err = self.run.communicate()[1]
@@ -486,6 +504,7 @@ class Video:
 
     def gone(self):
         """The board restarted. Once a video has started, that means it is over."""
+        self.waiting = False
         if self.sound.heard and not self.sound.kept:
             self.sound.stop()
             self.links = frozenset()  # if it was only the cable, the player names the song again
@@ -560,7 +579,7 @@ def main():
         log = open(os.environ["PICOOS_LOG"], "ab") if os.environ.get("PICOOS_LOG") else None
         while True:
             try:
-                ready = select.select([0, port], [], [], 0.2)[0]
+                ready = select.select([0, port], [], [], 0.05 if video.waiting else 0.2)[0]
                 video.check(port)
                 if port in ready:
                     data = os.read(port, 4096)
