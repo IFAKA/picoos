@@ -13,7 +13,7 @@ Corner of the Pico's screen (`corner()` in `net.c`, looked at while waiting for 
 failed; it hides 3 s after all is connected.
 Bluetooth keyboard (Classic, one remembered, US layout): `bt` pairs or reconnects, `bt pair` another one, `bt off` forgets.
 `src/bt_pico.c` (BTstack; pairing is refused unless `bt` asked for it) and `src/hidkeys.c` (reports -> terminal bytes, tested
-on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). In picoos and the apps inside it (the browser too), not in the player. The
+on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). In picoos, the apps inside it (the browser too) and the player, which builds the same `bt_pico.c` and connects again at each start. The
 Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in both `wifi_fw.h` (picoos, player), so install them together.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
@@ -35,11 +35,11 @@ Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each 
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
-JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x398000)
+JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x3A8000)
 both open it instead, inside picoos. The clock is lost at power off (`date sync`).
 
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
-screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x398000 (412 KB; `SLOT` in `app.ld`), with its data
+screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x3A8000 (348 KB; `SLOT` in `app.ld`), with its data
 in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. HTTPS for an app is `link.c` (the app brings the
 certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. Only the player is still a program of its own that picoos restarts into.
 

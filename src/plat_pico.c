@@ -639,6 +639,7 @@ static int ask_computer(const char *url, char *to, size_t n)
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
 static void restart(void)
 {
+    bt_bye();
     stdio_flush();
     busy_wait_ms(100);
     tud_disconnect();

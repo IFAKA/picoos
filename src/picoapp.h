@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_SLOTS 2       /* 0: 0x310000, 544 KB (the player). 1: 0x398000, 412 KB (the browser, an app inside picoos) */
+#define APP_SLOTS 2       /* 0: 0x310000, 608 KB (the player). 1: 0x3A8000, 348 KB (the browser, an app inside picoos) */
 #define ARGS_AT 0x30E000u /* "ARG1", then the typed words, 0-ended (written by picoos) */
 #define APP_MAGIC "PICOAPP1"
 

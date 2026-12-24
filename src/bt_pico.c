@@ -18,7 +18,8 @@
 #define LOOK_UNITS 5 /* x 1.28 s, one round of looking */
 
 static struct {
-    int on, working, state;
+    int on, working;
+    volatile int state;
     int pairing;           /* a new keyboard may come in */
     int want;              /* once the chip works: 1 look, 2 connect to `addr` */
     int found, described;
@@ -306,6 +307,19 @@ void bt_boot(void)
         p++;
     if (p < end)
         bt_on();
+}
+
+void bt_bye(void)
+{
+    if (!bt.on || bt.state != PLAT_BT_UP)
+        return;
+    cyw43_arch_lwip_begin();
+    hid_host_disconnect(bt.cid);
+    cyw43_arch_lwip_end();
+    for (int i = 0; i < 50 && bt.state == PLAT_BT_UP; i++) {
+        cyw43_arch_poll();
+        busy_wait_ms(10);
+    }
 }
 
 /* ---- plat.h ---- */
