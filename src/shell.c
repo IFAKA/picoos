@@ -3,6 +3,7 @@
 
 #include "picoapp.h"
 #include "nl.h"
+#include "link.h"
 #include "os.h"
 
 #define ARGS_MAX 32
@@ -548,7 +549,7 @@ static void cmd_clear(void)
 
 static void cmd_mem(void)
 {
-    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram(), ssh = ssh_ram();
+    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram() + link_ram(), ssh = ssh_ram();
     size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
     char text[300];
     snprintf(text, sizeof text,

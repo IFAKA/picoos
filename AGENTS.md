@@ -7,21 +7,21 @@ Put it on the board: `picoos install` (builds, restarts the Pico and loads it). 
 `cp` of the `.uf2`. `make pico` only builds. From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
-Joining: `pico/wifi_fast.h` (the same file in the player and `../browser/pico`) tries the last router, channel and address
-(flash 0x30F000) first; picoos and the browser write them, the player only reads.
+Joining: `pico/wifi_fast.h` (also in the player) tries the last router, channel and address
+(flash 0x30F000) first; picoos writes them, the player only reads.
 Corner of the Pico's screen (`corner()` in `net.c`, looked at while waiting for a key): `wifi`/`bt` connected, `..` on its way, `!`
 failed; it hides 3 s after all is connected.
 Bluetooth keyboard (Classic, one remembered, US layout): `bt` pairs or reconnects, `bt pair` another one, `bt off` forgets.
 `src/bt_pico.c` (BTstack; pairing is refused unless `bt` asked for it) and `src/hidkeys.c` (reports -> terminal bytes, tested
-on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). Only in picoos, not in the player or the browser. The
-Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in all three `wifi_fw.h`, so install all three together.
+on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). In picoos and the apps inside it (the browser too), not in the player. The
+Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in both `wifi_fw.h` (picoos, player), so install them together.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; alone, `yt` / `music` restart at once and the player asks while Wi-Fi joins; Esc while loading gives the words back; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
 (144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (repo pico-player, `../player`) is
-a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 768 KB; there sits the Wi-Fi firmware, one copy for all
-three programs (`pico/wifi_fw.h`), up to 1 MB (`pico/report.py`); the link to play and
+a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 768 KB; there sits the Wi-Fi firmware, one copy for
+both programs (`pico/wifi_fw.h`), up to 1 MB (`pico/report.py`); the link to play and
 the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same list and player as `yt`. A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see `shell.c` and the player's `ytsearch.h`).
@@ -36,11 +36,12 @@ Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
 JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x398000)
-both restart into it instead. The clock is lost at power off (`date sync`).
+both open it instead, inside picoos. The clock is lost at power off (`date sync`).
 
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
-screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) with its data
-in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. The player and the browser are still programs of their own that picoos restarts into.
+screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x398000 (412 KB; `SLOT` in `app.ld`), with its data
+in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. HTTPS for an app is `link.c` (the app brings the
+certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. Only the player is still a program of its own that picoos restarts into.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are

@@ -1,5 +1,6 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
  * serial, files in on-board flash. `yt` restarts into the video player (video/). */
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -789,47 +790,18 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         tight_loop_contents();
 }
 
-static int browser_there(void)
+#define APP_JUMP 0x61707000u /* in watchdog scratch 0: start the player with the words at ARGS_AT */
+
+static const uint32_t app_at[PLAT_APPS] = { PLAYER_AT, BROWSER_AT, GUEST_AT };
+static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAYER_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
+
+/* The label of the player, if it can start: its stack is in RAM, its entry in its slot. */
+static const struct app_label *player_there(void)
 {
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + BROWSER_AT);
-    return v[0] - 0x20000000u <= 0x82000u && v[1] - (XIP_BASE + BROWSER_AT) < BROWSER_END - BROWSER_AT;
-}
-
-int plat_browse(const char *what)
-{
-    static union { struct page_note note; uint8_t bytes[3 * FFS_PAGE]; } to;
-    _Static_assert(sizeof(struct page_note) <= sizeof to.bytes, "the note fits");
-    if (!browser_there() || strlen(what) >= sizeof to.note.url)
-        return PLAT_ENODEV;
-    memset(&to, 0, sizeof to);
-    memcpy(to.note.magic, "BRW1", 4);
-    strcpy(to.note.url, what);
-    flash_op op = { PAGE_AT, NULL };
-    int err = flash_safe_execute(run_flash_op, &op, 1000);
-    for (uint32_t i = 0; !err && i < sizeof to.bytes; i += FFS_PAGE) {
-        flash_op page = { PAGE_AT + i, to.bytes + i };
-        err = flash_safe_execute(run_flash_op, &page, 1000);
-    }
-    if (err)
-        return PLAT_EIO;
-    watchdog_hw->scratch[0] = BROWSE_MAGIC;
-    restart();
-    for (;;)
-        tight_loop_contents();
-}
-
-#define APP_JUMP 0x61707000u /* in watchdog scratch 0, plus the slot: start that app */
-
-static const uint32_t app_at[APP_SLOTS] = { PLAYER_AT, BROWSER_AT };
-static const uint32_t app_size[APP_SLOTS] = { BROWSER_AT - PLAYER_AT, BROWSER_END - BROWSER_AT };
-
-/* The label of a program that can start: its stack is in RAM, its entry in its slot. */
-static const struct app_label *app_there(int slot)
-{
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + app_at[slot]);
-    if (v[0] - 0x20000000u > 0x82000u || v[1] - (XIP_BASE + app_at[slot]) >= app_size[slot])
+    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
+    if (v[0] - 0x20000000u > 0x82000u || v[1] - (XIP_BASE + PLAYER_AT) >= app_size[0])
         return NULL;
-    return app_label_in(v, app_size[slot]);
+    return app_label_in(v, app_size[0]);
 }
 
 /* The heap (replaces the SDK's _sbrk) ends where the apps' RAM starts, so an open app or editor is never overwritten. */
@@ -855,14 +827,16 @@ size_t plat_ram_free(void)
     return GUEST_RAM_END - (uintptr_t)sbrk(0);
 }
 
-/* The app that runs inside picoos, or NULL: it must be whole, use only calls we have, and only its own RAM. */
-static const struct guest *guest_there(void)
+/* The app that runs inside picoos from this slot, or NULL: it must be whole, use only calls we have, and only its own RAM. */
+static const struct guest *guest_there(int slot)
 {
-    const struct guest *g = (const struct guest *)(XIP_BASE + GUEST_AT);
+    if (slot < 1 || slot >= PLAT_APPS)
+        return NULL;
+    const struct guest *g = (const struct guest *)(XIP_BASE + app_at[slot]);
     uintptr_t run = (uintptr_t)g->run, data = (uintptr_t)g->data, data_end = (uintptr_t)g->data_end;
     uintptr_t bss = (uintptr_t)g->bss, bss_end = (uintptr_t)g->bss_end;
     if (memcmp(g->label.magic, APP_MAGIC, sizeof APP_MAGIC) || g->calls > CORE_CALLS ||
-        run - (XIP_BASE + GUEST_AT) >= GUEST_SIZE || data < GUEST_RAM || data_end < data || bss < data_end ||
+        run - (XIP_BASE + app_at[slot]) >= app_size[slot] || data < GUEST_RAM || data_end < data || bss < data_end ||
         bss_end < bss || bss_end > GUEST_RAM_END)
         return NULL;
     return g;
@@ -870,8 +844,8 @@ static const struct guest *guest_there(void)
 
 int plat_app(int slot, struct app_label *out)
 {
-    const struct guest *g = slot == APP_SLOTS ? guest_there() : NULL;
-    const struct app_label *l = g ? &g->label : slot < APP_SLOTS ? app_there(slot) : NULL;
+    const struct guest *g = guest_there(slot);
+    const struct app_label *l = g ? &g->label : slot == 0 ? player_there() : NULL;
     if (l)
         *out = *l;
     return l != NULL;
@@ -880,9 +854,9 @@ int plat_app(int slot, struct app_label *out)
 int plat_app_run(int slot, const char *words)
 {
     static uint8_t page[FFS_PAGE];
-    if (slot == APP_SLOTS)
-        return guest_there() ? core_run(guest_there(), words) : PLAT_ENOENT;
-    if (!app_there(slot) || strlen(words) >= sizeof page - 4)
+    if (slot)
+        return guest_there(slot) ? core_run(guest_there(slot), words) : PLAT_ENOENT;
+    if (!player_there() || strlen(words) >= sizeof page - 4)
         return PLAT_ENOENT;
     memset(page, 0, sizeof page);
     memcpy(page, "ARG1", 4);
@@ -891,32 +865,71 @@ int plat_app_run(int slot, const char *words)
     if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK ||
         flash_safe_execute(run_flash_op, &put, 1000) != PICO_OK)
         return PLAT_EIO;
-    watchdog_hw->scratch[0] = APP_JUMP + (uint32_t)slot;
+    watchdog_hw->scratch[0] = APP_JUMP;
     restart();
     for (;;)
         tight_loop_contents();
 }
 
+int plat_browse(const char *what)
+{
+    return plat_app_run(1, what);
+}
+
+static union { struct page_note note; uint8_t bytes[3 * FFS_PAGE]; } opened;
+_Static_assert(sizeof(struct page_note) <= sizeof opened.bytes, "the note fits");
+
+int plat_browse_video(const char *url, const char *page, unsigned long skip, long y)
+{
+    if (strlen(page) >= sizeof opened.note.url)
+        return PLAT_EIO;
+    memset(&opened, 0, sizeof opened);
+    memcpy(opened.note.magic, "BRW1", 4);
+    opened.note.skip = skip;
+    opened.note.y = y;
+    strcpy(opened.note.url, page);
+    flash_op op = { PAGE_AT, NULL };
+    int err = flash_safe_execute(run_flash_op, &op, 1000);
+    for (uint32_t i = 0; !err && i < sizeof opened.bytes; i += FFS_PAGE) {
+        flash_op part = { PAGE_AT + i, opened.bytes + i };
+        err = flash_safe_execute(run_flash_op, &part, 1000);
+    }
+    if (err)
+        return PLAT_EIO;
+    watchdog_hw->scratch[2] = BROWSE_MAGIC;
+    err = plat_video(url, "", 0, "");
+    watchdog_hw->scratch[2] = 0;
+    return err;
+}
+
+/* The video is over: the browser again, on "\x02SKIP Y ADDRESS". */
+static void browse_back(void)
+{
+    const struct page_note *n = (const struct page_note *)IN_FLASH(PAGE_AT);
+    if (!memcmp(n->magic, "BRW1", 4) && memchr(n->url, 0, sizeof n->url)) {
+        snprintf((char *)opened.bytes, sizeof opened.bytes, "\x02%lu %ld %s", n->skip, n->y, n->url);
+        plat_browse((const char *)opened.bytes);
+    }
+}
+
 int main(void)
 {
-    uint32_t slot = watchdog_hw->scratch[0] - APP_JUMP;
-    if (slot < APP_SLOTS) {
+    if (watchdog_hw->scratch[0] == APP_JUMP) {
         watchdog_hw->scratch[0] = 0;
-        if (app_there((int)slot))
-            jump_to(app_at[slot]);
+        if (player_there())
+            jump_to(PLAYER_AT);
     }
     if (watchdog_hw->scratch[0] == PLAY_MAGIC) {
         watchdog_hw->scratch[0] = 0;
         jump_to(PLAYER_AT);
     }
-    if (watchdog_hw->scratch[0] == BROWSE_MAGIC || watchdog_hw->scratch[2] == BROWSE_MAGIC) { /* asked for, or the video it opened is over */
-        watchdog_hw->scratch[0] = watchdog_hw->scratch[2] = 0;
-        if (browser_there())
-            jump_to(BROWSER_AT);
-    }
+    int back = watchdog_hw->scratch[2] == BROWSE_MAGIC;
+    watchdog_hw->scratch[2] = 0;
     plat_init(NULL);
     net_boot();
     bt_boot();
+    if (back)
+        browse_back();
     for (;;)
         shell_run();
 }

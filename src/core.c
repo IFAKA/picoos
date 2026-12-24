@@ -1,12 +1,15 @@
 /* The calls that picoos gives to an app (core.h). */
 #include <string.h>
 
+#include "console.h"
 #include "core.h"
+#include "lcd.h"
 #include "os.h"
 
 static const struct core core = {
     CORE_CALLS, plat_write, plat_read_key, plat_key_ready, plat_millis, plat_sleep, plat_wifi_state, plat_bt_now,
-    plat_tcp_open, plat_tcp_send, plat_tcp_recv, plat_tcp_close, plat_ram_free
+    plat_tcp_open, plat_tcp_send, plat_tcp_recv, plat_tcp_close, plat_ram_free,
+    console_hold, lcd_blit, link_open, link_send, link_recv, link_close, plat_browse_video
 };
 
 int core_run(const struct guest *app, const char *words)
@@ -17,6 +20,7 @@ int core_run(const struct guest *app, const char *words)
         memset(app->bss, 0, (size_t)(app->bss_end - app->bss));
     term_flush();
     app->run(&core, words);
-    plat_tcp_close();
+    link_close();
+    console_hold(0);
     return PLAT_OK;
 }

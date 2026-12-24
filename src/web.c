@@ -1,10 +1,10 @@
-/* A text browser: HTTP(S) over plat_tcp, HTML to plain text with numbered links,
+/* A text browser: HTTP(S) over link.c, HTML to plain text with numbered links,
  * and a pager. Its buffers are in the lent RAM, only while it is open. The server's certificate is NOT checked,
  * so nothing secret is ever sent: only GET, no cookies, no logins. */
 #include <stdio.h>
 #include <string.h>
 
-#include "mbedtls/ssl.h"
+#include "link.h"
 #include "os.h"
 
 #define PAGE (24 * 1024)
@@ -16,10 +16,6 @@
 #define WAIT_MS 15000
 
 static struct web {
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    int secure;
-
     char url[URL], next[URL], host[96], request[URL + 200];
     char head[1024];                  /* one header line at a time */
     unsigned char raw[1024];          /* from the connection */
@@ -369,78 +365,7 @@ static void html(unsigned char c)
     }
 }
 
-/* ---- the connection ---- */
-
-static int rng(void *ctx, unsigned char *out, size_t n)
-{
-    (void)ctx;
-    return plat_random(out, n);
-}
-
-static int bio_send(void *ctx, const unsigned char *p, size_t n)
-{
-    (void)ctx;
-    return plat_tcp_send(p, n) == PLAT_OK ? (int)n : -1;
-}
-
-static int bio_recv(void *ctx, unsigned char *p, size_t n)
-{
-    (void)ctx;
-    long got = plat_tcp_recv(p, n, WAIT_MS);
-    return got > 0 ? (int)got : -1; /* silence for WAIT_MS counts as broken */
-}
-
-static void hang_up(void)
-{
-    if (wb.secure) {
-        mbedtls_ssl_free(&wb.ssl);
-        mbedtls_ssl_config_free(&wb.conf);
-        wb.secure = 0;
-    }
-    plat_tcp_close();
-}
-
-static int dial(int secure, int port)
-{
-    int r = plat_tcp_open(wb.host, port);
-    if (r != PLAT_OK)
-        return r;
-    if (!secure)
-        return PLAT_OK;
-    mbedtls_ssl_init(&wb.ssl);
-    mbedtls_ssl_config_init(&wb.conf);
-    wb.secure = 1;
-    if (mbedtls_ssl_config_defaults(&wb.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                    MBEDTLS_SSL_PRESET_DEFAULT))
-        return PLAT_EIO;
-    mbedtls_ssl_conf_authmode(&wb.conf, MBEDTLS_SSL_VERIFY_NONE);
-    mbedtls_ssl_conf_rng(&wb.conf, rng, NULL);
-    if (mbedtls_ssl_setup(&wb.ssl, &wb.conf) || mbedtls_ssl_set_hostname(&wb.ssl, wb.host))
-        return PLAT_EIO;
-    mbedtls_ssl_set_bio(&wb.ssl, NULL, bio_send, bio_recv, NULL);
-    return mbedtls_ssl_handshake(&wb.ssl) ? PLAT_EIO : PLAT_OK;
-}
-
-static int send_all(const char *p, size_t n)
-{
-    if (!wb.secure)
-        return plat_tcp_send(p, n);
-    while (n) {
-        int w = mbedtls_ssl_write(&wb.ssl, (const unsigned char *)p, n);
-        if (w <= 0)
-            return PLAT_EIO;
-        p += w;
-        n -= (size_t)w;
-    }
-    return PLAT_OK;
-}
-
-static long receive(void)
-{
-    if (!wb.secure)
-        return plat_tcp_recv(wb.raw, sizeof wb.raw, WAIT_MS);
-    return mbedtls_ssl_read(&wb.ssl, wb.raw, sizeof wb.raw);
-}
+/* ---- addresses ---- */
 
 /* "https://host:port/path" in wb.url: fills wb.host, returns the path. */
 static const char *split(int *secure, int *port)
@@ -531,9 +456,9 @@ static const char *fetch(int head)
         const char *path = split(&secure, &port);
         if (!path)
             return "bad address";
-        int r = dial(secure, port);
+        int r = link_open(wb.host, port, secure, NULL, 0);
         if (r != PLAT_OK) {
-            hang_up();
+            link_close();
             return r == PLAT_ENOENT ? "no such server" : r == PLAT_ENODEV ? "no network (see wifi)"
                    : r == PLAT_ETIMEDOUT ? "no answer" : "secure connection failed";
         }
@@ -541,8 +466,8 @@ static const char *fetch(int head)
                          "%s %s%.*s HTTP/1.1\r\nHost: %s\r\nUser-Agent: picoos/1 (text browser)\r\n"
                          "Accept: text/html,text/plain\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
                          head ? "HEAD" : "GET", *path == '/' ? "" : "/", (int)strcspn(path, "#"), path, wb.host);
-        if (n >= (int)sizeof wb.request || send_all(wb.request, (size_t)n) != PLAT_OK) {
-            hang_up();
+        if (n >= (int)sizeof wb.request || link_send(wb.request, (size_t)n) != PLAT_OK) {
+            link_close();
             return "could not send";
         }
         reset_page();
@@ -552,7 +477,7 @@ static const char *fetch(int head)
         int in_body = 0, chunk_state = 0; /* chunked: 0 size, 1 data, 2 end of data */
         unsigned long left = 0;
         long got;
-        while (!wb.full && (got = receive()) > 0) {
+        while (!wb.full && (got = link_recv(wb.raw, sizeof wb.raw, WAIT_MS)) > 0) {
             for (long i = 0; i < got && !wb.full; i++) {
                 unsigned char c = wb.raw[i];
                 if (!in_body) {
@@ -574,7 +499,7 @@ static const char *fetch(int head)
                         wb.plain = !strstr(wb.head, "html");
                         if (!begins(wb.head + 14, "text/") && !strstr(wb.head, "html") && !strstr(wb.head, "json") &&
                             !strstr(wb.head, "xml")) {
-                            hang_up();
+                            link_close();
                             return "not a text page";
                         }
                     } else if (begins(wb.head, "transfer-encoding: ")) {
@@ -621,7 +546,7 @@ static const char *fetch(int head)
             if (plat_poll_byte() == 3)
                 break;
         }
-        hang_up();
+        link_close();
         if (moved)
             continue;
         if (!status)
@@ -826,7 +751,7 @@ static void browse(void)
             for (int r = 0; r < rows - 2; r++)
                 top = line_before(top, cols);
         } else if (k == 'b' && wb.backs) {
-            snprintf(wb.url, sizeof wb.url, "%s", wb.back[--wb.backs]);
+            memmove(wb.url, wb.back[--wb.backs], URL); /* same struct: snprintf may not */
             load = 1;
         } else if (k == 'g' || k == '/') {
             if (ask(rows, k == 'g' ? "go to: " : "search: ", input, sizeof wb.input)) {
@@ -860,7 +785,8 @@ void web_cmd(int argc, char **argv)
         used += (size_t)snprintf(words + used, sizeof wb.words - used, "%s%s", i > 1 ? " " : "", argv[i]);
     int searching = !strcmp(argv[0], "search");
     if (!words[0] && !searching)
-        plat_browse("home"); /* returns only without the browser: then the small one here */
+        if (plat_browse("home") == PLAT_OK) /* the browser ran, in the RAM lent above; without it: the small one here */
+            return;
     if (!words[0]) {
         term_puts(searching ? "search: " : "web address: ");
         size_t n = 0;
@@ -887,7 +813,8 @@ void web_cmd(int argc, char **argv)
     }
     char ask[sizeof wb.words + 1];
     snprintf(ask, sizeof ask, "%s%s", searching ? "?" : "", words);
-    plat_browse(ask);
+    if (plat_browse(ask) == PLAT_OK)
+        return;
     if (plat_wifi_state() == PLAT_WIFI_OFF || plat_wifi_state() == PLAT_WIFI_JOINING) {
         for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++)
             plat_sleep(100);

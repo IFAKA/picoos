@@ -105,16 +105,18 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
 void plat_sound_stop(void); /* music played on under the list: enough */
 int plat_video(const char *url, const char *query, int page, const char *list); /* query, page: the list to come back to ("" = none) */
 
-/* Starts the browser in place of the OS on an address, on words ("?words": always a search) or on "home", its start page.
- * Returns only when it is not installed. */
+/* Runs the browser on an address, on words ("?words": always a search) or on "home", its start page.
+ * PLAT_OK when it was closed, or an error when it is not installed. */
 int plat_browse(const char *what);
+/* plat_video for the browser: afterwards the browser opens again on that page, at byte skip and line y. */
+int plat_browse_video(const char *url, const char *page, unsigned long skip, long y);
 
-/* The app in flash slot 0 .. APP_SLOTS - 1 (picoapp.h), or APP_SLOTS: the one that runs inside picoos (core.h).
+/* The app in flash slot 0 (the player: a program of its own, picoapp.h), 1 (the browser) or 2: those run inside picoos (core.h).
  * 1 and its label, or 0. */
 #define PLAT_APPS (APP_SLOTS + 1)
 struct app_label;
 int plat_app(int slot, struct app_label *out);
-/* Starts it with the typed words, in place of the OS: then it returns only when it cannot. The one inside: PLAT_OK when it ends. */
+/* Starts it with the typed words, in place of the OS: then it returns only when it cannot. One that runs inside: PLAT_OK when it ends. */
 int plat_app_run(int slot, const char *words);
 
 /* True once after the player sent us back to the list: gives its search words and page. */

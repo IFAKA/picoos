@@ -162,6 +162,11 @@ int plat_app_run(int slot, const char *words)
     dump();
     exit(0);
 }
+int plat_browse_video(const char *url, const char *page, unsigned long skip, long y)
+{
+    (void)url; (void)page; (void)skip; (void)y;
+    return PLAT_ENODEV;
+}
 int plat_browse(const char *what)
 {
     (void)what;

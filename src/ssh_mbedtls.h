@@ -15,7 +15,8 @@
 #define MBEDTLS_ASN1_WRITE_C
 #define MBEDTLS_SHA256_C
 
-/* TLS 1.2 client, for web.c. Certificates are parsed, not checked against a root list. */
+/* TLS 1.2 client, for link.c. */
+#define MBEDTLS_X509_TRUSTED_CERTIFICATE_CALLBACK
 #define MBEDTLS_SSL_TLS_C
 #define MBEDTLS_SSL_CLI_C
 #define MBEDTLS_SSL_PROTO_TLS1_2

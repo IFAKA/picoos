@@ -8,9 +8,9 @@
 /* 0x30F000: the last router, channel and address (wifi_fast.h, the same file in all three) */
 #define PLAYER_AT 0x310000u   /* this player; picoos jumps to it */
 #define PLAY_MAGIC 0x79743d31u /* in watchdog scratch 0: start the player, not picoos */
-#define BROWSER_AT 0x398000u /* the browser (repo ../browser, its pico/layout.h has the same numbers) */
+#define BROWSER_AT 0x398000u /* the browser (repo ../browser): an app that runs inside picoos, linked here (its Makefile has the same numbers) */
 #define BROWSER_END 0x3FF000u
-#define PAGE_AT 0x303000u    /* "BRW1", struct page_note: the page it opens (written by picoos, or by the browser before a video) */
-#define BROWSE_MAGIC 0x79743d34u /* in watchdog scratch 0: start the browser; in scratch 2: start it when the player is done */
+#define PAGE_AT 0x303000u    /* "BRW1", struct page_note: the page the browser opens again after a video */
+#define BROWSE_MAGIC 0x79743d34u /* in watchdog scratch 2: open the browser again when the player is done */
 struct page_note { char magic[4]; unsigned long skip; long y; char url[512]; };
 #define IN_FLASH(off) ((const unsigned char *)(XIP_BASE+(off)))

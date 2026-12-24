@@ -1,5 +1,6 @@
-/* An app that runs inside picoos. The addresses are GUEST_AT and GUEST_RAM in src/core.h. */
-MEMORY { FLASH (rx) : ORIGIN = 0x100FA000, LENGTH = 24K
+/* An app that runs inside picoos. The addresses are GUEST_AT and GUEST_RAM in src/core.h; the browser
+   gives its own slot with -Wl,--defsym,SLOT=...,--defsym,SLOT_SIZE=... */
+MEMORY { FLASH (rx) : ORIGIN = DEFINED(SLOT) ? SLOT : 0x100FA000, LENGTH = DEFINED(SLOT_SIZE) ? SLOT_SIZE : 24K
          RAM (rwx) : ORIGIN = 0x20040000, LENGTH = 256K }
 ENTRY(app_head)
 SECTIONS {

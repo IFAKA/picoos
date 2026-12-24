@@ -1,4 +1,4 @@
-/* The rule for an app, the same file in picoos, the player and the browser.
+/* The rule for an app, for a program of its own (the player); an app inside picoos follows core.h.
  * An app is a program linked at the start of a flash slot, with one label. picoos starts it when one of its names is
  * typed, with the typed words at ARGS_AT. It goes back to picoos by setting watchdog scratch 0 to 0 and restarting. */
 #ifndef PICOOS_APP_H
@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <string.h>
 
-#define APP_SLOTS 2       /* 0: 0x310000, 544 KB (the player). 1: 0x398000, 412 KB (the browser) */
+#define APP_SLOTS 2       /* 0: 0x310000, 544 KB (the player). 1: 0x398000, 412 KB (the browser, an app inside picoos) */
 #define ARGS_AT 0x30E000u /* "ARG1", then the typed words, 0-ended (written by picoos) */
 #define APP_MAGIC "PICOAPP1"
 

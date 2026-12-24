@@ -22,6 +22,7 @@ static struct {
     int shift, graphics[2];    /* the VT100 line-drawing set */
     cursor_t saved;
     char banner[CON_COLS + 1], status[16];
+    int held;
 } con;
 
 static void clear(int row, int from, int n)
@@ -51,6 +52,8 @@ static void draw_cell(int row, int col, unsigned char v)
 
 static void flush(void)
 {
+    if (con.held)
+        return;
     int status = CON_COLS - (int)strlen(con.status); /* its first column */
     for (int r = 0; r < CON_ROWS; r++) {
         for (int c = 0; c < CON_COLS; c++) {
@@ -301,6 +304,13 @@ void console_init(void)
     con.visible = 1;
     lcd_init();
     flush();
+}
+
+void console_hold(int on)
+{
+    con.held = on;
+    if (!on)
+        console_redraw();
 }
 
 void console_redraw(void)

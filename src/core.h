@@ -1,5 +1,5 @@
 /* An app that runs while picoos stays: the radio, the keyboard and the screen keep working, because picoos does them.
- * It is linked at GUEST_AT and runs from flash; its data sits at GUEST_RAM. It has no SDK and no driver: everything
+ * It is linked at GUEST_AT (the browser: at BROWSER_AT, layout.h) and runs from flash; its data sits at GUEST_RAM. It has no SDK and no driver: everything
  * goes through struct core. picoos calls run(); returning goes back to the prompt.
  * It shares picoos's 4 KB stack, so large arrays are static. A crash in it takes picoos down too. */
 #ifndef PICOOS_CORE_H
@@ -7,13 +7,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "link.h"
 #include "picoapp.h"
 
 #define GUEST_AT 0xFA000u        /* flash: 24 KB between the Wi-Fi firmware and the files (apps/app.ld has the same numbers) */
 #define GUEST_SIZE 0x6000u
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
-#define CORE_CALLS 1             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+#define CORE_CALLS 2             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
 struct core {
@@ -30,11 +31,19 @@ struct core {
     long (*tcp_recv)(void *p, size_t n, int ms);
     void (*tcp_close)(void);
     size_t (*ram_free)(void); /* bytes that picoos does not use, the app's own included */
+    /* since 2 */
+    void (*screen)(int on); /* 1: the app draws the whole screen itself, until 0 or its end */
+    void (*blit)(int x, int y, int w, int h, const uint8_t *px); /* 320x240, RGB565, high byte first */
+    int (*link_open)(const char *host, int port, int secure, const struct root *roots, int n); /* link.h */
+    int (*link_send)(const void *p, size_t n);
+    long (*link_recv)(void *p, size_t n, int ms);
+    void (*link_close)(void);
+    int (*browse_video)(const char *url, const char *page, unsigned long skip, long y); /* returns only on failure */
 };
 
 struct guest {
     struct app_label label;
-    uint32_t calls; /* the CORE_CALLS it was built with */
+    uint32_t calls; /* the CORE_CALLS it needs */
     const uint8_t *data_from;
     uint8_t *data, *data_end, *bss, *bss_end;
     int (*run)(const struct core *core, const char *words);

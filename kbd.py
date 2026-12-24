@@ -96,7 +96,7 @@ def install():
     subprocess.run(["make", "-C", HERE, "pico", "hello"], check=True)
     browser = os.path.join(HERE, "../browser")
     if os.path.isdir(browser):  # always built now: an old one could sit where the files are
-        subprocess.run(["make", "-C", browser, "pico"], check=True)
+        subprocess.run(["make", "-C", browser, "pico", "OS=" + HERE], check=True)
         browser = os.path.join(browser, "build/pico/browser.elf")
     else:
         browser = None
