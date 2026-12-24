@@ -104,7 +104,9 @@ static void connect(void)
 {
     bt.state = PLAT_BT_JOINING;
     bt.described = 0;
-    if (hid_host_connect(bt.addr, HID_PROTOCOL_MODE_REPORT_WITH_FALLBACK_TO_BOOT, &bt.cid) != ERROR_CODE_SUCCESS)
+    /* the fallback calls a silent keyboard a second time, and Wi-Fi waits meanwhile: only for a new keyboard */
+    if (hid_host_connect(bt.addr, bt.pairing ? HID_PROTOCOL_MODE_REPORT_WITH_FALLBACK_TO_BOOT : HID_PROTOCOL_MODE_REPORT, &bt.cid)
+        != ERROR_CODE_SUCCESS)
         end_pairing(PLAT_BT_FAILED);
 }
 
