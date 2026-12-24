@@ -285,10 +285,10 @@ class Video:
         while found := self.SND.search(self.seen):
             self.seen = self.seen[found.end():]
             kind, link = found[1], found[2]
+            if kind == b"alt" and any(link[-11:] in known for known in self.links):  # the video's id: we have it
+                continue
             if link in self.links and self.sound.kept:  # the song that is playing: do not start it over
                 self.back = True
-                continue
-            if kind == b"alt" and link in self.links:
                 continue
             self.stop()
             self.back = False
@@ -371,6 +371,7 @@ class Video:
         """The board restarted. Once a video has started, that means it is over."""
         if self.sound.heard and not self.sound.kept:
             self.sound.stop()
+            self.links = frozenset()  # if it was only the cable, the player names the song again
 
     links = frozenset()  # the links that mean the song now playing
 
