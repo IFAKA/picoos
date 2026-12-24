@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""RAM and flash of the ARM ELF; fails if the program reaches the file area. Usage: report.py ELF"""
+"""RAM and flash of the ARM ELF; fails if the program reaches the app slot. Usage: report.py ELF"""
 import struct, sys
 
-FS_START = 0x10100000
+APP_START = 0x100FA000 # GUEST_AT in src/core.h
 data = open(sys.argv[1], "rb").read()
 shoff = struct.unpack_from("<I", data, 32)[0]
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 46)
@@ -25,4 +25,4 @@ for i in range(phnum):
 print("RAM (data+bss+heap min+stacks): %d of %d bytes (%.1f KB of 520 KB)" % (ram, 520 * 1024, ram / 1024))
 print("  " + ", ".join(parts))
 print("flash: program %d bytes; files 2 MB at 1 MB (1 MB usable), Wi-Fi record 4 KB at 3 MB" % (flash_end - 0x10000000))
-sys.exit("the program reaches the file area" if flash_end > FS_START else 0)
+sys.exit("the program reaches the app at 0xFA000" if flash_end > APP_START else 0)

@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "picoapp.h"
+#include "core.h"
 #include "console.h"
 #include "flashfs.h"
 #include "keys.h"
@@ -136,8 +136,15 @@ void plat_tcp_close(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
 /* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */
+extern const struct guest app_head; /* apps/hello: the app that runs inside, there with SIM_GUEST=1 */
+size_t plat_ram_free(void) { return 0; }
 int plat_app(int slot, struct app_label *out)
 {
+    if (slot == APP_SLOTS) {
+        if (getenv("SIM_GUEST"))
+            *out = app_head.label;
+        return getenv("SIM_GUEST") != NULL;
+    }
     static _Alignas(4) char flash_slot[256];
     static const struct app_label label = { APP_MAGIC, "hello", "example app" };
     memcpy(flash_slot + 64, &label, sizeof label);
@@ -148,6 +155,8 @@ int plat_app(int slot, struct app_label *out)
 }
 int plat_app_run(int slot, const char *words)
 {
+    if (slot == APP_SLOTS)
+        return core_run(&app_head, words);
     printf("[app %d: %s]\n", slot, words);
     dump();
     exit(0);

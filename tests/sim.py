@@ -56,6 +56,11 @@ def test_persistence(flash):
 def test_apps(flash):
     out = run(flash, "apps\rhello big world\r", SIM_APP="1")[1]
     assert "hello: example app" in out and "[app 1: hello big world]" in out, out
+    # the app inside picoos: gets words and keys, q comes back to a working prompt
+    # (its memory is cleared on the Pico only, so here the count goes on)
+    out = run(flash, "apps\rhello big world\rab\tqecho back\rhello\r\tq", SIM_GUEST="1")[1]
+    assert "hello: example app" in out and "You typed: hello big world" in out and "back" in out, out
+    assert re.findall(r"keys (\d+)", out) == ["0", "3", "3", "4"], out
     out = run(flash, "apps\rhello\r")[1]
     assert "no apps on the board" in out and "unknown command" in out, out
 

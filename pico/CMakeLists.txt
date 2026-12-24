@@ -9,7 +9,7 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c)
 # the parts of mbedTLS that ssh and web need (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c

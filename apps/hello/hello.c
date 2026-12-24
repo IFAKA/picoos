@@ -1,77 +1,91 @@
-/* The smallest app: shows the words it was started with; q goes back to picoos. Copy this folder to make an app. */
+/* The smallest app that runs inside picoos: keyboard and Wi-Fi stay on. Copy this file to make an app. */
 #include <string.h>
-#include "pico/stdlib.h"
-#include "hardware/spi.h"
-#include "hardware/watchdog.h"
-#include "picoapp.h"
-#include "console.h"
-#include "lcd.h"
-#include "pico_lcd.h"
 
-APP_LABEL("hello", "example app");
+#include "core.h"
+#include "plat.h"
 
-enum { PIN_CS = 17, PIN_SCK = 18, PIN_MOSI = 19, PIN_DC = 20, PIN_RST = 21, PIN_BL = 22 };
+static const struct core *os;
+static char page[512];
+static int keys = 0; /* in .bss: 0 on every start */
+static char mark[] = "> "; /* in .data */
 
-/* what the screen code needs from the board */
-void lcd_io_sleep(int ms) { sleep_ms((uint32_t)ms); }
+static void say(const char *s) { os->write(s, strlen(s)); }
 
-void lcd_io_reset(void)
+static void number(unsigned long n)
 {
-    gpio_put(PIN_RST, 0);
-    sleep_ms(20);
-    gpio_put(PIN_RST, 1);
-    sleep_ms(150);
+    char text[12], *p = text + sizeof text - 1;
+    *p = 0;
+    do
+        *--p = (char)('0' + n % 10);
+    while (n /= 10);
+    say(p);
 }
 
-void lcd_io_cmd(uint8_t cmd, const uint8_t *data, size_t n)
+/* Asks a public site for its first page and shows the first line of the answer. */
+static void fetch(void)
 {
-    gpio_put(PIN_CS, 0);
-    gpio_put(PIN_DC, 0);
-    spi_write_blocking(spi0, &cmd, 1);
-    gpio_put(PIN_DC, 1);
-    if (n)
-        spi_write_blocking(spi0, data, n);
-    gpio_put(PIN_CS, 1);
+    static const char ask[] = "HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n";
+    unsigned from = os->millis();
+    long n = -1;
+    if (os->tcp_open("example.com", 80) == PLAT_OK) {
+        if (os->tcp_send(ask, sizeof ask - 1) == PLAT_OK)
+            n = os->tcp_recv(page, sizeof page - 1, 5000);
+        os->tcp_close();
+    }
+    if (n <= 0) {
+        say("\r\nno answer from the web\r\n");
+        return;
+    }
+    page[n] = 0;
+    page[strcspn(page, "\r\n")] = 0;
+    say("\r\nexample.com: ");
+    say(page);
+    say(", ");
+    number(os->millis() - from);
+    say(" ms\r\n");
 }
 
-void pico_lcd_start(const uint8_t *px, size_t n)
+static void state(void)
 {
-    gpio_put(PIN_CS, 0);
-    spi_write_blocking(spi0, px, n);
+    say("\r\nWi-Fi ");
+    say(os->wifi_state() == PLAT_WIFI_UP ? "on" : "off");
+    say(", keyboard ");
+    say(os->bt_now() == PLAT_BT_UP ? "on" : "off");
+    say(", up ");
+    number(os->millis() / 1000);
+    say(" s, keys ");
+    number((unsigned long)keys);
+    say(", free RAM ");
+    number(os->ram_free());
+    say("\r\n");
 }
 
-void pico_lcd_wait(void) { gpio_put(PIN_CS, 1); }
-
-static void output(uint pin, bool value)
+static int run(const struct core *core, const char *words)
 {
-    gpio_init(pin);
-    gpio_put(pin, value);
-    gpio_set_dir(pin, GPIO_OUT);
-}
-
-static void say(const char *s) { console_write(s, strlen(s)); }
-
-int main(void)
-{
-    stdio_init_all();
-    spi_init(spi0, 62500000);
-    gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
-    output(PIN_CS, 1);
-    output(PIN_DC, 1);
-    output(PIN_RST, 1);
-    output(PIN_BL, 0);
-    console_init();
-    gpio_put(PIN_BL, 1);
-    const char *args = (const char *)(XIP_BASE + ARGS_AT);
+    os = core;
     say("hello app. You typed: ");
-    if (!memcmp(args, "ARG1", 4))
-        say(args + 4);
-    say("\r\nq: back to picoos");
-    while (getchar_timeout_us(100000) != 'q') /* not any key: the computer sends bytes of its own when it connects */
-        ;
-    watchdog_hw->scratch[0] = 0;
-    watchdog_reboot(0, 0, 1);
-    for (;;)
-        tight_loop_contents();
+    say(words);
+    say("\r\nTab: state  Enter: ask the web  q: back");
+    state();
+    say(mark);
+    for (;;) {
+        int k = os->read_key();
+        if (k == 'q' || k == KEY_EOF)
+            break;
+        keys++;
+        if (k == KEY_ENTER || k == '\t') {
+            if (k == KEY_ENTER)
+                fetch();
+            else
+                state();
+            say(mark);
+        } else if (k >= ' ' && k < 127) {
+            char c = (char)k;
+            os->write(&c, 1);
+        }
+    }
+    say("\r\n");
+    return 0;
 }
+
+APP("hello", "example app", run);

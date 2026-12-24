@@ -38,6 +38,10 @@ if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`,
 JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x398000)
 both restart into it instead. The clock is lost at power off (`date sync`).
 
+Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
+screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) with its data
+in the top 128 KB of RAM, on picoos's 4 KB stack. The player and the browser are still programs of their own that picoos restarts into.
+
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash

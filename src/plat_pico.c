@@ -1,6 +1,7 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
  * serial, files in on-board flash. `yt` restarts into the video player (video/). */
 #include <string.h>
+#include <unistd.h>
 
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
@@ -34,7 +35,7 @@
 #include "os.h"
 #include "pico_lcd.h"
 #include "layout.h"
-#include "picoapp.h"
+#include "core.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -831,9 +832,28 @@ static const struct app_label *app_there(int slot)
     return app_label_in(v, app_size[slot]);
 }
 
+size_t plat_ram_free(void)
+{
+    return GUEST_RAM_END - (uintptr_t)sbrk(0);
+}
+
+/* The app that runs inside picoos, or NULL: it must be whole, use only calls we have, and only its own RAM. */
+static const struct guest *guest_there(void)
+{
+    const struct guest *g = (const struct guest *)(XIP_BASE + GUEST_AT);
+    uintptr_t run = (uintptr_t)g->run, data = (uintptr_t)g->data, data_end = (uintptr_t)g->data_end;
+    uintptr_t bss = (uintptr_t)g->bss, bss_end = (uintptr_t)g->bss_end;
+    if (memcmp(g->label.magic, APP_MAGIC, sizeof APP_MAGIC) || g->calls > CORE_CALLS ||
+        run - (XIP_BASE + GUEST_AT) >= GUEST_SIZE || data < GUEST_RAM || data_end < data || bss < data_end ||
+        bss_end < bss || bss_end > GUEST_RAM_END || (uintptr_t)sbrk(0) > GUEST_RAM)
+        return NULL;
+    return g;
+}
+
 int plat_app(int slot, struct app_label *out)
 {
-    const struct app_label *l = app_there(slot);
+    const struct guest *g = slot == APP_SLOTS ? guest_there() : NULL;
+    const struct app_label *l = g ? &g->label : slot < APP_SLOTS ? app_there(slot) : NULL;
     if (l)
         *out = *l;
     return l != NULL;
@@ -842,6 +862,8 @@ int plat_app(int slot, struct app_label *out)
 int plat_app_run(int slot, const char *words)
 {
     static uint8_t page[FFS_PAGE];
+    if (slot == APP_SLOTS)
+        return guest_there() ? core_run(guest_there(), words) : PLAT_ENOENT;
     if (!app_there(slot) || strlen(words) >= sizeof page - 4)
         return PLAT_ENOENT;
     memset(page, 0, sizeof page);

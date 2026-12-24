@@ -44,8 +44,8 @@ run: picoos-mac
 	./picoos-mac
 
 # the real console, font and flash store over a fake screen and flash
-SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/find.c src/hints.c src/console.c src/lcd.c src/flashfs.c tests/sim.c
-build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
+SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/find.c src/hints.c src/console.c src/lcd.c src/flashfs.c src/core.c apps/hello/hello.c tests/sim.c
+build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
@@ -71,10 +71,12 @@ pico:
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico
 	python3 pico/report.py build/pico/picoos.elf
 
-# the example app (picoapp.h); load it with: picotool load -f -v build/hello/hello.elf
+# the example app: it runs inside picoos (src/core.h). `picoos install` puts it on the board
 hello:
-	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) cmake -S apps/hello -B build/hello -G Ninja -DCMAKE_BUILD_TYPE=Release
-	cmake --build build/hello
+	@mkdir -p build
+	$(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -Os -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=512 \
+		-ffunction-sections -Isrc -nostartfiles --specs=nano.specs -T apps/app.ld -Wl,--gc-sections -o build/hello.elf apps/hello/hello.c
+	$(PICO_TC)/arm-none-eabi-size build/hello.elf
 
 # one file with everything, for people who do not build: build/picoos.uf2
 BROWSER ?= ../browser

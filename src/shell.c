@@ -1253,7 +1253,7 @@ static void cmd_exit(void)
 static int find_app(const char *name, size_t n)
 {
     struct app_label l;
-    for (int i = 0; i < APP_SLOTS; i++) {
+    for (int i = 0; i < PLAT_APPS; i++) {
         if (!plat_app(i, &l))
             continue;
         for (const char *w = l.names; *w; w += strspn(w, " ")) {
@@ -1270,7 +1270,7 @@ static void cmd_apps(void)
 {
     struct app_label l;
     int any = 0;
-    for (int i = 0; i < APP_SLOTS; i++) {
+    for (int i = 0; i < PLAT_APPS; i++) {
         if (!plat_app(i, &l))
             continue;
         any = 1;
@@ -1296,8 +1296,9 @@ static void run_app(int slot)
             strcat(words, " ");
         strcat(words, sh.argv[i]);
     }
-    plat_app_run(slot, words);
-    fail(sh.argv[0], NULL, "could not start");
+    term_flush();
+    if (plat_app_run(slot, words) != PLAT_OK)
+        fail(sh.argv[0], NULL, "could not start");
 }
 
 static const struct {

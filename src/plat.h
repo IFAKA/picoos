@@ -73,6 +73,7 @@ void plat_wifi_ip(char ip[16]);
  * unknown name, PLAT_ETIMEDOUT for no answer. */
 int plat_ping(const char *host, char ip[16]);
 unsigned plat_millis(void);
+size_t plat_ram_free(void); /* the RAM that nothing here uses; only on the Pico */
 void plat_sleep(unsigned ms);
 
 /* A Bluetooth keyboard; once connected its keys arrive like all others. One is remembered. */
@@ -104,10 +105,12 @@ int plat_video(const char *url, const char *query, int page, const char *list); 
  * Returns only when it is not installed. */
 int plat_browse(const char *what);
 
-/* The app in flash slot 0 .. APP_SLOTS - 1 (picoapp.h): 1 and its label, or 0. */
+/* The app in flash slot 0 .. APP_SLOTS - 1 (picoapp.h), or APP_SLOTS: the one that runs inside picoos (core.h).
+ * 1 and its label, or 0. */
+#define PLAT_APPS (APP_SLOTS + 1)
 struct app_label;
 int plat_app(int slot, struct app_label *out);
-/* Starts it in place of the OS with the typed words. Returns only when it cannot. */
+/* Starts it with the typed words, in place of the OS: then it returns only when it cannot. The one inside: PLAT_OK when it ends. */
 int plat_app_run(int slot, const char *words);
 
 /* True once after the player sent us back to the list: gives its search words and page. */

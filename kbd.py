@@ -93,7 +93,7 @@ def offer_install():
 
 
 def install():
-    subprocess.run(["make", "-C", HERE, "pico"], check=True)
+    subprocess.run(["make", "-C", HERE, "pico", "hello"], check=True)
     browser = os.path.join(HERE, "../browser")
     if os.path.isdir(browser):  # always built now: an old one could sit where the files are
         subprocess.run(["make", "-C", browser, "pico"], check=True)
@@ -115,6 +115,7 @@ def install():
     subprocess.run(["picotool", "load", "-u", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../player/build/ytplay.elf")], check=True)
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
+    subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     if not os.environ.get("YT_ELF"):  # remember what is on the board now
         save_state(installed=heads())

@@ -1,0 +1,62 @@
+/* An app that runs while picoos stays: the radio, the keyboard and the screen keep working, because picoos does them.
+ * It is linked at GUEST_AT and runs from flash; its data sits at GUEST_RAM. It has no SDK and no driver: everything
+ * goes through struct core. picoos calls run(); returning goes back to the prompt.
+ * It shares picoos's 4 KB stack, so large arrays are static. A crash in it takes picoos down too. */
+#ifndef PICOOS_CORE_H
+#define PICOOS_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "picoapp.h"
+
+#define GUEST_AT 0xFA000u        /* flash: 24 KB between the Wi-Fi firmware and the files (apps/app.ld has the same numbers) */
+#define GUEST_SIZE 0x6000u
+#define GUEST_RAM 0x20060000u    /* 128 KB, up to the end of the main RAM */
+#define GUEST_RAM_END 0x20080000u
+#define CORE_CALLS 1             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+
+/* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
+struct core {
+    uint32_t calls; /* CORE_CALLS of this picoos */
+    void (*write)(const char *s, size_t n);
+    int (*read_key)(void);
+    int (*key_ready)(int ms);
+    unsigned (*millis)(void);
+    void (*sleep)(unsigned ms);
+    int (*wifi_state)(void);
+    int (*bt_now)(void);
+    int (*tcp_open)(const char *host, int port);
+    int (*tcp_send)(const void *p, size_t n);
+    long (*tcp_recv)(void *p, size_t n, int ms);
+    void (*tcp_close)(void);
+    size_t (*ram_free)(void); /* bytes that picoos does not use, the app's own included */
+};
+
+struct guest {
+    struct app_label label;
+    uint32_t calls; /* the CORE_CALLS it was built with */
+    const uint8_t *data_from;
+    uint8_t *data, *data_end, *bss, *bss_end;
+    int (*run)(const struct core *core, const char *words);
+};
+
+#ifdef __arm__
+extern uint8_t app_data_from[], app_data[], app_data_end[], app_bss[], app_bss_end[];
+#define APP_MEMORY app_data_from, app_data, app_data_end, app_bss, app_bss_end
+#else /* the Mac loads it by itself */
+#define APP_MEMORY NULL, NULL, NULL, NULL, NULL
+#endif
+
+/* Once in the app's code. */
+#define APP(names, help, run) \
+    extern const struct guest app_head; \
+    const struct guest app_head __attribute__((used, section(APP_SECTION))) = \
+        { { APP_MAGIC, names, help }, CORE_CALLS, APP_MEMORY, run }
+#ifdef __arm__
+#define APP_SECTION ".head"
+#else
+#define APP_SECTION "__DATA,__head"
+#endif
+
+int core_run(const struct guest *app, const char *words); /* core.c */
+#endif
