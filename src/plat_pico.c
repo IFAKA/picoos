@@ -571,6 +571,8 @@ void plat_banner(const char *text)
     stdio_put_string("\x1b[0m\x1b" "8\a", 7, false, false);
 }
 
+void plat_status(const char *text) { console_status(text); }
+
 int plat_brightness(int percent)
 {
     unsigned slice = pwm_gpio_to_slice_num(PIN_BL);

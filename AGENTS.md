@@ -9,6 +9,8 @@ Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
 Joining: `pico/wifi_fast.h` (the same file in the player and `../browser/pico`) tries the last router, channel and address
 (flash 0x30F000) first; picoos and the browser write them, the player only reads.
+Corner of the Pico's screen (`corner()` in `net.c`, looked at while waiting for a key): `wifi`/`bt` connected, `..` on its way, `!`
+failed; it hides 3 s after all is connected.
 Bluetooth keyboard (Classic, one remembered, US layout): `bt` pairs or reconnects, `bt pair` another one, `bt off` forgets.
 `src/bt_pico.c` (BTstack; pairing is refused unless `bt` asked for it) and `src/hidkeys.c` (reports -> terminal bytes, tested
 on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). Only in picoos, not in the player or the browser. The
@@ -67,7 +69,7 @@ Standalone computer:
 - [x] 2 SSH client (board: connects up to the password; shell and key login checked on the Mac only)
 - [ ] 3 80-column font + full-screen program support
 - [ ] 4 cloud server
-- [ ] 5 Bluetooth keyboard (`bt`: builds, keys tested on the Mac; not yet tried on the board)
+- [x] 5 Bluetooth keyboard (`bt`: pairs, types and reconnects on the board)
 - [ ] 6 battery
 - [ ] 7 OS updates over Wi-Fi
 - [ ] 8 one week without the Mac

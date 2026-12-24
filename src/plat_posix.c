@@ -143,6 +143,8 @@ long long plat_time(void)
 
 void plat_time_set(long long t) { time_shift += t - plat_time(); }
 
+void plat_status(const char *text) { (void)text; }
+
 void plat_banner(const char *text)
 {
     if (!text)
@@ -394,6 +396,7 @@ int plat_rename(const char *from, const char *to)
 int plat_wifi_join(const char *ssid, const char *pass) { (void)ssid; (void)pass; return PLAT_ENODEV; }
 int plat_wifi_state(void) { return PLAT_ENODEV; }
 int plat_bt_state(char *name, size_t n, unsigned long *code) { (void)name; (void)n; (void)code; return PLAT_ENODEV; }
+int plat_bt_now(void) { return PLAT_ENODEV; }
 int plat_bt_start(int pair) { (void)pair; return PLAT_ENODEV; }
 void plat_bt_stop(void) {}
 int plat_bt_forget(void) { return PLAT_ENODEV; }

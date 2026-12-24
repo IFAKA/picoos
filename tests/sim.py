@@ -87,6 +87,27 @@ def test_bt(flash):
     assert "bt: stopped" in out, out
 
 
+def corner(ppm):
+    """How many characters the status in the top right corner has."""
+    w = int(ppm.split(b"\n", 3)[1].split()[0])
+    px, n = cells(ppm), 0
+    while n < 53 and px[(7 * w + 1 + (52 - n) * 6 + 5) * 3]:  # the gap between letters is lit
+        n += 1
+    return n
+
+
+def test_corner(flash):
+    net = {"SIM_WIFI": "home:secret-1", "SIM_BT": "1"}
+    assert corner(run(flash, "ls\r", **net)[3]) == 0  # nothing set up
+    assert corner(run(flash, "wifi home\rsecret-1\r", **net)[3]) == len(" wifi ")
+    assert corner(run(flash, "", SIM_WIFI_FROM="20000", **net)[3]) == len(" wifi! ")
+    assert corner(run(flash, "echo long enough\r", **net)[3]) == 0  # connected: it hides
+    _, _, _, image = run(flash, "echo long enough\rbt\rbt\r", **net)
+    assert corner(image) == len(" wifi bt ")  # a change brings it back
+    png(image, "build/sim/corner.png")
+    run(flash, "wifi off\r", **net)
+
+
 def test_wifi(flash):
     net = {"SIM_WIFI": "my home:secret-pass-1"}
     out = run(flash, 'wifi\rping mac\rwifi "my home"\rwrong-pass\rwifi nope\rsecret-pass-1\rwifi\r', **net)[1]

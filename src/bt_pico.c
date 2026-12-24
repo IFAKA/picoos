@@ -322,6 +322,8 @@ int plat_bt_state(char *name, size_t n, unsigned long *code)
     return state;
 }
 
+int plat_bt_now(void) { return bt.on ? bt.state : PLAT_BT_NONE; }
+
 int plat_bt_start(int pair)
 {
     if (!bt_on())

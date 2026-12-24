@@ -21,7 +21,7 @@ static struct {
     int raw_lf;                /* a remote shell: '\n' only goes down */
     int shift, graphics[2];    /* the VT100 line-drawing set */
     cursor_t saved;
-    char banner[CON_COLS + 1];
+    char banner[CON_COLS + 1], status[16];
 } con;
 
 static void clear(int row, int from, int n)
@@ -51,11 +51,14 @@ static void draw_cell(int row, int col, unsigned char v)
 
 static void flush(void)
 {
+    int status = CON_COLS - (int)strlen(con.status); /* its first column */
     for (int r = 0; r < CON_ROWS; r++) {
         for (int c = 0; c < CON_COLS; c++) {
             char v = con.cells[r][c];
             if (con.visible && r == con.cur.row && c == con.cur.col)
                 v = (char)(v ^ INVERSE);
+            if (r == 0 && c >= status)
+                v = (char)(con.status[c - status] | INVERSE);
             if (r == 0 && con.banner[0]) {
                 size_t len = strlen(con.banner);
                 v = (char)((c < (int)len ? con.banner[c] : ' ') | INVERSE);
@@ -277,6 +280,15 @@ void console_banner(const char *text)
     for (; text && text[n] && n < CON_COLS; n++)
         con.banner[n] = text[n] >= 32 && text[n] < 127 ? text[n] : '?';
     con.banner[n] = '\0';
+    flush();
+}
+
+void console_status(const char *text)
+{
+    size_t n = 0;
+    for (; text && text[n] && n + 1 < sizeof con.status; n++)
+        con.status[n] = text[n];
+    con.status[n] = '\0';
     flush();
 }
 

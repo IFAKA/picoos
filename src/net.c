@@ -7,6 +7,7 @@
 
 #define JOIN_MS 30000u  /* one join may take this long */
 #define RETRY_MS 15000u /* between background attempts */
+#define SHOW_MS 3000u   /* the corner stays this long once all is connected */
 #define CTRL(c) ((c) & 31)
 
 typedef struct {
@@ -17,6 +18,9 @@ typedef struct {
 static struct {
     wifi_record saved, typed; /* saved.ssid "" = none */
     unsigned tried;           /* when the last join was started */
+    char corner[16];          /* what the corner says, or said before it hid */
+    unsigned shown;           /* when it began to say that */
+    int hidden;
 } net;
 
 size_t net_ram(void)
@@ -53,8 +57,31 @@ void net_boot(void)
     start(&net.saved);
 }
 
+/* The corner: `wifi` connected, `wifi..` on its way, `wifi!` failed; the same for `bt`. Only what is set up is named. */
+static void corner(void)
+{
+    char text[sizeof net.corner];
+    int wifi = net.saved.ssid[0] ? plat_wifi_state() : PLAT_ENODEV, bt = plat_bt_now();
+    const char *w = "", *b = "";
+    if (wifi >= 0)
+        w = wifi == PLAT_WIFI_UP ? " wifi" : wifi == PLAT_WIFI_JOINING ? " wifi.." : " wifi!";
+    if (bt > PLAT_BT_NONE)
+        b = bt == PLAT_BT_UP ? " bt" : bt == PLAT_BT_FAILED ? " bt!" : " bt..";
+    snprintf(text, sizeof text, "%s%s%s", w, b, *w || *b ? " " : "");
+    if (strcmp(text, net.corner)) {
+        strcpy(net.corner, text);
+        net.shown = plat_millis();
+        net.hidden = 0;
+        plat_status(text);
+    } else if (!net.hidden && !strpbrk(text, ".!") && plat_millis() - net.shown >= SHOW_MS) {
+        net.hidden = 1;
+        plat_status(NULL);
+    }
+}
+
 void net_tick(void)
 {
+    corner();
     if (!net.saved.ssid[0])
         return;
     int state = plat_wifi_state();

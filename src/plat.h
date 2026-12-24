@@ -43,6 +43,7 @@ int plat_key_ready(int ms); /* 1 when plat_read_key has something within ms */
 long long plat_time(void);
 void plat_time_set(long long t);
 void plat_banner(const char *text); /* over the top row until NULL */
+void plat_status(const char *text); /* in the top right corner of the Pico's screen until NULL; nothing elsewhere */
 int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */
 void plat_write(const char *s, size_t n);
 void plat_screen_size(int *rows, int *cols);
@@ -81,6 +82,7 @@ enum {
     PLAT_BT_UP, PLAT_BT_FAILED
 };
 int plat_bt_state(char *name, size_t n, unsigned long *code); /* PLAT_BT_*, or PLAT_ENODEV */
+int plat_bt_now(void);       /* the same state, but never turns the radio on */
 int plat_bt_start(int pair); /* 1: look for a new keyboard, 0: connect to the saved one; does not wait */
 void plat_bt_stop(void);     /* gives up what plat_bt_start began */
 int plat_bt_forget(void);

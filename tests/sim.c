@@ -124,6 +124,7 @@ int plat_bt_state(char *name, size_t n, unsigned long *code)
         bt++;
     return is;
 }
+int plat_bt_now(void) { return bt; }
 int plat_bt_start(int pair) { bt = pair ? PLAT_BT_LOOKING : PLAT_BT_JOINING; return PLAT_OK; }
 void plat_bt_stop(void) { bt = PLAT_BT_NONE; }
 int plat_bt_forget(void) { bt = PLAT_BT_NONE; return PLAT_OK; }
@@ -208,6 +209,7 @@ void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
 
 void plat_banner(const char *text) { console_banner(text); }
+void plat_status(const char *text) { console_status(text); }
 int plat_brightness(int percent) { (void)percent; return PLAT_OK; }
 int plat_read_key(void) { return keys_read(read_byte); }
 void plat_write(const char *s, size_t n)
