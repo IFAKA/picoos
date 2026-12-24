@@ -49,7 +49,12 @@ build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/console.h src/lcd.h src/flashfs.h sr
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
-check: picoos-mac build/picoos-asan build/sim/picoos-sim
+build/hidkeys-test: tests/hidkeys.c src/hidkeys.c src/hidkeys.h src/keys.c src/plat.h Makefile
+	@mkdir -p build
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/hidkeys.c src/hidkeys.c src/keys.c
+
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test
+	build/hidkeys-test
 	python3 tests/check.py ./picoos-mac build/picoos-asan
 	python3 tests/sim.py build/sim/picoos-sim
 

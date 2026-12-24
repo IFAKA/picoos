@@ -79,6 +79,14 @@ def test_screen(flash):
     png(wide, SCREEN.replace("screen", "font"))
 
 
+def test_bt(flash):
+    out = run(flash, "bt\rbt\rbt off\r", SIM_BT="1")[1]
+    for text in ("hold its pairing key", "found Fake Keyboard", "001234", "connected", "keyboard forgotten"):
+        assert text in out, (text, out)
+    out = run(flash, "bt\r\x1bls\r")[1]
+    assert "bt: stopped" in out, out
+
+
 def test_wifi(flash):
     net = {"SIM_WIFI": "my home:secret-pass-1"}
     out = run(flash, 'wifi\rping mac\rwifi "my home"\rwrong-pass\rwifi nope\rsecret-pass-1\rwifi\r', **net)[1]

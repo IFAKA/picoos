@@ -9,7 +9,7 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/find.c ${SRC}/hints.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c)
 # the parts of mbedTLS that ssh and web need (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
@@ -26,10 +26,11 @@ target_link_options(picoos PRIVATE -Wl,--section-start=.wifi_fw=0x100C0000) # on
 set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024;-Wno-format-truncation")
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR} $ENV{PICO_SDK_PATH}/lib/cyw43-driver/firmware) # lwipopts.h, wifi_fw.h
 target_compile_definitions(picoos PRIVATE
+    PICO_FLASH_BANK_STORAGE_OFFSET=0x30C000 # the paired keyboard, 8 KB (src/layout.h)
     PICO_STACK_SIZE=0x1000           # all of scratch Y
     PICO_FLASH_ASSUME_CORE1_SAFE=1)  # core 1 is not used
 target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
-    pico_cyw43_arch_lwip_threadsafe_background)
+    pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic pico_btstack_cyw43)
 pico_enable_stdio_usb(picoos 1)
 pico_enable_stdio_uart(picoos 0)
 pico_add_extra_outputs(picoos)

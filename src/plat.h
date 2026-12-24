@@ -74,6 +74,17 @@ int plat_ping(const char *host, char ip[16]);
 unsigned plat_millis(void);
 void plat_sleep(unsigned ms);
 
+/* A Bluetooth keyboard; once connected its keys arrive like all others. One is remembered. */
+enum {
+    PLAT_BT_NONE, PLAT_BT_WAITING, /* none saved; saved but not connected (it connects when a key is pressed) */
+    PLAT_BT_LOOKING, PLAT_BT_JOINING, PLAT_BT_CODE, /* code: type it on the keyboard, then Enter */
+    PLAT_BT_UP, PLAT_BT_FAILED
+};
+int plat_bt_state(char *name, size_t n, unsigned long *code); /* PLAT_BT_*, or PLAT_ENODEV */
+int plat_bt_start(int pair); /* 1: look for a new keyboard, 0: connect to the saved one; does not wait */
+void plat_bt_stop(void);     /* gives up what plat_bt_start began */
+int plat_bt_forget(void);
+
 /* One TCP connection, for ssh. */
 int plat_tcp_open(const char *host, int port); /* PLAT_ENODEV without a network */
 int plat_tcp_send(const void *p, size_t n);    /* all of n, or error */

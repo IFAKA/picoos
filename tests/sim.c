@@ -113,6 +113,21 @@ int plat_wifi_join(const char *ssid, const char *pass)
 int plat_wifi_state(void) { return wifi; }
 void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
 
+/* SIM_BT=1: a keyboard answers; each look at the state moves one step on. */
+static int bt = PLAT_BT_NONE;
+int plat_bt_state(char *name, size_t n, unsigned long *code)
+{
+    int is = bt;
+    snprintf(name, n, "Fake Keyboard");
+    *code = 1234;
+    if (getenv("SIM_BT") && bt >= PLAT_BT_LOOKING && bt < PLAT_BT_UP)
+        bt++;
+    return is;
+}
+int plat_bt_start(int pair) { bt = pair ? PLAT_BT_LOOKING : PLAT_BT_JOINING; return PLAT_OK; }
+void plat_bt_stop(void) { bt = PLAT_BT_NONE; }
+int plat_bt_forget(void) { bt = PLAT_BT_NONE; return PLAT_OK; }
+
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
 long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }

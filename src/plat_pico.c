@@ -26,6 +26,7 @@
 #include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 
+#include "bt_pico.h"
 #include "console.h"
 #include "flashfs.h"
 #include "keys.h"
@@ -173,7 +174,7 @@ void plat_shutdown(void)
 
 static int radio; /* the chip is started on first use */
 
-static int radio_on(void)
+int pico_radio_on(void)
 {
     if (radio)
         return 1;
@@ -214,7 +215,7 @@ void plat_wifi_leave(void)
 
 int plat_wifi_join(const char *ssid, const char *pass)
 {
-    if (!radio_on())
+    if (!pico_radio_on())
         return PLAT_EIO;
     int state = plat_wifi_state();
     if (state == PLAT_WIFI_UP || state == PLAT_WIFI_JOINING)
@@ -873,6 +874,7 @@ int main(void)
     }
     plat_init(NULL);
     net_boot();
+    bt_boot();
     for (;;)
         shell_run();
 }

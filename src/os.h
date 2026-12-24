@@ -72,6 +72,7 @@ size_t edit_ram(void);
 /* net.c: the wifi and ping commands */
 void net_wifi(int argc, char **argv);
 void net_ping(int argc, char **argv);
+void net_bt(int argc, char **argv); /* the Bluetooth keyboard */
 void net_boot(void); /* joins the saved network, does not wait */
 void net_tick(void); /* call while idle: rejoins when the network is lost */
 size_t net_ram(void);

@@ -125,6 +125,7 @@ def test_commands(sh, root, out):
 
 def test_no_radio(sh, root, out):
     assert sh.cmd("wifi") == "wifi: needs the Pico"
+    assert sh.cmd("bt") == "bt: needs the Pico"
     assert sh.cmd("wifi home") == "wifi: needs the Pico"
     assert sh.cmd("ping example.com") == "ping: needs the Pico"
 

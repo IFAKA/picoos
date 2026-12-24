@@ -1,0 +1,375 @@
+/* A Classic Bluetooth keyboard, with BTstack. Its keys reach the OS as a stdio driver, next to USB.
+ * BTstack runs from the radio's background interrupt; calls from the program take the lwIP lock, which is the same one.
+ * Only `bt` accepts a new keyboard: at any other time pairing is refused, or anyone near could type here. */
+#include <stdio.h>
+#include <string.h>
+
+#include "btstack.h"
+#include "hardware/sync.h"
+#include "pico/btstack_flash_bank.h"
+#include "pico/cyw43_arch.h"
+#include "pico/stdio/driver.h"
+#include "pico/stdlib.h"
+
+#include "bt_pico.h"
+#include "hidkeys.h"
+#include "plat.h"
+
+#define LOOK_UNITS 5 /* x 1.28 s, one round of looking */
+
+static struct {
+    int on, working, state;
+    int pairing;           /* a new keyboard may come in */
+    int want;              /* once the chip works: 1 look, 2 connect to `addr` */
+    int found, described;
+    bd_addr_t addr;        /* the saved keyboard, or the one being paired */
+    uint16_t cid;
+    unsigned long code;
+    char name[32];
+} bt;
+static uint8_t descriptor[1024];
+
+static unsigned now(void) { return to_ms_since_boot(get_absolute_time()); }
+
+/* ---- keys ---- */
+
+static int in_chars(char *buf, int len)
+{
+    int n = 0, c;
+    uint32_t irq = save_and_disable_interrupts(); /* reports come from an interrupt */
+    while (n < len && (c = hidkeys_get(now())) >= 0)
+        buf[n++] = (char)c;
+    restore_interrupts(irq);
+    return n ? n : PICO_ERROR_NO_DATA;
+}
+
+static stdio_driver_t keys_driver = { .in_chars = in_chars };
+
+static void report(const uint8_t *p, uint16_t n)
+{
+    uint8_t mods = 0, keys[HIDKEYS_MAX] = { 0 };
+    int count = 0, ours = 0;
+    if (n < 2 || p[0] != 0xA1)
+        return;
+    if (!bt.described) { /* until its description arrives: the boot layout, which most keyboards use anyway */
+        if (n != 10 || p[1] != 1)
+            return;
+        hidkeys_report(p[2], p + 4, now());
+        return;
+    }
+    btstack_hid_parser_t parser;
+    btstack_hid_parser_init(&parser, hid_descriptor_storage_get_descriptor_data(bt.cid),
+                            hid_descriptor_storage_get_descriptor_len(bt.cid), HID_REPORT_TYPE_INPUT, p + 1, n - 1);
+    while (btstack_hid_parser_has_more(&parser)) {
+        uint16_t page, usage;
+        int32_t value;
+        btstack_hid_parser_get_field(&parser, &page, &usage, &value);
+        if (page != 7)
+            continue; /* volume and other media keys */
+        ours = 1;
+        if (!value)
+            continue;
+        if (usage >= 0xE0 && usage <= 0xE7)
+            mods |= (uint8_t)(1u << (usage - 0xE0));
+        else if (usage && usage < 0xE0 && count < HIDKEYS_MAX)
+            keys[count++] = (uint8_t)usage;
+    }
+    if (ours)
+        hidkeys_report(mods, keys, now());
+}
+
+/* ---- connection (all below runs in the interrupt or under the lock) ---- */
+
+static int saved(bd_addr_t out)
+{
+    btstack_link_key_iterator_t it;
+    link_key_t key;
+    link_key_type_t type;
+    if (!gap_link_key_iterator_init(&it))
+        return 0;
+    int have = gap_link_key_iterator_get_next(&it, out, key, &type);
+    gap_link_key_iterator_done(&it);
+    return have;
+}
+
+static void end_pairing(int state)
+{
+    bt.pairing = 0;
+    gap_set_bondable_mode(0);
+    bt.state = state;
+}
+
+static void connect(void)
+{
+    bt.state = PLAT_BT_JOINING;
+    bt.described = 0;
+    if (hid_host_connect(bt.addr, HID_PROTOCOL_MODE_REPORT_WITH_FALLBACK_TO_BOOT, &bt.cid) != ERROR_CODE_SUCCESS)
+        end_pairing(PLAT_BT_FAILED);
+}
+
+static void go(void)
+{
+    int want = bt.want;
+    if (!bt.working || !want)
+        return;
+    bt.want = 0;
+    if (want == 1) {
+        bt.found = 0;
+        gap_inquiry_start(LOOK_UNITS);
+    } else {
+        connect();
+    }
+}
+
+static void seen(const uint8_t *e)
+{
+    uint32_t kind = gap_event_inquiry_result_get_class_of_device(e);
+    if (bt.found || bt.state != PLAT_BT_LOOKING || (kind & 0x1F00) != 0x0500 || !(kind & 0x40))
+        return; /* not a keyboard */
+    bt.found = 1;
+    gap_event_inquiry_result_get_bd_addr(e, bt.addr);
+    size_t n = 0;
+    if (gap_event_inquiry_result_get_name_available(e)) {
+        const uint8_t *name = gap_event_inquiry_result_get_name(e);
+        for (int i = 0; i < gap_event_inquiry_result_get_name_len(e) && n + 1 < sizeof bt.name; i++)
+            if (name[i] >= ' ' && name[i] < 127)
+                bt.name[n++] = (char)name[i];
+    }
+    bt.name[n] = '\0';
+    if (!n)
+        snprintf(bt.name, sizeof bt.name, "%s", bd_addr_to_str(bt.addr));
+    gap_inquiry_stop(); /* INQUIRY_COMPLETE follows */
+}
+
+static void opened(const uint8_t *e)
+{
+    uint8_t status = hid_subevent_connection_opened_get_status(e);
+    if (bt.state == PLAT_BT_LOOKING || bt.state == PLAT_BT_NONE)
+        return; /* a keyboard that was turned away */
+    if (status != ERROR_CODE_SUCCESS) {
+        if (bt.state != PLAT_BT_UP)
+            end_pairing(bt.pairing || bt.state == PLAT_BT_JOINING ? PLAT_BT_FAILED : PLAT_BT_WAITING);
+        return;
+    }
+    bt.cid = hid_subevent_connection_opened_get_hid_cid(e);
+    if (bt.pairing) { /* one keyboard is remembered: the last paired */
+        bd_addr_t old;
+        for (int i = 0; i < NVM_NUM_LINK_KEYS; i++) {
+            btstack_link_key_iterator_t it;
+            link_key_t key;
+            link_key_type_t type;
+            int other = 0;
+            if (!gap_link_key_iterator_init(&it))
+                break;
+            while (!other && gap_link_key_iterator_get_next(&it, old, key, &type))
+                other = bd_addr_cmp(old, bt.addr) != 0;
+            gap_link_key_iterator_done(&it);
+            if (!other)
+                break;
+            gap_drop_link_key_for_bd_addr(old);
+        }
+    }
+    end_pairing(PLAT_BT_UP);
+}
+
+static void on_hid(const uint8_t *e)
+{
+    bd_addr_t who;
+    uint16_t cid;
+    switch (hci_event_hid_meta_get_subevent_code(e)) {
+    case HID_SUBEVENT_INCOMING_CONNECTION:
+        cid = hid_subevent_incoming_connection_get_hid_cid(e);
+        hid_subevent_incoming_connection_get_address(e, who);
+        if (bt.state == PLAT_BT_NONE || bt.state == PLAT_BT_LOOKING || bd_addr_cmp(who, bt.addr)) {
+            hid_host_decline_connection(cid);
+        } else {
+            bt.described = 0;
+            hid_host_accept_connection(cid, HID_PROTOCOL_MODE_REPORT_WITH_FALLBACK_TO_BOOT);
+        }
+        break;
+    case HID_SUBEVENT_CONNECTION_OPENED:
+        opened(e);
+        break;
+    case HID_SUBEVENT_DESCRIPTOR_AVAILABLE:
+        bt.described = hid_subevent_descriptor_available_get_status(e) == ERROR_CODE_SUCCESS;
+        break;
+    case HID_SUBEVENT_REPORT:
+        if (bt.state == PLAT_BT_UP && hid_subevent_report_get_hid_cid(e) == bt.cid)
+            report(hid_subevent_report_get_report(e), hid_subevent_report_get_report_len(e));
+        break;
+    case HID_SUBEVENT_CONNECTION_CLOSED:
+        if (hid_subevent_connection_closed_get_hid_cid(e) != bt.cid)
+            break;
+        hidkeys_release();
+        bt.described = 0;
+        if (bt.state == PLAT_BT_UP)
+            bt.state = PLAT_BT_WAITING; /* it went to sleep; a key brings it back */
+        break;
+    default:
+        break;
+    }
+}
+
+static void on_packet(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
+{
+    bd_addr_t who;
+    (void)channel;
+    (void)size;
+    if (type != HCI_EVENT_PACKET)
+        return;
+    switch (hci_event_packet_get_type(e)) {
+    case BTSTACK_EVENT_STATE:
+        bt.working = btstack_event_state_get_state(e) == HCI_STATE_WORKING;
+        go();
+        break;
+    case GAP_EVENT_INQUIRY_RESULT:
+        seen(e);
+        break;
+    case GAP_EVENT_INQUIRY_COMPLETE:
+        if (bt.state != PLAT_BT_LOOKING)
+            break;
+        if (bt.found) {
+            gap_drop_link_key_for_bd_addr(bt.addr); /* it may have forgotten us */
+            connect();
+        } else {
+            gap_inquiry_start(LOOK_UNITS);
+        }
+        break;
+    case HCI_EVENT_PIN_CODE_REQUEST: /* keyboards from before 2007 */
+        hci_event_pin_code_request_get_bd_addr(e, who);
+        if (!bt.pairing || bd_addr_cmp(who, bt.addr)) {
+            gap_pin_code_negative(who);
+            break;
+        }
+        bt.code = 0;
+        bt.state = PLAT_BT_CODE;
+        gap_pin_code_response(who, "0000");
+        break;
+    case HCI_EVENT_USER_PASSKEY_NOTIFICATION:
+        if (bt.pairing) {
+            bt.code = hci_event_user_passkey_notification_get_numeric_value(e);
+            bt.state = PLAT_BT_CODE;
+        }
+        break;
+    case HCI_EVENT_USER_CONFIRMATION_REQUEST:
+        hci_event_user_confirmation_request_get_bd_addr(e, who);
+        if (bt.pairing && !bd_addr_cmp(who, bt.addr))
+            gap_ssp_confirmation_response(who);
+        else
+            gap_ssp_confirmation_negative(who);
+        break;
+    case HCI_EVENT_HID_META:
+        on_hid(e);
+        break;
+    default:
+        break;
+    }
+}
+
+static int bt_on(void)
+{
+    static btstack_packet_callback_registration_t events;
+    if (bt.on)
+        return 1;
+    if (!pico_radio_on())
+        return 0;
+    cyw43_arch_lwip_begin();
+    gap_set_security_level(LEVEL_2); /* encrypted; before the services take it */
+    l2cap_init();
+    hid_host_init(descriptor, sizeof descriptor);
+    hid_host_register_packet_handler(on_packet);
+    gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_SNIFF_MODE | LM_LINK_POLICY_ENABLE_ROLE_SWITCH);
+    hci_set_master_slave_policy(HCI_ROLE_MASTER);
+    hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR); /* answers carry the name */
+    gap_set_local_name("picoos");
+    gap_ssp_set_io_capability(SSP_IO_CAPABILITY_DISPLAY_ONLY);
+    gap_ssp_set_auto_accept(0);
+    gap_set_bondable_mode(0);
+    gap_discoverable_control(0);
+    gap_connectable_control(1);
+    events.callback = on_packet;
+    hci_add_event_handler(&events);
+    bt.state = saved(bt.addr) ? PLAT_BT_WAITING : PLAT_BT_NONE;
+    int bad = hci_power_control(HCI_POWER_ON);
+    cyw43_arch_lwip_end();
+    if (!bad)
+        stdio_set_driver_enabled(&keys_driver, true);
+    bt.on = !bad;
+    return bt.on;
+}
+
+void bt_boot(void)
+{
+    /* BTstack's saved pairing starts with the letters BTL; without one the radio stays as it was */
+    const char *p = (const char *)(XIP_BASE + PICO_FLASH_BANK_STORAGE_OFFSET), *end = p + PICO_FLASH_BANK_TOTAL_SIZE - 3;
+    while (p < end && memcmp(p, "BTL", 3))
+        p++;
+    if (p < end)
+        bt_on();
+}
+
+/* ---- plat.h ---- */
+
+int plat_bt_state(char *name, size_t n, unsigned long *code)
+{
+    if (!bt.on && !bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    int state = bt.state;
+    snprintf(name, n, "%s", bt.name[0] ? bt.name : "the keyboard");
+    *code = bt.code;
+    cyw43_arch_lwip_end();
+    return state;
+}
+
+int plat_bt_start(int pair)
+{
+    if (!bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    if (pair) {
+        if (bt.state == PLAT_BT_UP)
+            hid_host_disconnect(bt.cid);
+        hidkeys_release(); /* the Enter of `bt pair` never comes up again */
+        bt.pairing = 1;
+        gap_set_bondable_mode(1);
+        bt.state = PLAT_BT_LOOKING;
+        bt.name[0] = '\0';
+        bt.want = 1;
+        go();
+    } else if (bt.state == PLAT_BT_WAITING || bt.state == PLAT_BT_FAILED) {
+        bt.state = PLAT_BT_JOINING;
+        bt.want = 2;
+        go();
+    }
+    cyw43_arch_lwip_end();
+    return PLAT_OK;
+}
+
+void plat_bt_stop(void)
+{
+    cyw43_arch_lwip_begin();
+    bt.want = 0;
+    if (bt.state == PLAT_BT_LOOKING)
+        gap_inquiry_stop();
+    else if (bt.state == PLAT_BT_JOINING || bt.state == PLAT_BT_CODE)
+        hid_host_disconnect(bt.cid);
+    if (bt.state != PLAT_BT_UP)
+        end_pairing(saved(bt.addr) ? PLAT_BT_WAITING : PLAT_BT_NONE);
+    cyw43_arch_lwip_end();
+}
+
+int plat_bt_forget(void)
+{
+    if (!bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    if (bt.state == PLAT_BT_UP)
+        hid_host_disconnect(bt.cid);
+    hidkeys_release();
+    gap_delete_all_link_keys();
+    bt.name[0] = '\0';
+    end_pairing(PLAT_BT_NONE);
+    cyw43_arch_lwip_end();
+    return PLAT_OK;
+}

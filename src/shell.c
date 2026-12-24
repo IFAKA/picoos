@@ -291,6 +291,7 @@ static void cmd_help(void)
               "clear                clear the screen\n"
               "mem                  static RAM used by the OS\n"
               "wifi [NAME|off]      show, join or forget Wi-Fi\n"
+              "bt [pair|off]        connect a Bluetooth keyboard\n"
               "ping HOST            check the network\n"
               "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
               "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
@@ -562,6 +563,11 @@ static void cmd_mem(void)
 static void cmd_wifi(void)
 {
     net_wifi(sh.argc, sh.argv);
+}
+
+static void cmd_bt(void)
+{
+    net_bt(sh.argc, sh.argv);
 }
 
 static void cmd_ping(void)
@@ -1303,7 +1309,7 @@ static const struct {
     { "pwd", cmd_pwd }, { "cat", cmd_cat }, { "echo", cmd_echo },
     { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
     { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
-    { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "ping", cmd_ping },
+    { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "bt", cmd_bt }, { "ping", cmd_ping },
     { "yt", cmd_yt }, { "music", cmd_music }, { "pins", cmd_pins }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
     { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
     { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },

@@ -217,3 +217,72 @@ void net_ping(int argc, char **argv)
         snprintf(text, sizeof text, ": network error\n");
     term_puts(text);
 }
+
+#define BT_PAIR_MS 90000u
+#define BT_JOIN_MS 15000u
+
+/* Waits for the keyboard and says each step; Esc, q or ^C gives up. */
+static void bt_wait(unsigned max_ms)
+{
+    char name[32], text[120];
+    unsigned long code;
+    unsigned from = plat_millis();
+    for (int last = -1;;) {
+        int state = plat_bt_state(name, sizeof name, &code);
+        if (state != last) {
+            if (state == PLAT_BT_LOOKING)
+                term_puts("bt: turn Bluetooth off on the computer the keyboard uses,\nthen hold its pairing key until the light blinks (Esc stops)\n");
+            else if (state == PLAT_BT_JOINING)
+                snprintf(text, sizeof text, last == PLAT_BT_LOOKING ? "bt: found %s, connecting\n" : "bt: connecting to %s: press a key on it\n", name), term_puts(text);
+            else if (state == PLAT_BT_CODE)
+                snprintf(text, sizeof text, code ? "bt: type %06lu on the keyboard, then Enter\n" : "bt: type 0000 on the keyboard, then Enter\n", code), term_puts(text);
+            last = state;
+        }
+        if (state == PLAT_BT_UP) {
+            snprintf(text, sizeof text, "bt: %s connected\n", name);
+            term_puts(text);
+            return;
+        }
+        if (state == PLAT_BT_FAILED || state < 0) {
+            plat_bt_stop();
+            term_puts("bt: could not connect (bt tries again, bt pair starts over)\n");
+            return;
+        }
+        if (plat_millis() - from >= max_ms) {
+            plat_bt_stop();
+            term_puts("bt: no answer from the keyboard\n");
+            return;
+        }
+        if (plat_key_ready(100)) {
+            int c = plat_read_key();
+            if (c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
+                plat_bt_stop();
+                term_puts("bt: stopped\n");
+                return;
+            }
+        }
+    }
+}
+
+void net_bt(int argc, char **argv)
+{
+    char name[32];
+    unsigned long code;
+    int state = plat_bt_state(name, sizeof name, &code);
+    int pair = argc == 2 && !strcmp(argv[1], "pair");
+    if (state == PLAT_ENODEV) {
+        term_puts("bt: needs the Pico\n");
+    } else if (state < 0) {
+        term_puts("bt: the radio did not start\n");
+    } else if (argc == 2 && !strcmp(argv[1], "off")) {
+        term_puts(plat_bt_forget() == PLAT_OK ? "bt: keyboard forgotten\n" : "bt: the radio did not start\n");
+    } else if (argc > 1 && !pair) {
+        term_puts("bt: use bt, bt pair (another keyboard) or bt off\n");
+    } else {
+        pair |= state == PLAT_BT_NONE;
+        if ((pair || state != PLAT_BT_UP) && plat_bt_start(pair) != PLAT_OK)
+            term_puts("bt: the radio did not start\n");
+        else
+            bt_wait(pair ? BT_PAIR_MS : BT_JOIN_MS);
+    }
+}
