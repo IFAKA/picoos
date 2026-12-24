@@ -14,7 +14,7 @@
 #define GUEST_SIZE 0x6000u
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
-#define CORE_CALLS 2             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+#define CORE_CALLS 3             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
 struct core {
@@ -39,6 +39,9 @@ struct core {
     long (*link_recv)(void *p, size_t n, int ms);
     void (*link_close)(void);
     int (*browse_video)(const char *url, const char *page, unsigned long skip, long y); /* returns only on failure */
+    /* since 3 */
+    long (*load)(const char *path, char *p, size_t n); /* a whole file: bytes read (cut at n), or PLAT_E... */
+    int (*save)(const char *path, const void *p, size_t n);
 };
 
 struct guest {

@@ -43,7 +43,7 @@ both open it instead, inside picoos. The clock is lost at power off (`date sync`
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
 screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x3A8000 (348 KB; `SLOT` in `app.ld`), with its data
 in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. HTTPS for an app is `link.c` (the app brings the
-certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. Only the player is still a program of its own that picoos restarts into.
+certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. The browser keeps `/.bookmarks` and `/.web_history` (`load`, `save` in `struct core`). Only the player is still a program of its own that picoos restarts into.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
