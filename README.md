@@ -18,7 +18,8 @@ music daft punk
 - 144p H.264. Test videos on the board ran at about 24 and 30 pictures per second.
 - The Pico finds the video's address itself. A computer on the USB cable is still needed for the keyboard and the
   sound: it fetches the sound with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and plays it with [mpv](https://mpv.io),
-  in step with the Pico's picture. The Pico has no sound.
+  in step with the Pico's picture. The Pico has no sound. It plays while `picoos` is open;
+  `picoos sound` makes it play with no terminal open too (`picoos sound off` ends that).
 - YouTube may refuse some videos (HTTP 403).
 - Measured: 371 seconds of one video with 0 decoder errors.
 

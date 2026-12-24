@@ -4,16 +4,20 @@
   picoos           type on the Pico, here in this terminal (waits for the board; Ctrl-] quits)
   picoos install   put the OS on the board (replaces the program on it, e.g. a game)
   picoos update    get the newest code of the OS, the player and the words model from GitHub, then install it
+  picoos sound     play the Pico's sound also with no terminal open, from every login on (`picoos sound off` ends that)
   picoos help      this text
 
 Once connected, type `help` to see what the Pico itself can do.
 The sound of a video plays on this computer (needs mpv)."""
-import errno, fcntl, glob, json, os, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
+import errno, fcntl, glob, json, os, plistlib, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
 YT = os.path.join(HERE, "../player")
 STATE = os.path.expanduser("~/.cache/picoos/state.json")
+LOCK = os.path.expanduser("~/.cache/picoos/lock")  # held by the picoos someone types in: `listen` leaves the port to it
+AGENT = "com.picoos.sound"
+PLIST = os.path.expanduser("~/Library/LaunchAgents/%s.plist" % AGENT)
 DAY = 86400
 
 
@@ -92,7 +96,120 @@ def offer_install():
         action()
 
 
+held = None
+
+
+def hold(seconds=4):
+    """Tell `listen` to leave the port. False: another picoos is open."""
+    global held
+    if held:
+        return True
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    lock, end = open(LOCK, "w"), time.monotonic() + seconds
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = lock
+            return True
+        except BlockingIOError:
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.1)
+
+
+def wanted():
+    """Is a picoos open that someone types in?"""
+    with open(LOCK, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def pico_ports():
+    """The ports of Picos only: `listen` opens them unasked, so never another board's."""
+    found = []
+
+    def walk(node, pico):
+        if "idVendor" in node:
+            pico = node["idVendor"] == 0x2E8A and node.get("idProduct") == 9
+        if pico and "IOCalloutDevice" in node:
+            found.append(node["IOCalloutDevice"])
+        for child in node.get("IORegistryEntryChildren", []):
+            walk(child, pico)
+
+    out = subprocess.run(["ioreg", "-a", "-l", "-r", "-c", "IOUSBHostDevice"], capture_output=True).stdout
+    for node in plistlib.loads(out) if out else []:
+        walk(node, False)
+    return sorted(set(found))
+
+
+def listen():
+    """`picoos sound` keeps this running: the Pico's sound while no terminal is open."""
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    code = os.stat(__file__).st_mtime
+    video, port = Video(), None
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so that `finally` stops mpv
+    try:
+        while os.path.exists(__file__) and os.stat(__file__).st_mtime == code:  # new code: end, and launchd starts it again
+            try:
+                if wanted():
+                    if port is not None:
+                        os.close(port)
+                        port = None
+                        video.stop()
+                        video.links = frozenset()
+                elif port is None:
+                    ports = pico_ports() if glob.glob(PORTS) else []
+                    if len(ports) == 1:
+                        port = open_port(ports[0])
+                if port is None:
+                    video.check(None) if video.sound.mpv else None
+                    time.sleep(1)
+                    continue
+                video.check(port)
+                if select.select([port], [], [], 0.2 if video.run or video.sound.mpv else 1)[0]:
+                    data = os.read(port, 4096)
+                    if not data:
+                        raise OSError("the port closed")
+                    video.watch(data, port)
+            except OSError:  # the cable, or a restart between the OS and the player
+                if port is not None:
+                    os.close(port)
+                    port = None
+                    video.gone()
+                time.sleep(0.2)
+    finally:
+        video.stop()
+
+
+def sound(on):
+    subprocess.run(["launchctl", "bootout", "gui/%d/%s" % (os.getuid(), AGENT)], capture_output=True)
+    if not on:
+        if os.path.exists(PLIST):
+            os.remove(PLIST)
+        print("Off: the Pico's sound plays only while picoos is open.")
+        return
+    missing = [name for name in ("mpv", "uvx") if not shutil.which(name)]
+    if missing:
+        sys.exit("Install first: " + ", ".join(missing))
+    path = ":".join(dict.fromkeys([os.path.dirname(shutil.which(n)) for n in ("uvx", "mpv")] + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
+    os.makedirs(os.path.dirname(PLIST), exist_ok=True)
+    with open(PLIST, "wb") as f:
+        plistlib.dump({"Label": AGENT, "ProgramArguments": [shutil.which("python3") or sys.executable, os.path.join(HERE, "kbd.py"), "listen"],
+                       "EnvironmentVariables": {"PATH": path}, "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Interactive"}, f)
+    for _ in range(20):  # the old one may need a moment to end
+        done = subprocess.run(["launchctl", "bootstrap", "gui/%d" % os.getuid(), PLIST], capture_output=True, text=True)
+        if not done.returncode:
+            print("On: the Pico's sound plays with no terminal open. Off again: picoos sound off")
+            return
+        time.sleep(0.25)
+    sys.exit("Could not start it: " + done.stderr.strip())
+
+
 def install():
+    hold()
     subprocess.run(["make", "-C", HERE, "pico", "hello"], check=True)
     browser = os.path.join(HERE, "../browser")
     if os.path.isdir(browser):  # always built now: an old one could sit where the files are
@@ -407,6 +524,10 @@ def main():
         return install()
     if args == ["update"]:
         return update()
+    if args == ["listen"]:
+        return listen()
+    if args in (["sound"], ["sound", "on"], ["sound", "off"]):
+        return sound(args[-1] != "off")
     if args and not args[0].startswith("/dev/"):
         print(__doc__)
         return
@@ -414,12 +535,19 @@ def main():
     ports = args or find_ports()
     if len(ports) != 1:
         sys.exit("More than one board. Pick one: " + " or ".join("picoos " + p for p in ports))
-    try:
-        port = open_port(ports[0])
-    except OSError as e:
-        if e.errno != errno.EBUSY:
-            raise
-        sys.exit("picoos is already open in another window. Close that one first.")
+    busy = "picoos is already open in another window. Close that one first."
+    if not hold():
+        sys.exit(busy)
+    for wait in range(20, -1, -1):  # `listen` lets go within about a second
+        try:
+            port = open_port(ports[0])
+            break
+        except OSError as e:
+            if e.errno != errno.EBUSY:
+                raise
+            if not wait:
+                sys.exit(busy)
+            time.sleep(0.2)
     saved = termios.tcgetattr(0) if os.isatty(0) else None
     print("Connected. Type help. Ctrl-] quits. Nothing answers? Run: picoos install")
     size = shutil.get_terminal_size()
