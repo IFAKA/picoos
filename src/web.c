@@ -1,5 +1,5 @@
 /* A text browser: HTTP(S) over plat_tcp, HTML to plain text with numbered links,
- * and a pager. All buffers are static. The server's certificate is NOT checked,
+ * and a pager. Its buffers are in the lent RAM, only while it is open. The server's certificate is NOT checked,
  * so nothing secret is ever sent: only GET, no cookies, no logins. */
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +15,7 @@
 #define TAG 768
 #define WAIT_MS 15000
 
-static struct {
+static struct web {
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
     int secure;
@@ -42,7 +42,15 @@ static struct {
     int space, newlines, link_open, plain;
     unsigned utf;
     int utf_more;
-} wb;
+} *open_wb;
+#define wb (*open_wb)
+_Static_assert(sizeof wb <= PLAT_LENT, "the web must fit in the lent RAM");
+
+static void borrow(void)
+{
+    open_wb = plat_lent();
+    memset(open_wb, 0, sizeof wb);
+}
 
 size_t web_ram(void)
 {
@@ -630,6 +638,7 @@ static const char *fetch(int head)
 
 int web_time(void)
 {
+    borrow();
     snprintf(wb.url, sizeof wb.url, "http://example.com/");
     return !fetch(1) && plat_time() >= 1000000000LL;
 }
@@ -843,6 +852,7 @@ static void browse(void)
 
 void web_cmd(int argc, char **argv)
 {
+    borrow();
     char *words = wb.words;
     size_t used = 0;
     words[0] = '\0';

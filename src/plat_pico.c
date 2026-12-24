@@ -832,6 +832,24 @@ static const struct app_label *app_there(int slot)
     return app_label_in(v, app_size[slot]);
 }
 
+/* The heap (replaces the SDK's _sbrk) ends where the apps' RAM starts, so an open app or editor is never overwritten. */
+void *_sbrk(int incr)
+{
+    extern char end; /* the linker's: after all static data */
+    static char *top = &end;
+    char *was = top;
+    if ((uintptr_t)top + incr > GUEST_RAM)
+        return (void *)-1;
+    top += incr;
+    return was;
+}
+
+_Static_assert(PLAT_LENT <= GUEST_RAM_END - GUEST_RAM, "the lent RAM is the apps' RAM");
+void *plat_lent(void)
+{
+    return (void *)GUEST_RAM;
+}
+
 size_t plat_ram_free(void)
 {
     return GUEST_RAM_END - (uintptr_t)sbrk(0);
@@ -845,7 +863,7 @@ static const struct guest *guest_there(void)
     uintptr_t bss = (uintptr_t)g->bss, bss_end = (uintptr_t)g->bss_end;
     if (memcmp(g->label.magic, APP_MAGIC, sizeof APP_MAGIC) || g->calls > CORE_CALLS ||
         run - (XIP_BASE + GUEST_AT) >= GUEST_SIZE || data < GUEST_RAM || data_end < data || bss < data_end ||
-        bss_end < bss || bss_end > GUEST_RAM_END || (uintptr_t)sbrk(0) > GUEST_RAM)
+        bss_end < bss || bss_end > GUEST_RAM_END)
         return NULL;
     return g;
 }

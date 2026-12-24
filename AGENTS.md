@@ -40,7 +40,7 @@ both restart into it instead. The clock is lost at power off (`date sync`).
 
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
 screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) with its data
-in the top 128 KB of RAM, on picoos's 4 KB stack. The player and the browser are still programs of their own that picoos restarts into.
+in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. The player and the browser are still programs of their own that picoos restarts into.
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
@@ -55,10 +55,10 @@ The saved Wi-Fi name + password are plain bytes in their own 4 KB sector at 3 MB
 No heap and no host headers elsewhere, buffers are static, stack frames stay under 1 KB.
 
 ## Perf plan
-RAM budget: 200 KB static for the OS, of the Pico's 520 KB (the rest is for stacks, screen, USB, WiFi).
-Guard: `tests/check.py` sums data + bss of the OS object files (not `plat_posix.o`), fails above 200 KB,
+RAM budget: 120 KB static for the OS, of the Pico's 520 KB (the rest is for stacks, screen, USB, WiFi).
+Guard: `tests/check.py` sums data + bss of the OS object files (not `plat_posix.o`), fails above 120 KB,
 and fails if `mem` disagrees with that sum. `-Wframe-larger-than=1024` guards the stack.
-Largest buffer: the 64 KB editor file buffer.
+The 64 KB editor buffer and the 39 KB of the text `web` are not in it: they are borrowed while open.
 
 ## Checklist
 - [x] 1 shell + files + editor (host)

@@ -75,6 +75,10 @@ int plat_ping(const char *host, char ip[16]);
 unsigned plat_millis(void);
 size_t plat_ram_free(void); /* the RAM that nothing here uses; only on the Pico */
 void plat_sleep(unsigned ms);
+/* The RAM that whatever fills the screen borrows while it is open: the editor, the text web or an app, never two at
+ * once. What it holds is lost when the next one opens, so clear it first. */
+#define PLAT_LENT (128u * 1024u)
+void *plat_lent(void);
 
 /* A Bluetooth keyboard; once connected its keys arrive like all others. One is remembered. */
 enum {

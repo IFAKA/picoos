@@ -366,8 +366,8 @@ def check_ram(binary):
         sh = OS(binary, tmp)
         reported = int(re.search(r"total\s+(\d+)", sh.cmd("mem")).group(1))
         sh.close()
-    print("static RAM: %d bytes measured, %d reported by mem, budget %d" % (total, reported, 200 * 1024))
-    assert 64 * 1024 < total <= 200 * 1024
+    print("static RAM: %d bytes measured, %d reported by mem, budget %d" % (total, reported, 120 * 1024))
+    assert 64 * 1024 < total <= 120 * 1024
     assert abs(total - reported) <= 256, "mem is missing a static buffer"
 
 

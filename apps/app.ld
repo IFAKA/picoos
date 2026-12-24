@@ -1,6 +1,6 @@
 /* An app that runs inside picoos. The addresses are GUEST_AT and GUEST_RAM in src/core.h. */
 MEMORY { FLASH (rx) : ORIGIN = 0x100FA000, LENGTH = 24K
-         RAM (rwx) : ORIGIN = 0x20060000, LENGTH = 128K }
+         RAM (rwx) : ORIGIN = 0x20040000, LENGTH = 256K }
 ENTRY(app_head)
 SECTIONS {
     .text : { KEEP(*(.head)) *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH

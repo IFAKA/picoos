@@ -509,3 +509,8 @@ int plat_poll_byte(void)
     return poll(&f, 1, 0) == 1 && read(STDIN_FILENO, &c, 1) == 1 ? c : -1;
 }
 
+void *plat_lent(void)
+{
+    static _Alignas(16) char ram[PLAT_LENT];
+    return ram;
+}

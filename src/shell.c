@@ -552,11 +552,11 @@ static void cmd_mem(void)
     size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
     char text[300];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  editor %u\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  web    %u\n  find   %u\n  total  %u\n",
-             (unsigned)edit, (unsigned)shell, (unsigned)term,
+             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n",
+             (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)web, (unsigned)find,
-             (unsigned)(edit + shell + term + net + ssh + nlram + clk + lang + files + web + find));
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find,
+             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find), (unsigned)edit, (unsigned)web);
     term_puts(text);
 }
 

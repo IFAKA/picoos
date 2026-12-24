@@ -138,6 +138,7 @@ int plat_poll_byte(void) { return -1; }
 /* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */
 extern const struct guest app_head; /* apps/hello: the app that runs inside, there with SIM_GUEST=1 */
 size_t plat_ram_free(void) { return 0; }
+void *plat_lent(void) { static _Alignas(16) char ram[PLAT_LENT]; return ram; }
 int plat_app(int slot, struct app_label *out)
 {
     if (slot == APP_SLOTS) {

@@ -1,4 +1,4 @@
-/* Full-screen editor over one static buffer, drawn with ANSI codes. */
+/* Full-screen editor over one buffer in the lent RAM, drawn with ANSI codes. */
 #include <stdio.h>
 #include <string.h>
 
@@ -7,16 +7,18 @@
 #define TAB 4
 #define CTRL(c) ((c) & 31)
 
-static struct {
+static struct editor {
     size_t len, cur;
     size_t top, left; /* first visible line and column */
     size_t want;      /* column kept while moving up and down */
     int dirty;
-    int start_line; /* from edit_at */
     char msg[96];
     fs_writer writer;
     char text[EDIT_MAX + 1]; /* one spare byte to detect oversized files */
-} ed;
+} *open_ed; /* in plat_lent() while the editor is open */
+#define ed (*open_ed)
+_Static_assert(sizeof ed <= PLAT_LENT, "the editor must fit in the lent RAM");
+static int start_line; /* from edit_at */
 
 size_t edit_ram(void)
 {
@@ -186,14 +188,16 @@ static void erase(size_t at)
 
 void edit_at(int line)
 {
-    ed.start_line = line;
+    start_line = line;
 }
 
 void edit_run(const char *path, const char *shown_name)
 {
+    open_ed = plat_lent();
+    memset(open_ed, 0, sizeof ed);
     int r = load(path);
-    int goto_line = ed.start_line;
-    ed.start_line = 0;
+    int goto_line = start_line;
+    start_line = 0;
     if (r != PLAT_OK) {
         term_puts("edit: ");
         term_text(shown_name);
