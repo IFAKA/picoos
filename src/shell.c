@@ -26,18 +26,9 @@ static struct {
     int quit;
 } sh;
 
-/* yt: search words typed, words joined, the answer's lines */
-static struct {
-    char query[OS_LINE_MAX], list[1200];
-    int shown;      /* the list already holds this page (came back from the player) */
-    unsigned have;  /* bit N: pages[N] holds page N of this search */
-    char pages[9][1200];
-    char blob[3800]; /* the pages saved for the way back from a video: as much as the saved sector holds */
-} yt;
-
 size_t shell_ram(void)
 {
-    return sizeof sh + sizeof yt;
+    return sizeof sh;
 }
 
 /* ---- line editing ---- */
@@ -581,382 +572,65 @@ static void cmd_ssh(void)
     ssh_cmd(sh.argc, sh.argv);
 }
 
-/* Asks for search words (Esc cancels). On success they are in yt.query. */
-static int ask_query(int from_list)
+static void join_words(char *to, size_t n) /* the words typed after the command, added to what is there */
 {
-    size_t len = 0;
-    size_t music = yt.query[0] == '\x02'; /* the mark a YouTube Music search carries, to the player and back */
-    plat_search_box(music ? "\x02" : "", from_list); /* the Pico asks in the player, while Wi-Fi joins */
-    term_puts(music ? "\x1b[H\x1b[2Jsearch YouTube Music: " : "\x1b[H\x1b[2Jsearch YouTube: ");
-    for (;;) {
-        int c = term_key();
-        if (c == KEY_ENTER || c == '\r' || c == '\n')
-            break;
-        if ((c == KEY_BACKSPACE || c == 127 || c == 8) && len) {
-            len--;
-            term_puts("\b \b");
-        } else if (c == CTRL('u') || c == CTRL('w')) {
-            size_t to = c == CTRL('u') ? 0 : word_left(yt.list, len);
-            for (; len > to; len--)
-                term_puts("\b \b");
-        } else if (c >= ' ' && c < 127 && len + 2 < sizeof yt.query) {
-            yt.list[len++] = (char)c;
-            term_putc((char)c);
-        } else if (c == 27 || c == CTRL('c')) {
-            return 0;
-        }
-    }
-    yt.list[len] = '\0';
-    if (!len)
-        return 0;
-    memcpy(yt.query + music, yt.list, len + 1);
-    return 1;
-}
-
-/* A music query (the player reads it, ytsearch.h): \x02, then search words, after \x03 albums, \x04 artists or \x05
- * playlists; or \x06 id (inside an album, artist or playlist), \x07 / \x0e video id (that song's album / artist), each then
- * \x1f its name, \x1e and the query to go back to. */
-#define MUSIC_QUERY 96 /* plat_search takes no more */
-static const char *music_words(void) /* what was typed, under any albums opened since */
-{
-    const char *s = strrchr(yt.query, '\x1e');
-    s = s ? s + 1 : yt.query + 1;
-    return s + (*s >= 3 && *s <= 5);
-}
-
-static void music_open(char kind, const char *id, size_t idn, const char *name, size_t namen)
-{
-    char next[MUSIC_QUERY];
-    int n = snprintf(next, sizeof next, "\x02%c%.*s\x1f%.*s\x1e", kind, (int)idn, id, (int)(namen > 24 ? 24 : namen), name);
-    const char *back = yt.query + 1;
-    if (n + strlen(back) >= sizeof next) { /* too long a way back: straight to the words */
-        const char *root = strrchr(back, '\x1e');
-        back = root ? root + 1 : back;
-    }
-    snprintf(next + n, sizeof next - (size_t)n, "%s", back);
-    strcpy(yt.query, next);
-}
-
-static void music_kind(char kind) /* the same words as songs (0), albums, artists or playlists */
-{
-    char next[MUSIC_QUERY];
-    char mark[2] = { kind, '\0' };
-    snprintf(next, sizeof next, "\x02%s%s", mark, music_words());
-    strcpy(yt.query, next);
-}
-
-/* yt WORDS: the computer searches YouTube, a number picks the video. Returns the link in url, or 0. */
-static int pick_video(int *page_at, char *url, size_t n)
-{
-    const char *query = yt.query;
-    if (!query[*query == '\x02'] && !ask_query(0))
-        return 0;
-    for (int page = *page_at;;) {
-        *page_at = page;
-        int found = 0;
-        if (yt.shown) {
-            yt.shown = 0;
-            memcpy(yt.pages[page], yt.list, sizeof yt.list);
-            yt.have |= 1u << page;
-        }
-        if (yt.have & (1u << page)) { /* seen already: no new call */
-            memcpy(yt.list, yt.pages[page], sizeof yt.list);
-            for (const char *q = yt.list; (q = strchr(q, '\n')); q++)
-                found += q > yt.list && q[-1] != '\n'; /* the empty line that ends the answer is not a row */
-        } else {
-            term_puts("\x1b[H\x1b[2Jsearching (a few seconds)...\n");
-            term_flush();
-            found = plat_search(query, page, yt.list, sizeof yt.list);
-            if (found > 0) {
-                memcpy(yt.pages[page], yt.list, sizeof yt.list);
-                yt.have |= 1u << page;
-            }
-        }
-        if (found <= 0) {
-            term_puts(found ? "yt: no answer (run picoos on the computer)\n" : "yt: nothing more found\n");
-            if (found || !page)
-                return 0;
-            page--; /* back to the last page that had videos */
-            continue;
-        }
-        const char *links[8], *rows[8];
-        char *p = yt.list;
-        char head[44];
-        int music = *query == '\x02';
-        const char *name = music ? strchr(query, '\x1f') : NULL;
-        const char *end_of_name = name ? name + 1 + strcspn(name + 1, "\x1e") : NULL;
-        static const char *const kinds[] = { "", "  albums", "  artists", "  playlists" };
-        if (name && (!strchr(query, '\x1e') || name < strchr(query, '\x1e')))
-            snprintf(head, sizeof head, "%.*s", (int)(end_of_name - name - 1), name + 1);
-        else if (music)
-            snprintf(head, sizeof head, "%.24s%s", music_words(), kinds[query[1] >= 3 && query[1] <= 5 ? query[1] - 2 : 0]);
-        else
-            snprintf(head, sizeof head, "%.30s", query);
-        term_puts("\x1b[H\x1b[2J");
-        term_text(head);
-        snprintf(head, sizeof head, "  (page %d)\n\n", page + 1);
-        term_puts(head);
-        for (int i = 0; i < found && i < 8; i++) {
-            char *tab = strchr(p, '\t'), *end = strchr(p, '\n');
-            if (!tab || !end || tab > end)
-                return 0;
-            *tab = '\0'; /* the list stays whole: it is saved when a video starts */
-            char row[8];
-            snprintf(row, sizeof row, " %d ", i + 1);
-            term_puts(row);
-            /* "LENGTH title \x1f channel": the title, under it "channel - length", then a gap */
-            char *length = p + strspn(p, " "), *title = length + strcspn(length, " "), *by = strchr(p, '\x1f');
-            int digits = (int)(title - length);
-            title += *title == ' ';
-            if (by)
-                *by = '\0';
-            int timed = !(digits == 1 && *length == '-'); /* albums, artists and top songs have no length */
-            term_text(title);
-            term_puts("\n   ");
-            if (by && by[1]) {
-                term_text(by + 1);
-                if (timed)
-                    term_puts(" - ");
-            }
-            if (by)
-                *by = '\x1f';
-            char after = length[digits];
-            length[digits] = '\0';
-            if (timed)
-                term_text(length);
-            length[digits] = after;
-            term_puts("\n\n");
-            rows[i] = title;
-            *tab = '\t';
-            links[i] = tab + 1;
-            p = end + 1;
-        }
-        term_puts(music ? " j/k enter or 1-8  n/p page  / search  b q\n"
-                          " s songs a albums r artists l lists\n o album i artist e queue w play next"
-                        : " 1-8 play  n next  p back  / new search  q quit\n");
-        int sel = 0; /* the row the arrows are on: each row is 3 lines, after 2 */
-        if (found > 0)
-            term_puts("\x1b[s\x1b[3;1H>\x1b[u");
-        for (;;) {
-            int c = term_key();
-            int of = 0; /* 'o', 'i', 'e' or 'w': what to do with the row the arrow is on */
-            if (music && found > 0 && (c == 'o' || c == 'i' || c == 'e' || c == 'w')) {
-                of = c;
-                c = '1' + sel;
-            }
-            if (c == 'k')
-                c = KEY_UP;
-            if (c == 'j')
-                c = KEY_DOWN;
-            if ((c == KEY_UP && sel > 0) || (c == KEY_DOWN && sel + 1 < found && sel < 7)) {
-                char move[48];
-                int to = sel + (c == KEY_UP ? -1 : 1);
-                snprintf(move, sizeof move, "\x1b[s\x1b[%d;1H \x1b[%d;1H>\x1b[u", 3 + 3 * sel, 3 + 3 * to);
-                sel = to;
-                term_puts(move);
-                term_flush();
-                continue;
-            }
-            if ((c == KEY_ENTER || c == '\r' || c == '\n') && found > 0)
-                c = '1' + sel;
-            if (c >= '1' && c < '1' + found && c <= '8') {
-                const char *link = links[c - '1'], *title = rows[c - '1'];
-                size_t len = strcspn(link, "\n");
-                const char *by = title + strcspn(title, "\x1f\t");
-                if (!strncmp(link, "b:", 2)) {
-                    if (of)
-                        continue;
-                    music_open('\x06', link + 2, len - 2, title, (size_t)(by - title));
-                } else if (of == 'e' || of == 'w') {
-                    const char *row = title; /* the row as the player reads it: "LENGTH title \x1f channel TAB link" */
-                    while (row > yt.list && row[-1] != '\n')
-                        row--;
-                    int waiting = plat_queue(row, (size_t)(link - row) + len, of == 'w');
-                    char note[40];
-                    snprintf(note, sizeof note, waiting < 0 ? "\r queue is full" : "\r queued: %d waiting  ", waiting);
-                    term_puts(note);
-                    term_flush();
-                    continue;
-                } else if (of) {
-                    if (len < 11)
-                        continue;
-                    by += *by == '\x1f';
-                    if (of == 'o')
-                        music_open('\x07', link + len - 11, 11, title, strcspn(title, "\x1f\t"));
-                    else
-                        music_open('\x0e', link + len - 11, 11, by, strcspn(by, "\t"));
-                } else {
-                    snprintf(url, n, "%.*s", (int)len, link);
-                    return 1;
-                }
-                page = 0;
-                yt.have = 0;
-                break;
-            }
-            if (music && (c == 's' || c == 'a' || c == 'r' || c == 'l')) {
-                music_kind(c == 'a' ? 3 : c == 'r' ? 4 : c == 'l' ? 5 : 0);
-                page = 0;
-                yt.have = 0;
-                break;
-            }
-            const char *back = music ? strchr(query, '\x1e') : NULL;
-            if (back && (c == 'b' || c == 27 || c == 8 || c == 127 || c == KEY_BACKSPACE)) {
-                memmove(yt.query + 1, back + 1, strlen(back + 1) + 1);
-                page = 0;
-                yt.have = 0;
-                break;
-            }
-            if (c == 'q' || c == 27) {
-                if (music)
-                    plat_sound_stop();
-                return 0;
-            }
-            if (c == '/') {
-                if (ask_query(1)) {
-                    page = 0;
-                    yt.have = 0;
-                }
-                break;
-            }
-            if (c == 'n' && page < 8) {
-                page++;
-                break;
-            }
-            if (c == 'p' && page > 0) {
-                page--;
-                break;
-            }
-        }
+    for (int i = 1; i < sh.argc && strlen(to) + 2 < n; i++) {
+        if (i > 1)
+            strcat(to, " ");
+        strncat(to, sh.argv[i], n - strlen(to) - 1);
     }
 }
 
-static void yt_start(const char *url, int page)
+static void video(int music) /* `yt` and `music`: the search box, the grid and the playing are all in the player */
 {
-    term_puts("opening the video...\n");
-    term_flush();
-    char *blob = yt.blob; /* this page, then the pages around it, each after \x01 and its digit */
-    size_t used = snprintf(blob, sizeof yt.blob, "%s", yt.list);
-    if (used >= sizeof yt.blob)
-        used = 0, blob[0] = '\0';
-    for (int d = 1; d < 9; d++)
-        for (int sign = 1; sign >= -1; sign -= 2) {
-            int q = page + sign * d;
-            if (q < 0 || q > 8 || !(yt.have & (1u << q)))
-                continue;
-            size_t len = strlen(yt.pages[q]);
-            if (used + len + 2 >= sizeof yt.blob)
-                continue;
-            blob[used++] = '\x01';
-            blob[used++] = (char)('0' + q);
-            memcpy(blob + used, yt.pages[q], len + 1);
-            used += len;
-        }
-    switch (plat_video(url, yt.query, page, blob)) { /* returns only when it cannot start */
-    case PLAT_ENOENT: term_puts("yt: no player on the board (picoos install)\n"); break;
-    case PLAT_ETIMEDOUT: term_puts("yt: no answer (run picoos on the computer)\n"); break;
-    default: term_puts("yt: could not start\n");
-    }
-}
-
-static void video(int music) /* `yt` and `music`: the same list and player */
-{
-    char picked[96];
-    int page = 0;
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
     const char *name = music ? "music" : "yt";
+    int link = !strncmp(url, "https://", 8), err = PLAT_ENOENT;
+    char words[96] = "\x02"; /* marks a music search; plat_search takes no more */
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts(name);
         term_puts(": needs the Pico\n");
         return;
     }
-    if (sh.argc < 2) { /* nothing to search yet: no wait for Wi-Fi here */
-        if (music)
-            plat_queue(NULL, 0, 0);
-        plat_search_box(music ? "\x02" : "", 0); /* returns only where there is no player */
-    }
-    for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
-        plat_sleep(100);
-    if (plat_wifi_state() != PLAT_WIFI_UP) {
-        term_puts(name);
-        term_puts(": not connected (see wifi)\n");
-        return;
-    }
-    strcpy(yt.query, music ? "\x02" : "");
     if (music)
-        plat_queue(NULL, 0, 0); /* a new `music` starts with an empty queue */
-    yt.shown = 0;
-    yt.have = 0;
-    if (strncmp(url, "https://", 8)) {
-        for (int i = 1; i < sh.argc; i++) {
-            strncat(yt.query, sh.argv[i], sizeof yt.query - strlen(yt.query) - 2);
-            strcat(yt.query, " ");
-        }
-        size_t n = strlen(yt.query);
-        if (n > (size_t)music && yt.query[n - 1] == ' ')
-            yt.query[n - 1] = '\0';
-        if (!pick_video(&page, picked, sizeof picked))
+        plat_queue_clear(); /* a new `music` starts with an empty queue */
+    if (sh.argc > 1) { /* with nothing to search yet, the player asks while Wi-Fi joins */
+        for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
+            plat_sleep(100);
+        if (plat_wifi_state() != PLAT_WIFI_UP) {
+            term_puts(name);
+            term_puts(": not connected (see wifi)\n");
             return;
-        url = picked;
+        }
     }
-    yt_start(url, page);
+    if (link) {
+        term_puts("opening the video...\n");
+        term_flush();
+        err = plat_video(url);
+    } else {
+        words[music] = '\0';
+        join_words(words, sizeof words);
+        plat_search(words);
+    }
+    term_puts(name); /* still here: it could not start */
+    term_puts(err == PLAT_ENOENT ? ": no player on the board (picoos install)\n"
+              : err == PLAT_ETIMEDOUT ? ": no answer (run picoos on the computer)\n" : ": could not start\n");
 }
 
 /* Pinterest pictures: the search, the grid and the zoom are all in the player (its pins.h). \x03 marks the words. */
 static void cmd_pins(void)
 {
-    char words[96] = "\x03"; /* plat_search_box takes no more */
+    char words[96] = "\x03"; /* plat_search takes no more */
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts("pins: needs the Pico\n");
         return;
     }
-    for (int i = 1; i < sh.argc && strlen(words) + 2 < sizeof words; i++) {
-        if (i > 1)
-            strcat(words, " ");
-        strncat(words, sh.argv[i], sizeof words - strlen(words) - 1);
-    }
-    plat_search_box(words, 0); /* returns only where there is no player */
+    join_words(words, sizeof words);
+    plat_search(words); /* returns only where there is no player */
     term_puts("pins: no player on the board (picoos install)\n");
 }
 static void cmd_yt(void) { video(0); }
 static void cmd_music(void) { video(1); }
-
-/* The player sent us back (key b, or the video ended): show the same list again. */
-static void yt_back(void)
-{
-    char picked[96];
-    int page;
-    char *blob = yt.blob;
-    int back = plat_resume(yt.query, sizeof yt.query, &page, blob, sizeof yt.blob);
-    if (!back)
-        return;
-    yt.have = 0;
-    char *more = strchr(blob, '\x01'); /* the other pages saved with it: paging works without searching again */
-    for (char *m = more; m;) {
-        *m = '\0';
-        int q = m[1] - '0';
-        char *text = m + 2;
-        m = strchr(text, '\x01');
-        if (m)
-            *m = '\0';
-        if (q >= 0 && q < 9 && strlen(text) < sizeof yt.pages[0]) {
-            strcpy(yt.pages[q], text);
-            yt.have |= 1u << q;
-        }
-        if (m)
-            *m = '\x01';
-    }
-    size_t first = strnlen(blob, sizeof yt.list - 1);
-    memcpy(yt.list, blob, first);
-    yt.list[first] = '\0';
-    yt.shown = 1; /* the saved list: no search, no Wi-Fi wait */
-    if (back == 2 && ask_query(1)) { /* key / in the player */
-        yt.shown = 0;
-        yt.have = 0;
-        page = 0;
-    }
-    if (pick_video(&page, picked, sizeof picked))
-        yt_start(picked, page);
-}
 
 static void run_line(void);
 
@@ -1377,7 +1051,6 @@ void shell_run(void)
     sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
     clock_load();
-    yt_back();
     while (!sh.quit && read_line())
         run_line();
     term_flush();

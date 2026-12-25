@@ -102,8 +102,7 @@ int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
 /* Plays a video from its https:// link. Starts
  * the video player in place of the OS, so it returns only on failure. */
-void plat_sound_stop(void); /* music played on under the list: enough */
-int plat_video(const char *url, const char *query, int page, const char *list); /* query, page: the list to come back to ("" = none) */
+int plat_video(const char *url);
 
 /* Runs the browser on an address, on words ("?words": always a search) or on "home", its start page.
  * PLAT_OK when it was closed, or an error when it is not installed. */
@@ -119,17 +118,11 @@ int plat_app(int slot, struct app_label *out);
 /* Starts it with the typed words, in place of the OS: then it returns only when it cannot. One that runs inside: PLAT_OK when it ends. */
 int plat_app_run(int slot, const char *words);
 
-/* True once after the player sent us back to the list: gives its search words and page. */
-int plat_resume(char *query, size_t n, int *page, char *list, size_t ln);
-
-/* Asks the computer on USB to search YouTube (page 0, 1, ... of 8 results). out gets up to 8 lines "title<TAB>link\n".
- * Returns the number of lines, 0 if none, negative on failure. */
-/* The player's queue. row: a list row "... TAB link" (len bytes) added at the end, or at the front; NULL empties the
- * queue. Returns how many songs wait, or -1 if it cannot (full, or no player). */
-int plat_queue(const char *row, size_t len, int front);
-int plat_search(const char *query, int page, char *out, size_t n);
-/* The player's own search box; from_list: Esc goes back to the list. Returns only where there is none. */
-void plat_search_box(const char *mark, int from_list);
+/* Forgets the songs waiting in the player's queue. */
+void plat_queue_clear(void);
+/* Starts the player on a search: words for YouTube, after \x02 for YouTube Music, after \x03 for pictures; with no words it
+ * asks for them. Returns only when it cannot. */
+void plat_search(const char *query);
 
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */

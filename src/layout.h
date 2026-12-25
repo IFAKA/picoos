@@ -1,8 +1,7 @@
 /* Flash layout. picoos keeps its files from 1 MB up, and the Wi-Fi name and password at 3 MB. */
 #define URL_AT 0x301000u     /* "URL1" + address: fetch this on the next start (written by picoos) */
-#define RET_AT 0x302000u     /* "RET2", page digit, search words: the list the player returns to (written by picoos) */
+#define RET_AT 0x302000u     /* "RET2", page digit, search words: the list the player returns to (it writes it; picoos only empties it) */
 #define QUE_AT 0x303000u     /* the player's queue: "QUE1" page, then the waiting rows */
-#define RET_MAGIC 0x79743d33u /* in watchdog scratch 1: picoos shows that list again */
 #define NET_AT_OFF 0x300000u /* written by picoos */
 /* 0x30C000, 8 KB: the paired Bluetooth keyboard (BTstack writes it; address in pico/CMakeLists.txt) */
 /* 0x30F000: the last router, channel and address (wifi_fast.h, the same file in all three) */

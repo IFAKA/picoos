@@ -635,7 +635,7 @@ static int ask_computer(const char *url, char *to, size_t n)
     return 0;
 }
 
-/* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words; it saves the list and comes back. */
+/* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words ("" or only a mark: it asks for them). */
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
 static void restart(void)
 {
@@ -660,84 +660,32 @@ static int put_note(const uint8_t *note)
     return PLAT_OK;
 }
 
-int plat_queue(const char *row, size_t len, int front)
+void plat_queue_clear(void)
 {
-    static uint8_t next[FFS_SECTOR];
-    const char *at = (const char *)IN_FLASH(QUE_AT), *rows = at + FFS_PAGE;
-    int have = !memcmp(at, "QUE1", 4) && memchr(rows, 0, FFS_SECTOR - FFS_PAGE);
-    size_t old = have ? strlen(rows) : 0;
-    memset(next, 0, sizeof next);
-    memcpy(next, "QUE1", 4);
-    if (have)
-        memcpy(next, at, FFS_PAGE);
-    if (row) {
-        if (old + len + 2 > FFS_SECTOR - FFS_PAGE)
-            return -1;
-        char *to = (char *)next + FFS_PAGE;
-        memcpy(to + (front ? len + 1 : old), row, len);
-        to[(front ? len : old + len)] = '\n';
-        if (old)
-            memcpy(to + (front ? len + 1 : 0), rows, old);
-    } else if (!have) {
-        return 0;
-    }
     flash_op gone = { QUE_AT, NULL };
-    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
-        return -1;
-    for (size_t i = 0; i < FFS_SECTOR; i += FFS_PAGE) {
-        flash_op page = { QUE_AT + i, next + i };
-        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
-            return -1;
-    }
-    int count = 0;
-    for (const char *q = (const char *)next + FFS_PAGE; (q = strchr(q, '\n')); q++)
-        count++;
-    return count;
+    if (!memcmp(IN_FLASH(QUE_AT), "QUE1", 4))
+        flash_safe_execute(run_flash_op, &gone, 1000);
 }
 
-int plat_search(const char *query, int page, char *out, size_t n)
+void plat_search(const char *query)
 {
     static uint8_t note[FFS_SECTOR];
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    (void)out; (void)n;
-    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96 || page > 9)
-        return -1;
+    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96)
+        return;
     memset(note, 0, sizeof note);
     memcpy(note, "SRC1", 4);
-    note[4] = (uint8_t)('0' + page);
+    note[4] = '0'; /* the first page */
     strcpy((char *)note + 5, query);
     if (put_note(note) != PLAT_OK)
-        return -1;
+        return;
     watchdog_hw->scratch[0] = PLAY_MAGIC;
     restart();
     for (;;)
         tight_loop_contents();
 }
 
-void plat_search_box(const char *mark, int from_list)
-{
-    plat_search(mark, from_list, NULL, 0); /* no words: the player asks for them */
-}
-
-int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
-{
-    uint32_t why = watchdog_hw->scratch[1]; /* RET_MAGIC: the list again; one less: and ask for a new search */
-    if (why != RET_MAGIC && why != RET_MAGIC - 1)
-        return 0;
-    watchdog_hw->scratch[1] = 0;
-    const char *at = (const char *)IN_FLASH(RET_AT);
-    const char *rows = at + FFS_PAGE; /* the saved results page follows the header */
-    if (memcmp(at, "RET2", 4) || strnlen(at + 5, n) >= n || strnlen(rows, ln) >= ln)
-        return 0;
-    strcpy(list, rows);
-    *page = at[4] - '0';
-    strcpy(query, at + 5);
-    return why == RET_MAGIC ? 1 : 2;
-}
-
-void plat_sound_stop(void) { stdio_put_string("\033]7777;stop\a", 12, false, false); }
-
-int plat_video(const char *url, const char *query, int page, const char *list)
+int plat_video(const char *url)
 {
     static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
@@ -764,27 +712,10 @@ int plat_video(const char *url, const char *query, int page, const char *list)
         return PLAT_ETIMEDOUT;
     if (put_note(note) != PLAT_OK)
         return PLAT_EIO;
-    static uint8_t back[FFS_PAGE]; /* "RET2", page, search words, then the results page: where `b` returns to */
+    /* no list to come back to */
     flash_op gone = { RET_AT, NULL };
     if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
         return PLAT_EIO;
-    size_t ll = strlen(list);
-    if (*query && strlen(query) < sizeof back - 6 && ll < FFS_SECTOR - FFS_PAGE) {
-        memset(back, 0, sizeof back);
-        memcpy(back, "RET2", 4);
-        back[4] = (uint8_t)('0' + page);
-        strcpy((char *)back + 5, query);
-        flash_op keep = { RET_AT, back };
-        if (flash_safe_execute(run_flash_op, &keep, 1000) != PICO_OK)
-            return PLAT_EIO;
-        for (size_t i = 0; i <= ll; i += FFS_PAGE) { /* the list, one page at a time, the last one zero-padded */
-            memset(back, 0, sizeof back);
-            memcpy(back, list + i, ll - i < FFS_PAGE ? ll - i : FFS_PAGE);
-            flash_op rows = { RET_AT + FFS_PAGE + i, back };
-            if (flash_safe_execute(run_flash_op, &rows, 1000) != PICO_OK)
-                return PLAT_EIO;
-        }
-    }
     watchdog_hw->scratch[0] = PLAY_MAGIC;
     restart();
     for (;;)
@@ -898,7 +829,7 @@ int plat_browse_video(const char *url, const char *page, unsigned long skip, lon
     if (err)
         return PLAT_EIO;
     watchdog_hw->scratch[2] = BROWSE_MAGIC;
-    err = plat_video(url, "", 0, "");
+    err = plat_video(url);
     watchdog_hw->scratch[2] = 0;
     return err;
 }

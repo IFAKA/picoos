@@ -173,24 +173,13 @@ int plat_browse(const char *what)
     return PLAT_ENODEV;
 }
 
-void plat_sound_stop(void) { }
-int plat_video(const char *url, const char *query, int page, const char *list)
+int plat_video(const char *url)
 {
-    (void)url; (void)query; (void)page; (void)list;
+    (void)url;
     return PLAT_ENODEV;
 }
-int plat_resume(char *query, size_t n, int *page, char *list, size_t ln)
-{
-    (void)query; (void)n; (void)page; (void)list; (void)ln;
-    return 0;
-}
-int plat_queue(const char *row, size_t len, int front) { (void)row; (void)len; (void)front; return -1; }
-void plat_search_box(const char *mark, int from_list) { (void)mark; (void)from_list; }
-int plat_search(const char *query, int page, char *out, size_t n)
-{
-    (void)query; (void)page; (void)out; (void)n;
-    return PLAT_ENODEV;
-}
+void plat_queue_clear(void) { }
+void plat_search(const char *query) { (void)query; }
 void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
 unsigned plat_millis(void) { return now_ms; }
 void plat_sleep(unsigned ms) { now_ms += ms; }
