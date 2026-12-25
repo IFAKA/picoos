@@ -62,9 +62,16 @@ build/swap-test: tests/swap.c src/swap.c src/swap.h Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -O2 -Isrc -o $@ tests/swap.c src/swap.c
 
+# the SBC encoder that comes with BTstack (the SDK's Bluetooth library); not ours, so its warnings are not either
+SBC ?= $(HOME)/pico-sdk/lib/btstack/3rd-party/bluedroid/encoder
+build/sound-test: tests/sound.c src/sound.c src/sound.h src/sbcring.h Makefile
+	@mkdir -p build/sbc
+	for f in $(SBC)/srce/*.c; do $(CC) -O1 -w -I$(SBC)/include -c -o build/sbc/$$(basename $$f .c).o $$f || exit 1; done
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -isystem $(SBC)/include -o $@ tests/sound.c src/sound.c build/sbc/*.o
+
 # the parts share nothing, so they run at the same time
-CHECKS = check-swap check-keys check-link check-mac check-asan check-sim
-check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test
+CHECKS = check-swap check-keys check-link check-mac check-asan check-sim check-sound
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test build/sound-test
 	@$(MAKE) --no-print-directory -j4 $(CHECKS)
 check-swap:
 	build/swap-test
@@ -72,6 +79,8 @@ check-keys:
 	build/hidkeys-test
 check-link:
 	build/ytlink-test
+check-sound:
+	python3 tests/sound.py build/sound-test
 check-mac:
 	python3 tests/check.py ./picoos-mac
 check-asan:

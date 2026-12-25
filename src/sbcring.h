@@ -1,0 +1,18 @@
+/* What waits to be heard: whole SBC frames in a ring, and when they are due. sound_pico.c sends them;
+ * the core 1 side and sound_drop(), sound_played(), sound_volume() are in sound.h. No radio here. */
+#ifndef PICOOS_SBCRING_H
+#define PICOOS_SBCRING_H
+#include <stdint.h>
+
+#define SBC_BITPOOL 53      /* the most we ask for */
+#define SBC_SAMPLES 128     /* per channel in one frame */
+#define SBC_FRAME_MAX 119   /* bytes: joint stereo, 16 blocks, 8 subbands, bitpool 53 */
+
+void ring_init(void *mem, int size);
+void ring_bitpool(int bitpool);              /* what the other side takes; used from the next frame on */
+void ring_rest(void);                        /* the clock stops: nothing falls due until the next ring_due() */
+int ring_due(uint32_t now_us, int max);      /* frames that should leave now in a payload of `max` bytes; 0 = wait */
+/* The frames ring_due() counted, after their count byte. Returns the bytes; *stamp: the RTP time of the first. */
+int ring_packet(uint8_t *out, int max, uint32_t *stamp);
+
+#endif
