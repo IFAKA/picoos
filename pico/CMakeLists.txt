@@ -65,7 +65,9 @@ pico_set_binary_type(stage0 copy_to_ram)
 pico_set_linker_script(stage0 ${CMAKE_BINARY_DIR}/stage0.ld)
 pico_minimize_runtime(stage0)
 # no clock setup: the chip goes on to picoos as the boot ROM left it, and 4 KB is not much
-target_compile_definitions(stage0 PRIVATE PICO_RUNTIME_SKIP_INIT_CLOCKS=1 PICO_HEAP_SIZE=0 PICO_NO_BINARY_INFO=1)
+# it leaves the clocks to picoos, so it must not wait either for the parts that need them (SPI, USB, ...): that wait never ends
+target_compile_definitions(stage0 PRIVATE PICO_RUNTIME_SKIP_INIT_CLOCKS=1 PICO_RUNTIME_SKIP_INIT_POST_CLOCK_RESETS=1
+    PICO_HEAP_SIZE=0 PICO_NO_BINARY_INFO=1)
 target_link_libraries(stage0 pico_stdlib hardware_flash)
 pico_enable_stdio_usb(stage0 0)
 pico_enable_stdio_uart(stage0 0)

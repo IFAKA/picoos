@@ -235,10 +235,17 @@ def install():
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
     # no half-done update (src/swap.h) may go on over what is loaded here
     subprocess.run(["picotool", "erase", "-r", "0x10308000", "0x10309000"], check=True)
-    subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/pico/stage0.uf2")], check=True)
-    subprocess.run(["picotool", "load", "-u", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
+    subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
+    # last, with -x: picotool can only start what stands at the very start of the flash
+    subprocess.run(["picotool", "load", "-u", "-v", "-x", os.path.join(HERE, "build/pico/stage0.uf2")], check=True)
     if not os.environ.get("YT_ELF"):  # remember what is on the board now
         save_state(installed=heads())
+    for _ in range(60):
+        if glob.glob(PORTS):
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit("All is on the Pico and checked, but it did not start: nothing on USB after 30 s.")
     print("Installed. Now run: picoos")
 
 

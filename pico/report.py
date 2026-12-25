@@ -32,12 +32,15 @@ for s in sections:
         parts.append("%s %d" % (name, size))
 flash_start, flash_end = flash_span(data)
 with open(os.path.join(os.path.dirname(sys.argv[1]), "stage0.elf"), "rb") as f:
-    stage0_start, stage0_end = flash_span(f.read())
+    stage0 = f.read()
+stage0_start, stage0_end = flash_span(stage0)
 print("RAM (data+bss+heap min+stacks): %d of %d bytes (%.1f KB of 520 KB)" % (ram, 520 * 1024, ram / 1024))
 print("  " + ", ".join(parts))
 print("flash: stage0 %d of 4096 bytes, program %d bytes; files 2 MB at 1 MB (1 MB usable), Wi-Fi record 4 KB at 3 MB" % (stage0_end - stage0_start, flash_end - 0x10000000))
 if any(p.startswith(".scratch_x ") for p in parts): # the 4 KB stack runs on into this empty bank (ask > web > TLS)
     sys.exit("something is in scratch X: the stack needs it")
+if b"__pre_init_runtime_init_post_clock_resets" in stage0 and b"__pre_init_runtime_init_clocks" not in stage0:
+    sys.exit("stage0 waits for parts whose clocks it never starts: the Pico would hang at every start")
 if stage0_start != 0x10000000 or stage0_end > PROG_START or flash_start != PROG_START:
     sys.exit("stage0 and picoos are not where src/swap.h says")
 sys.exit("the program reaches the app at 0xFA000" if flash_end > APP_START else 0)
