@@ -133,6 +133,9 @@ int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return P
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
 long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }
 void plat_tcp_close(void) {}
+int plat_tcp_listen(int port, char ip[16]) { (void)port; ip[0] = '\0'; return PLAT_ENODEV; }
+int plat_tcp_accept(int ms) { (void)ms; return 0; }
+void plat_tcp_unlisten(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
 /* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */

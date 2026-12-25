@@ -443,17 +443,33 @@ int plat_tcp_open(const char *host, int port)
     return PLAT_ETIMEDOUT;
 }
 
+/* In pieces, as room comes free; gives up after 10 s with none. */
 int plat_tcp_send(const void *p, size_t n)
 {
-    err_t err = ERR_CONN;
-    cyw43_arch_lwip_begin();
-    if (net_tcp.pcb && n <= tcp_sndbuf(net_tcp.pcb)) {
-        err = tcp_write(net_tcp.pcb, p, (u16_t)n, TCP_WRITE_FLAG_COPY);
-        if (err == ERR_OK)
+    const char *at = p;
+    absolute_time_t until = make_timeout_time_ms(10000);
+    while (n) {
+        size_t k = 0;
+        cyw43_arch_lwip_begin();
+        int gone = !net_tcp.pcb;
+        if (!gone) {
+            k = n < tcp_sndbuf(net_tcp.pcb) ? n : tcp_sndbuf(net_tcp.pcb);
+            if (k && tcp_write(net_tcp.pcb, at, (u16_t)k, TCP_WRITE_FLAG_COPY) != ERR_OK)
+                k = 0; /* its queue is full: later */
             tcp_output(net_tcp.pcb);
+        }
+        cyw43_arch_lwip_end();
+        if (gone || (!k && time_reached(until)))
+            return PLAT_EIO;
+        if (k) {
+            at += k;
+            n -= k;
+            until = make_timeout_time_ms(10000);
+        } else {
+            sleep_ms(1);
+        }
     }
-    cyw43_arch_lwip_end();
-    return err == ERR_OK ? PLAT_OK : PLAT_EIO;
+    return PLAT_OK;
 }
 
 long plat_tcp_recv(void *p, size_t n, int ms)
@@ -476,6 +492,142 @@ long plat_tcp_recv(void *p, size_t n, int ms)
         if (time_reached(until))
             return 0;
         sleep_us(200);
+    }
+}
+
+/* ---- the listening side (share): callers wait here until they send something, so a silent one blocks nobody ---- */
+
+enum { WAITING = 4 };
+static struct tcp_pcb *listener;
+static struct waiting {
+    struct tcp_pcb *pcb; /* NULL: free */
+    struct pbuf *rx;
+    unsigned since;
+    int closed;
+} waiting[WAITING];
+
+static err_t wait_data(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+    struct waiting *w = arg;
+    (void)pcb;
+    (void)err;
+    if (!p)
+        w->closed = 1;
+    else if (w->rx)
+        pbuf_cat(w->rx, p);
+    else
+        w->rx = p;
+    return ERR_OK;
+}
+
+static void forget(struct waiting *w)
+{
+    if (w->rx)
+        pbuf_free(w->rx);
+    memset(w, 0, sizeof *w);
+}
+
+static void wait_broke(void *arg, err_t err)
+{
+    (void)err;
+    forget(arg); /* lwIP has already freed the pcb */
+}
+
+static void drop(struct waiting *w)
+{
+    tcp_arg(w->pcb, NULL);
+    tcp_recv(w->pcb, NULL);
+    tcp_err(w->pcb, NULL);
+    tcp_abort(w->pcb);
+    forget(w);
+}
+
+static err_t caller(void *arg, struct tcp_pcb *pcb, err_t err)
+{
+    struct waiting *w = NULL, *silent = NULL;
+    (void)arg;
+    if (err != ERR_OK || !pcb)
+        return ERR_VAL;
+    for (int i = 0; i < WAITING && !w; i++) {
+        if (!waiting[i].pcb)
+            w = &waiting[i];
+        else if (!waiting[i].rx && (!silent || (int)(waiting[i].since - silent->since) < 0))
+            silent = &waiting[i];
+    }
+    if (!w && silent)
+        drop(w = silent);
+    if (!w) {
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
+    w->pcb = pcb;
+    w->since = plat_millis();
+    tcp_arg(pcb, w);
+    tcp_recv(pcb, wait_data);
+    tcp_err(pcb, wait_broke);
+    return ERR_OK;
+}
+
+void plat_tcp_unlisten(void)
+{
+    if (!radio)
+        return;
+    cyw43_arch_lwip_begin();
+    for (int i = 0; i < WAITING; i++)
+        if (waiting[i].pcb)
+            drop(&waiting[i]);
+    if (listener)
+        tcp_close(listener);
+    listener = NULL;
+    cyw43_arch_lwip_end();
+}
+
+int plat_tcp_listen(int port, char ip[16])
+{
+    if (plat_wifi_state() != PLAT_WIFI_UP)
+        return PLAT_ENODEV;
+    plat_tcp_close();
+    cyw43_arch_lwip_begin();
+    struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+    if (pcb) {
+        ip_set_option(pcb, SOF_REUSEADDR);
+        if (tcp_bind(pcb, IP4_ADDR_ANY, (u16_t)port) == ERR_OK)
+            listener = tcp_listen(pcb);
+        if (listener)
+            tcp_accept(listener, caller);
+        else
+            tcp_close(pcb);
+    }
+    cyw43_arch_lwip_end();
+    plat_wifi_ip(ip);
+    return listener ? port : PLAT_EIO;
+}
+
+int plat_tcp_accept(int ms)
+{
+    absolute_time_t until = make_timeout_time_ms((uint32_t)ms);
+    plat_tcp_close();
+    for (;;) {
+        struct waiting *w = NULL;
+        cyw43_arch_lwip_begin();
+        for (int i = 0; i < WAITING; i++)
+            if (waiting[i].pcb && (waiting[i].rx || waiting[i].closed) && (!w || (int)(waiting[i].since - w->since) < 0))
+                w = &waiting[i];
+        if (w) {
+            net_tcp.pcb = w->pcb;
+            net_tcp.rx = w->rx;
+            net_tcp.closed = w->closed;
+            tcp_arg(w->pcb, NULL);
+            tcp_recv(w->pcb, tcp_data);
+            tcp_err(w->pcb, tcp_broke);
+            memset(w, 0, sizeof *w);
+        }
+        cyw43_arch_lwip_end();
+        if (w)
+            return 1;
+        if (time_reached(until))
+            return 0;
+        sleep_ms(2);
     }
 }
 

@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -475,6 +477,67 @@ void plat_tcp_close(void)
     if (tcp >= 0)
         close(tcp);
     tcp = -1;
+}
+
+enum { WAITING = 4 };
+static int listener = -1, waiting[WAITING], waits; /* oldest first */
+
+static int take_waiting(int i)
+{
+    int fd = waiting[i];
+    memmove(waiting + i, waiting + i + 1, (size_t)(--waits - i) * sizeof *waiting);
+    return fd;
+}
+
+int plat_tcp_listen(int port, char ip[16])
+{
+    struct sockaddr_in a = { .sin_family = AF_INET };
+    socklen_t len = sizeof a;
+    (void)port; /* this Mac: a free one, and only for itself */
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener < 0 || bind(listener, (struct sockaddr *)&a, sizeof a) || listen(listener, WAITING) ||
+        getsockname(listener, (struct sockaddr *)&a, &len)) {
+        plat_tcp_unlisten();
+        return PLAT_EIO;
+    }
+    strcpy(ip, "127.0.0.1");
+    return ntohs(a.sin_port);
+}
+
+int plat_tcp_accept(int ms)
+{
+    plat_tcp_close();
+    for (unsigned from = plat_millis();;) {
+        struct pollfd f[1 + WAITING] = { { .fd = listener, .events = POLLIN } };
+        for (int i = 0; i < waits; i++)
+            f[1 + i] = (struct pollfd){ .fd = waiting[i], .events = POLLIN };
+        unsigned gone = plat_millis() - from;
+        if (poll(f, (nfds_t)(1 + waits), gone < (unsigned)ms ? ms - (int)gone : 0) <= 0)
+            return 0;
+        for (int i = 0; i < waits; i++)
+            if (f[1 + i].revents) {
+                tcp = take_waiting(i);
+                return 1;
+            }
+        int fd = accept(listener, NULL, NULL);
+        if (fd >= 0) {
+            struct timeval slow = { .tv_sec = 10 }; /* one that stops reading is given up */
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &slow, sizeof slow);
+            if (waits == WAITING)
+                close(take_waiting(0));
+            waiting[waits++] = fd;
+        }
+    }
+}
+
+void plat_tcp_unlisten(void)
+{
+    while (waits)
+        close(take_waiting(0));
+    if (listener >= 0)
+        close(listener);
+    listener = -1;
 }
 
 int plat_random(void *p, size_t n)

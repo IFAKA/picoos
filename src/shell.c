@@ -331,6 +331,7 @@ const char shell_help[] =
     "web [ADDRESS]        read a page as text\n"
     "search WORDS         search the web\n"
     "get ADDRESS [FILE]   download a file\n"
+    "share [PATH]         files to and from a phone\n"
     "mail [N]             newest mail, or read number N\n"
     "mail thread N        all of its thread\n"
     "mail new|reply N|send|login\n"
@@ -961,6 +962,16 @@ static void cmd_get(void)
     }
 }
 
+static void cmd_share(void)
+{
+    if (sh.argc > 2)
+        fail("share", NULL, "needs one PATH or none");
+    else if (sh.argc == 1)
+        share_cmd(sh.cwd, sh.cwd);
+    else if (resolve("share", sh.argv[1], sh.path))
+        share_cmd(sh.path, sh.argv[1]);
+}
+
 static void cmd_mail(void)
 {
     mail_cmd(sh.argc, sh.argv);
@@ -1041,7 +1052,7 @@ static const struct {
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
-    { "mail", cmd_mail, ' ' },
+    { "mail", cmd_mail, ' ' }, { "share", cmd_share, '!' },
     { "calc", cmd_calc, '-' }, { "run", cmd_script, ' ' },
 };
 enum { COMMANDS = sizeof commands / sizeof commands[0] };

@@ -79,6 +79,11 @@ screen keep working; the app calls them through `struct core` (calls are only ad
 in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. HTTPS for an app is `link.c` (the app brings the
 certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. The browser keeps `/.bookmarks` and `/.web_history` (`load`, `save` in `struct core`). Only the player is still a program of its own that picoos restarts into.
 
+Share (`share.c`): `share [PATH]` (one file or directory) serves a small web page on port 80 to a phone on the same Wi-Fi: download, upload (several files), a text
+box (`/shared.txt`). A fresh 6-digit code, then a cookie; 5 wrong codes, q/Esc/^C or 10 minutes without a request end it. **Plain http: others on that Wi-Fi with a
+sniffer could read it.** Dot names are never listed, sent or written; a taken name gets `-2`; Host and Origin must be the Pico's address. One connection at a time:
+`plat_tcp_listen/accept` hand out only a caller that has sent something. The Mac build listens on 127.0.0.1. Tests: `share_test_*` (asan; `/.share_idle` = ms).
+
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash

@@ -1630,10 +1630,324 @@ def tg_test_login_twice(sh, root, out):
     assert not server.connections
 
 
+class sharing:
+    """`share` in the shell, and a phone that talks to it."""
+    def __init__(self, sh, root, line="share", enter=True):
+        self.sh = sh
+        said = sh.keys(line + EOL, re.compile(rb"q stops\r?\n"))
+        self.port = int(re.search(r"open http://127\.0\.0\.1:(\d+)/", said).group(1))
+        self.code = re.search(r"code (\d{6})", said).group(1)
+        self.host = "127.0.0.1:%d" % self.port
+        self.cookie, self.enter, self.over = "", enter, False
+
+    def __enter__(self):
+        if self.enter:
+            status, headers, _ = self.login(self.code)
+            assert status == 303, status
+            self.cookie = headers["set-cookie"].split(";")[0]
+        return self
+
+    def __exit__(self, kind, *a):
+        if not kind and not self.over:
+            self.sh.keys("q", PROMPT)
+
+    def socket(self):
+        return socket.create_connection(("127.0.0.1", self.port), timeout=5)
+
+    def head(self, method, path, body=None, length=None, **more):
+        headers = {"Host": self.host, "Cookie": self.cookie}
+        if method != "GET":
+            headers["Origin"] = "http://" + self.host
+        if body is not None or length is not None:
+            headers["Content-Length"] = len(body) if length is None else length
+        headers.update({k.title(): v for k, v in more.items()})
+        return ("%s %s HTTP/1.1\r\n" % (method, path) + "".join("%s: %s\r\n" % h for h in headers.items() if h[1] != "")
+                + "\r\n").encode()
+
+    @staticmethod
+    def answer(s):
+        data = b""
+        while chunk := s.recv(65536):
+            data += chunk
+        head, _, body = data.partition(b"\r\n\r\n")
+        lines = head.decode().split("\r\n")
+        return int(lines[0].split()[1]), {k.lower(): v for k, v in (x.split(": ", 1) for x in lines[1:])}, body
+
+    def ask(self, method, path, body=None, length=None, **more):
+        with self.socket() as s:
+            s.sendall(self.head(method, path, body, length, **more) + (body or b""))
+            return self.answer(s)
+
+    def login(self, code, **more):
+        return self.ask("POST", "/", ("c=" + code).encode(), **more)
+
+    def wrong(self):
+        return "%06d" % ((int(self.code) + 1) % 1000000)
+
+
+def files(root):
+    return sorted(os.path.relpath(os.path.join(d, f), root) for d, _, names in os.walk(root) for f in names)
+
+
+BLOB = bytes(range(256)) * 400
+
+
+def share_test_code_wrong(sh, root, out):
+    with sharing(sh, root, enter=False) as p:
+        status, headers, body = p.login(p.wrong())
+        assert status == 403 and b"Wrong code" in body and "set-cookie" not in headers
+
+
+def share_test_code_right(sh, root, out):
+    with sharing(sh, root, enter=False) as p:
+        status, headers, _ = p.login(p.code)
+        assert status == 303
+        assert re.fullmatch(r"s=[0-9a-f]{32}; Path=/; HttpOnly; SameSite=Strict", headers["set-cookie"])
+
+
+def share_test_five_wrong_codes_stop_it(sh, root, out):
+    with sharing(sh, root, enter=False) as p:
+        for _ in range(4):
+            p.login(p.wrong())
+        start = len(sh.log)
+        assert b"stopped" in p.login(p.wrong())[2]
+        sh.wait(PROMPT, start)
+        try:
+            p.socket().close()
+            raise AssertionError("still listening")
+        except ConnectionRefusedError:
+            pass
+        p.over = True
+
+
+def share_test_no_cookie_sees_nothing(sh, root, out):
+    put(root + "/ticket.pdf", b"SEAT 12")
+    os.mkdir(root + "/trips")
+    with sharing(sh, root, enter=False) as p:
+        for cookie in ("", "s=" + "0" * 32):
+            p.cookie = cookie
+            for method, path, body in (("GET", "/", None), ("GET", "/ticket.pdf", None), ("GET", "/trips/", None),
+                                       ("GET", "/trips", None), ("PUT", "/new", b"x")):
+                status, _, answer = p.ask(method, path, body)
+                assert status == (200 if path == "/" else 403), (path, status)
+                assert b"ticket" not in answer and b"SEAT" not in answer and b"trips" not in answer, answer
+    assert files(root) == ["ticket.pdf"]
+
+
+def share_test_list(sh, root, out):
+    put(root + "/a <b> &'c.txt", b"12345")
+    put(root + "/.ask_key", b"sk")
+    os.mkdir(root + "/docs")
+    with sharing(sh, root) as p:
+        status, headers, body = p.ask("GET", "/")
+    assert status == 200 and headers["cache-control"] == "no-store" and headers["x-content-type-options"] == "nosniff"
+    assert b'<a href="a%20%3Cb%3E%20%26%27c.txt">a &lt;b&gt; &amp;&#39;c.txt <small>5 B</small></a>' in body, body
+    assert b'<a href="docs/">docs/</a>' in body and b"ask_key" not in body and b"type=file" in body
+    assert len(body) < 3072, len(body)
+
+
+def share_test_download_every_byte(sh, root, out):
+    put(root + "/photo 1.jpg", BLOB)
+    with sharing(sh, root) as p:
+        start = len(sh.log)
+        status, headers, body = p.ask("GET", "/photo%201.jpg")
+        sh.wait(re.compile(rb"sent photo 1.jpg 102400 bytes: done"), start)
+    assert status == 200 and body == BLOB and headers["content-length"] == str(len(BLOB))
+    assert headers["content-disposition"] == "attachment; filename*=UTF-8''photo%201.jpg"
+    assert headers["x-content-type-options"] == "nosniff" and headers["cache-control"] == "no-store"
+
+
+def share_test_directory(sh, root, out):
+    os.makedirs(root + "/trips/june")
+    put(root + "/trips/june/t.txt", b"gate 4")
+    put(root + "/beside", b"x")
+    with sharing(sh, root, "share trips") as p:
+        status, headers, _ = p.ask("GET", "/june")
+        assert status == 303 and headers["location"] == "/june/"
+        assert b'<a href="t.txt">' in p.ask("GET", "/june/")[2]
+        assert p.ask("GET", "/june/t.txt")[2] == b"gate 4"
+        assert p.ask("GET", "/beside")[0] == 404
+
+
+def share_test_one_file(sh, root, out):
+    put(root + "/one.txt", b"1")
+    put(root + "/two.txt", b"2")
+    with sharing(sh, root, "share one.txt") as p:
+        body = p.ask("GET", "/")[2]
+        assert b"one.txt" in body and b"two.txt" not in body and b"type=file" not in body
+        assert p.ask("GET", "/one.txt")[2] == b"1"
+        assert p.ask("GET", "/two.txt")[0] == 404
+        assert p.ask("PUT", "/three.txt", b"3")[0] == 403
+    assert files(root) == ["one.txt", "two.txt"]
+
+
+def share_test_upload_every_byte(sh, root, out):
+    os.mkdir(root + "/in")
+    with sharing(sh, root) as p:
+        start = len(sh.log)
+        assert p.ask("PUT", "/in/my%20photo.jpg", BLOB)[0] == 200
+        sh.wait(re.compile(rb"got my photo.jpg 102400 bytes: done"), start)
+    assert files(root) == ["in/my photo.jpg"] and get(root + "/in/my photo.jpg") == BLOB
+
+
+def share_test_upload_too_big_is_refused_unread(sh, root, out):
+    with sharing(sh, root) as p, p.socket() as s:
+        s.sendall(p.head("PUT", "/big.mp4", length=1048321))
+        s.shutdown(socket.SHUT_WR)
+        status, _, body = p.answer(s)
+    assert status == 413 and b"1 MB" in body and files(root) == []
+
+
+def share_test_upload_cut_leaves_nothing(sh, root, out):
+    put(root + "/keep", b"old")
+    with sharing(sh, root) as p, p.socket() as s:
+        s.sendall(p.head("PUT", "/keep", length=5000) + b"x" * 3000)
+        s.shutdown(socket.SHUT_WR)
+        status, _, body = p.answer(s)
+    assert status == 500 and b"cut off" in body
+    assert files(root) == ["keep"] and get(root + "/keep") == b"old"
+
+
+def share_test_same_name_twice(sh, root, out):
+    put(root + "/photo.jpg", b"first")
+    with sharing(sh, root) as p:
+        assert p.ask("PUT", "/photo.jpg", b"second")[2] == b"photo-2.jpg: saved"
+        p.ask("PUT", "/photo.jpg", b"third")
+    assert [get(root + "/" + f) for f in files(root)] == [b"second", b"third", b"first"]
+    assert files(root) == ["photo-2.jpg", "photo-3.jpg", "photo.jpg"]
+
+
+def share_test_long_name_keeps_its_end(sh, root, out):
+    with sharing(sh, root) as p:
+        assert p.ask("PUT", "/" + "%C3%A9" * 60 + ".pdf", b"x")[0] == 200
+    name = files(root)[0]
+    assert name.endswith(".pdf") and name.startswith("\u00e9") and len(name.encode()) < 64, name
+
+
+def share_test_dot_names_and_ways_out(sh, root, out):
+    put(root + "/.ask_key", b"KEY")
+    os.mkdir(root + "/d")
+    put(root + "/d/.tg", b"KEY")
+    with sharing(sh, root) as p:
+        for path in ("/.ask_key", "/%2eask_key", "/%2Eask_key", "/d/.tg", "/d%2F.tg", "//.ask_key", "/d//.tg",
+                     "/./.ask_key", "/../secret", "/%2e%2e/secret", "/..%2fsecret", "/d/../.ask_key", "/x%00", "/%zz"):
+            status, _, body = p.ask("GET", path)
+            assert status == 404 and b"KEY" not in body and b"SECRET" not in body, (path, status, body)
+            assert p.ask("PUT", path, b"new")[0] == 404, path
+    assert files(root) == [".ask_key", "d/.tg"] and get(root + "/.ask_key") == b"KEY"
+    assert files(out) == ["root/.ask_key", "root/d/.tg", "secret"]
+
+
+def share_test_dot_directory_is_not_shared(sh, root, out):
+    os.mkdir(root + "/.keys")
+    assert "private" in sh.cmd("share .keys")
+
+
+def share_test_other_pages_cannot_post(sh, root, out):
+    with sharing(sh, root) as p:
+        for origin in ("http://evil.example", "", "null", "http://127.0.0.1:1"):
+            assert p.ask("PUT", "/x", b"x", origin=origin)[0] == 403, origin
+            assert p.login(p.code, origin=origin)[0] == 403, origin
+    assert files(root) == []
+
+
+def share_test_other_host_name_is_refused(sh, root, out):
+    put(root + "/a", b"A")
+    with sharing(sh, root) as p:
+        assert p.ask("GET", "/a", host="evil.example:%d" % p.port)[0] == 403
+
+
+def share_test_text_box(sh, root, out):
+    with sharing(sh, root) as p:
+        page = p.ask("GET", "/")[2]
+        assert b"put('/shared.txt'" in page
+        assert p.ask("PUT", "/shared.txt", b"https://example.com/x\n")[0] == 200
+    assert get(root + "/shared.txt") == b"https://example.com/x\n"
+
+
+def share_test_silent_callers_block_nobody(sh, root, out):
+    put(root + "/a", b"A")
+    with sharing(sh, root) as p:
+        silent = [p.socket() for _ in range(6)]
+        start = time.time()
+        assert p.ask("GET", "/a")[2] == b"A"
+        assert time.time() - start < 2
+        for s in silent:
+            s.close()
+
+
+def share_test_head_byte_by_byte(sh, root, out):
+    put(root + "/a", b"A")
+    with sharing(sh, root) as p, p.socket() as s:
+        for b in p.head("GET", "/a"):
+            s.send(bytes([b]))
+        assert p.answer(s)[2] == b"A"
+
+
+def share_test_stops_when_left_alone(sh, root, out):
+    put(root + "/.share_idle", b"200")
+    start = len(sh.log)
+    sh.keys("share" + EOL, re.compile(rb"sharing stopped"))
+    sh.wait(PROMPT, start)
+
+
+def share_test_esc_and_ctrl_c_stop_it(sh, root, out):
+    for key in ("\x1b", "\x03"):
+        sh.keys("share" + EOL, re.compile(rb"q stops\r?\n"))
+        sh.keys(key, re.compile(rb"sharing stopped(.|\n)*" + PROMPT.pattern))
+
+
+def share_test_upload_without_a_length(sh, root, out):
+    with sharing(sh, root) as p:
+        assert p.ask("PUT", "/x")[0] == 411
+    assert files(root) == []
+
+
+def share_test_broken_heads(sh, root, out):
+    import random
+    rng = random.Random(1)
+    put(root + "/a", b"A")
+    with sharing(sh, root) as p:
+        good = [p.head("GET", "/a"), p.head("PUT", "/n", b"body") + b"body", p.head("GET", "/", cookie="a=1; " + p.cookie)]
+        for i in range(300):
+            data = bytearray(rng.choice(good))
+            for _ in range(rng.randint(1, 8)):
+                at = rng.randrange(len(data))
+                what = rng.randrange(4)
+                if what == 0:
+                    data[at] = rng.choice(b" \r\n:%/.=;\x00\xff0123456789")
+                elif what == 1:
+                    del data[at:at + rng.randint(1, 30)]
+                elif what == 2:
+                    data[at:at] = data[at:at + rng.randint(1, 40)] * rng.randint(1, 80)
+                else:
+                    del data[at:]
+                data = data or bytearray(b"x")
+            with p.socket() as s:
+                try:
+                    s.sendall(data)
+                    s.shutdown(socket.SHUT_WR)
+                    while s.recv(65536):
+                        pass
+                except OSError:  # it may hang up on us
+                    pass
+        assert p.ask("GET", "/a")[2] == b"A"
+
+
+def share_test_journey(sh, root, out):
+    sh.cmd("echo gate 4 > ticket.txt")
+    with sharing(sh, root) as p:
+        assert b"ticket.txt" in p.ask("GET", "/")[2]
+        assert p.ask("GET", "/ticket.txt")[2] == b"gate 4\n"
+        assert p.ask("PUT", "/scan.pdf", b"%PDF-1")[0] == 200
+    assert "sharing stopped" in sh.log.decode("utf-8", "replace")
+    assert sh.cmd("cat scan.pdf") == "%PDF-1"
+
+
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "share", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:
@@ -1654,7 +1968,7 @@ def main():
                     "-keyout", CERT[1], "-out", CERT[0]], check=True, capture_output=True)
     for binary in sys.argv[1:]:
         binary = os.path.abspath(binary)
-        kinds = ("test_", "ask_test_", "mail_test_", "tg_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
+        kinds = ("test_", "ask_test_", "mail_test_", "tg_test_", "share_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
         tests = [v for k, v in globals().items() if k.startswith(kinds)]
         for test in tests:
             out = tempfile.mkdtemp(prefix="picoos-")

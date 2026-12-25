@@ -19,6 +19,7 @@
 #define LWIP_UDP 1
 #define LWIP_TCP 1 /* for SSH */
 #define LWIP_TCP_KEEPALIVE 1
+#define SO_REUSE 1 /* share can listen again at once */
 #define TCP_MSS 1460
 #define TCP_WND (16 * TCP_MSS) /* video arrives faster */
 #define TCP_SND_BUF (8 * TCP_MSS)

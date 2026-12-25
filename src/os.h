@@ -129,6 +129,9 @@ size_t net_ram(void);
 void ssh_cmd(int argc, char **argv);
 size_t ssh_ram(void);
 
+/* share.c: files to and from a phone, over a web page */
+void share_cmd(const char *path, const char *shown_name);
+
 /* tg.c: Telegram, so far only the sign-in */
 void tg_cmd(int argc, char **argv);
 size_t tg_lent(void); /* borrowed while it runs */

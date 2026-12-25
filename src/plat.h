@@ -92,11 +92,17 @@ int plat_bt_start(int pair); /* 1: look for a new keyboard, 0: connect to the sa
 void plat_bt_stop(void);     /* gives up what plat_bt_start began */
 int plat_bt_forget(void);
 
-/* One TCP connection, for ssh. */
+/* One TCP connection, for ssh and the web; share takes it from a listener. */
 int plat_tcp_open(const char *host, int port); /* PLAT_ENODEV without a network */
 int plat_tcp_send(const void *p, size_t n);    /* all of n, or error */
 long plat_tcp_recv(void *p, size_t n, int ms); /* bytes, 0 = none within ms, < 0 closed */
 void plat_tcp_close(void);
+/* Waits for calls on port (this Mac: on 127.0.0.1, a free port). ip: where to call. The port, or PLAT_ENODEV. */
+int plat_tcp_listen(int port, char ip[16]);
+/* 1: the next caller that has sent something is the one connection above (the last is closed); 0: none within ms.
+ * Callers wait here meanwhile, so one that is silent blocks nobody. */
+int plat_tcp_accept(int ms);
+void plat_tcp_unlisten(void);
 int plat_random(void *p, size_t n);
 int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
