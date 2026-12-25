@@ -60,7 +60,8 @@ Type `wifi NAME`, then `yt cats`. The keyboard and the sound are the computer's,
 
 Tested on macOS only. You need the [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.2.0, the Arm GNU toolchain,
 CMake, Ninja, mpv (for sound), [picotool](https://github.com/raspberrypi/picotool), Python 3, [uv](https://github.com/astral-sh/uv) and
-mbedTLS 3.6.
+the release file `mbedtls-4.1.2.tar.bz2` of [Mbed TLS](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2),
+unpacked (a git clone lacks files that the release has).
 
 ```bash
 git clone https://github.com/IFAKA/picoos

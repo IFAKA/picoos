@@ -19,7 +19,7 @@ and stays for the prompt). Holding the board's white button (BOOTSEL) 3 s, at th
 then); a saved one that has not come 20 s after the start gets a line saying so. The button is read with the flash let go, from RAM (`plat_button()`). The
 Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in both `wifi_fw.h` (picoos, player), so install them together.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
-`ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known
+`ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; primitives of Mbed TLS 4.1, settings in `ssh_mbedtls.h`, its files in `pico/mbedtls.txt`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Over SSH the Pico's screen is the terminal: TERM `vt220` (in every Linux terminfo base, no colours, so highlights come as inverse; it has
 no alternate screen, `?1049` still works for programs that send it). `console.c` does its sequences and the usual xterm ones; `?` answers (`6n`, `c`) go
