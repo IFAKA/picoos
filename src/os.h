@@ -129,8 +129,8 @@ size_t net_ram(void);
 void ssh_cmd(int argc, char **argv);
 size_t ssh_ram(void);
 
-/* tg.c: Telegram, so far only the secure connection */
-void tg_cmd(void);
+/* tg.c: Telegram, so far only the sign-in */
+void tg_cmd(int argc, char **argv);
 size_t tg_lent(void); /* borrowed while it runs */
 
 /* hints.c: letters on the things on the screen. out: text to type or a command to run */

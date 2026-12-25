@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import base64, ctypes, email, email.policy, email.utils, fcntl, hashlib, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
+import base64, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
 
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
@@ -1135,39 +1135,100 @@ def untl(data):
 
 
 sha1, sha256 = (lambda b: hashlib.sha1(b).digest()), (lambda b: hashlib.sha256(b).digest())
+num = lambda n: n.to_bytes(256, "big")
+ints = lambda *n: struct.pack("<%dI" % len(n), *n)
 PRIMES = []
+API_ID, API_HASH, PHONE, CODE = 1234567, "0123456789abcdef" * 2, "34600111222", "24680"
+WHO = ints(0xda9b0d0d, 225, 0xc1cd5ea9, 0, API_ID) + b"".join(map(tl, (b"Raspberry Pi Pico 2 W", b"picoos", b"1", b"en", b"", b"en")))
+WAYS = {  # how the code can be sent, and what picoos says about it
+    "app": (ints(0x3dbb5986, 5), "to your other Telegram apps"), "sms": (ints(0xc000bba2, 5), "by SMS"),
+    "call": (ints(0x5353e5a7, 5), "calls you"), "word": (ints(0xa416ac81, 1) + tl(b"s"), "words by SMS"),
+    "phrase": (ints(0xb37794af, 0), "words by SMS"), "fragment": (ints(0xd9565c39) + tl(b"https://x.org/a") + ints(5), "fragment.com"),
+    "mail": (ints(0xf450f59b, 8 | 16) + tl(b"a***@x.org") + ints(6, 86400, 1), "to your mail")}
+
+
+class refuse(Exception):
+    """Telegram's way to say no: a number and a word."""
+
+
+class reader:
+    def __init__(self, data):
+        self.data = data
+
+    def take(self, n):
+        assert n <= len(self.data), "too short"
+        said, self.data = self.data[:n], self.data[n:]
+        return said
+
+    def int(self):
+        return struct.unpack("<I", self.take(4))[0]
+
+    def long(self):
+        return struct.unpack("<Q", self.take(8))[0]
+
+    def text(self):
+        said, self.data = untl(self.data)
+        return said
 
 
 class telegram:
-    """A pretend Telegram server, also strict with what picoos sends. spoil: what it does wrong."""
-    def __init__(self, root, spoil=""):
+    """A pretend Telegram with two servers, 2 and 4, strict with all that picoos sends. spoil: what it does wrong, or what is
+    special about the account. signed: picoos has a key that is signed in."""
+    def __init__(self, root, spoil="", password=None, signed=True):
         while len(PRIMES) < 2:
             p = int(subprocess.check_output(["openssl", "prime", "-generate", "-bits", "1024"]))
             if p % 65537 != 1:
                 PRIMES.append(p)
-        self.spoil, self.pings, self.wrong, self.n = spoil, 0, [], PRIMES[0] * PRIMES[1]
+        self.spoil, self.password, self.wrong, self.asked, self.n = spoil, password, [], [], PRIMES[0] * PRIMES[1]
+        self.known, self.signed, self.session, self.shift = {}, set(), None, {"ahead": 7200, "behind": -7200}.get(spoil, 0)
+        self.unsaid, self.connections, self.stop = set(), 0, socket.socketpair()
         self.prime = int.from_bytes(bytes(int(b, 16) for b in re.findall(
             r"0x(\w\w)", re.search(r"dh_prime\[256\] = \{(.*?)\}", open("src/tg.c").read(), re.S)[1])), "big")
-        self.server = socket.create_server(("127.0.0.1", 0))
+        self.servers = {socket.create_server(("127.0.0.1", 0)): dc for dc in (2, 4)}
         shown = self.n + 2 if spoil == "key" else self.n
-        put(root + "/.tg_server", b"127.0.0.1 %d 10002 %0512x" % (self.server.getsockname()[1], shown))
+        put(root + "/.tg_server", b"".join(b"127.0.0.1 %d %d %0512x\n" % (s.getsockname()[1], dc, shown) for s, dc in self.servers.items()))
+        if signed:
+            key = os.urandom(256)
+            put(root + "/.tg", b"tg1\n" + ints(2, API_ID) + key)
+            self.signed.add(self.learn(key, 2, os.urandom(8)))
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        self.stop[1].send(b"x")
+        self.thread.join(12)
+        for s in (*self.servers, *self.stop):
+            s.close()
+        assert not self.wrong, (self.spoil, self.wrong)
+        if not kind:
+            assert not self.unsaid, "not confirmed"
+
     def serve(self):
-        c = self.server.accept()[0]
-        c.settimeout(10)
-        try:
-            with c, c.makefile("rb") as self.f:
-                self.c = c
-                self.talk()
-        except (OSError, EOFError):
-            pass
-        except Exception as e:
-            self.wrong.append("line %d: %r" % (e.__traceback__.tb_next.tb_lineno, e))
+        while True:
+            ready = select.select([self.stop[0], *self.servers], [], [])[0]
+            if self.stop[0] in ready:
+                return
+            self.c, self.dc = ready[0].accept()[0], self.servers[ready[0]]
+            self.connections += 1
+            self.c.settimeout(10)
+            try:
+                with self.c, self.c.makefile("rb") as self.f:
+                    self.talk()
+            except (OSError, EOFError):
+                pass
+            except Exception as e:
+                while e.__traceback__.tb_next:
+                    e.__traceback__ = e.__traceback__.tb_next
+                self.wrong.append("line %d: %r" % (e.__traceback__.tb_lineno, e))
+
+    def now(self):
+        return int(time.time()) + self.shift
 
     def packet(self, data):
-        self.c.sendall(struct.pack("<I", len(data)) + data)
+        self.c.sendall(ints(len(data)) + data)
 
     def receive(self):
         head = self.f.read(4)
@@ -1175,52 +1236,50 @@ class telegram:
             raise EOFError
         return self.f.read(struct.unpack("<I", head)[0])
 
-    def plain(self, data):
-        self.packet(struct.pack("<QQI", 0, int(time.time()) << 32 | 1, len(data)) + data)
-
-    def ask(self, kind):
-        data = self.receive()
-        key, number, n = struct.unpack("<QQI", data[:20])
-        assert not key and n == len(data) - 20 and number % 4 == 0 and number > getattr(self, "last", 0)
-        assert abs((number >> 32) - time.time()) < 15 * 3600  # picoos sends its local time
-        self.last = number
-        assert data[20:24] == struct.pack("<I", kind)
-        return data[24:]
-
-    def secret(self, body, number=None, session=None, spoil=""):
-        self.count = getattr(self, "count", 0) + 1
-        number = number or int(time.time()) << 32 | self.count * 4 + 1
-        size = len(body) + (4096 if spoil == "length" else 0)
-        data = self.salt + (session or self.session) + struct.pack("<QII", number, 1, size) + body
-        data += os.urandom(12 + -(len(data) + 12) % 16)
-        name = sha256(self.key[96:128] + data)[8:24]
-        data = self.key_id + name + ige(True, *self.keys(name, 8), data)
-        if spoil == "tampered":
-            data = data[:-1] + bytes([data[-1] ^ 1])
-        self.packet(data)
-        return data
-
-    def keys(self, name, x):
-        a, b = sha256(name + self.key[x:x + 36]), sha256(self.key[40 + x:76 + x] + name)
-        return a[:8] + b[8:24] + a[24:], b[:8] + a[8:24] + b[24:]
+    def learn(self, key, dc, salt):
+        name = sha1(key)[-8:]
+        self.known[name] = key, dc, salt
+        return name
 
     def talk(self):
-        spoil = self.spoil
         assert self.f.read(4) == b"\xee" * 4
-        nonce, mine = self.ask(0xbe7e8ef1), os.urandom(16)
-        if spoil == "closed":
+        data = self.receive()
+        if self.spoil == "closed":
             return
-        if spoil == "refused":
+        if self.spoil == "refused":
             return self.packet(struct.pack("<i", -404))
-        if spoil == "huge":
+        if self.spoil == "huge":
             return self.c.sendall(b"\xff\xff\xff\x7f")
+        if data[:8] == bytes(8):
+            self.last = 0
+            self.make_key(data)
+            data = self.receive()
+        while True:
+            self.secret(data)
+            data = self.receive()
+
+    # ---- a new key ----
+
+    def plain(self, data):
+        self.packet(struct.pack("<QQI", 0, self.now() << 32 | 1, len(data)) + data)
+
+    def ask(self, kind, data=None):
+        data = data or self.receive()
+        key, number, n = struct.unpack("<QQI", data[:20])
+        assert not key and n == len(data) - 20 and number % 4 == 0 and number > self.last
+        assert abs((number >> 32) - time.time()) < 15 * 3600  # picoos sends its local time
+        self.last = number
+        assert data[20:24] == ints(kind)
+        return data[24:]
+
+    def make_key(self, first):
+        spoil, nonce, mine = self.spoil, self.ask(0xbe7e8ef1, first), os.urandom(16)
         if spoil == "short":
-            return self.plain(struct.pack("<I", 0x05162463) + nonce)
+            return self.plain(ints(0x05162463) + nonce)
         p, q = 1229739323, 1402015859
-        rsa = tl(self.n.to_bytes(256, "big")) + tl(b"\1\0\1")
+        rsa = tl(num(self.n)) + tl(b"\1\0\1")
         said = bytes(16) if spoil == "nonce" else nonce
-        self.plain(struct.pack("<I", 0x05162463) + said + mine + tl((p * q).to_bytes(8, "big")) +
-                   struct.pack("<IIQ", 0x1cb5c415, 2, 7) + sha1(rsa)[-8:])
+        self.plain(ints(0x05162463) + said + mine + tl((p * q).to_bytes(8, "big")) + struct.pack("<IIQ", 0x1cb5c415, 2, 7) + sha1(rsa)[-8:])
 
         data = self.ask(0xd712e4be)
         assert data[:32] == nonce + mine
@@ -1228,28 +1287,27 @@ class telegram:
         qq, data = untl(data)
         assert (pp, qq) == (p.to_bytes(4, "big"), q.to_bytes(4, "big")) and data[:8] == sha1(rsa)[-8:]
         d = pow(65537, -1, (PRIMES[0] - 1) * (PRIMES[1] - 1))
-        box = pow(int.from_bytes(untl(data[8:])[0], "big"), d, self.n).to_bytes(256, "big")
+        box = num(pow(int.from_bytes(untl(data[8:])[0], "big"), d, self.n))
         key = bytes(x ^ y for x, y in zip(box[:32], sha256(box[32:])))
         box = ige(False, key, bytes(32), box[32:])
         inner = box[:192][::-1]
-        assert sha256(key + inner) == box[192:] and inner[:4] == struct.pack("<I", 0xa9f55f95)
+        assert sha256(key + inner) == box[192:] and inner[:4] == ints(0xa9f55f95)
         a, inner = untl(inner[4:])
         b, inner = untl(inner)
         e, inner = untl(inner)
         assert a == (p * q).to_bytes(8, "big") and (b, e) == (pp, qq) and inner[:32] == nonce + mine
         new = inner[32:64]
-        assert inner[64:68] == struct.pack("<I", 10002)
+        assert inner[64:68] == ints(self.dc)
 
         prime = self.prime - 2 if spoil == "prime" else self.prime
         secret = int.from_bytes(os.urandom(256), "big")
         half = {"small": 1, "big": self.prime - 1}.get(spoil) or pow(3, secret, self.prime)
         k1, k2, k3 = sha1(new + mine), sha1(mine + new), sha1(new + new)
         aes = k1 + k2[:12], k2[12:] + k3 + new[:4]
-        answer = struct.pack("<I", 0xb5890dba) + nonce + mine + struct.pack("<I", 5 if spoil == "g" else 3)
-        answer += tl(prime.to_bytes(256, "big")) + tl(half.to_bytes(256, "big")) + struct.pack("<I", int(time.time()))
+        answer = ints(0xb5890dba) + nonce + mine + ints(5 if spoil == "g" else 3) + tl(num(prime)) + tl(num(half)) + ints(self.now())
         answer = (bytes(20) if spoil == "hash" else sha1(answer)) + answer
         answer += os.urandom(-len(answer) % 16)
-        self.plain(struct.pack("<I", 0xd0e8075c) + nonce + mine + tl(ige(True, *aes, answer)))
+        self.plain(ints(0xd0e8075c) + nonce + mine + tl(ige(True, *aes, answer)))
 
         before, halves, self.last = 0, set(), 0  # from here on picoos goes by our clock, which may be behind its own
         while True:
@@ -1257,89 +1315,325 @@ class telegram:
             assert data[:32] == nonce + mine
             box = ige(False, *aes, untl(data[32:])[0])
             inner = box[20:]
-            assert inner[:36] == struct.pack("<I", 0x6643b654) + nonce + mine
-            assert struct.unpack("<Q", inner[36:44])[0] == before
+            assert inner[:36] == ints(0x6643b654) + nonce + mine and struct.unpack("<Q", inner[36:44])[0] == before
             theirs, rest = untl(inner[44:])
             assert box[:20] == sha1(inner[:len(inner) - len(rest)]) and len(rest) < 16 and theirs not in halves
             halves.add(theirs)
-            self.key = pow(int.from_bytes(theirs, "big"), secret, self.prime).to_bytes(256, "big")
-            name = sha1(self.key)
+            key = num(pow(int.from_bytes(theirs, "big"), secret, self.prime))
+            name = sha1(key)
             again = spoil == "retry" and len(halves) == 1
-            proof = sha1(new + (b"\2" if again else b"\1") + name[:8])[-16:]
-            self.plain(struct.pack("<I", 0x46dc1fb9 if again else 0x3bcbf734) + nonce + mine +
-                       (bytes(16) if spoil == "proof" else proof))
+            proof = bytes(16) if spoil == "proof" else sha1(new + (b"\2" if again else b"\1") + name[:8])[-16:]
+            self.plain(ints(0x46dc1fb9 if again else 0x3bcbf734) + nonce + mine + proof)
             if not again:
                 break
             before = struct.unpack("<Q", name[:8])[0]
-        self.key_id, self.salt = name[-8:], bytes(x ^ y for x, y in zip(new, mine[:8]))
-        while True:
-            self.ping()
+        self.learn(key, self.dc, bytes(x ^ y for x, y in zip(new, mine[:8])))
 
-    def ping(self):
-        spoil, data = self.spoil, self.receive()
-        assert data[:8] == self.key_id
-        data, name = ige(False, *self.keys(data[8:24], 0), data[24:]), data[8:24]
-        assert sha256(self.key[88:120] + data)[8:24] == name and data[:8] == self.salt
-        self.session = data[8:16]
+    # ---- messages with a key ----
+
+    def keys(self, name, x):
+        a, b = sha256(name + self.key[x:x + 36]), sha256(self.key[40 + x:76 + x] + name)
+        return a[:8] + b[8:24] + a[24:], b[:8] + a[8:24] + b[24:]
+
+    def send(self, *messages, number=None, session=None, spoil=""):
+        """Messages are pairs: the bytes, and 1 if picoos must confirm it. Several go in one container."""
+        numbered = []
+        for body, counts in messages:
+            self.count += 1
+            numbered.append((number or self.now() << 32 | self.count * 4 + 1, self.told * 2 + counts, body))
+            self.told += counts
+            if counts and not number:
+                self.unsaid.add(numbered[-1][0])
+        if len(numbered) > 1:
+            self.count += 1
+            both = b"".join(struct.pack("<QII", n, c, len(b)) + b for n, c, b in numbered)
+            numbered = [(self.now() << 32 | self.count * 4 + 1, self.told * 2, ints(0x73f1f8dc, len(messages)) + both)]
+        number, count, body = numbered[0]
+        size = len(body) + (4096 if spoil == "length" else 0)
+        data = self.salt + (session or self.session) + struct.pack("<QII", number, count, size) + body
+        data += os.urandom(12 + -(len(data) + 12) % 16)
+        name = sha256(self.key[96:128] + data)[8:24]
+        data = self.key_id + name + ige(True, *self.keys(name, 8), data)
+        self.packet(data[:-1] + bytes([data[-1] ^ 1]) if spoil == "tampered" else data)
+        return data
+
+    def secret(self, data):
+        self.key_id = data[:8]
+        if self.key_id not in self.known or self.known[self.key_id][1] != self.dc or self.spoil == "lost":
+            self.packet(struct.pack("<i", -404))
+            raise EOFError
+        self.key, _, self.salt = self.known[self.key_id]
+        name, data = data[8:24], ige(False, *self.keys(data[8:24], 0), data[24:])
+        assert sha256(self.key[88:120] + data)[8:24] == name
+        new = data[8:16] != self.session
+        if new:
+            self.session, self.last, self.sent, self.told, self.count = data[8:16], 0, 0, 0, 0
         number, count, n = struct.unpack("<QII", data[16:32])
-        assert number > self.last and number % 4 == 0 and count == self.pings * 2 + 1 and 12 <= len(data) - 32 - n < 28
-        self.last = number
-        self.pings += 1
-        assert n == 12 and data[32:36] == struct.pack("<I", 0x7abe77ec)
-        pong = struct.pack("<IQ", 0x347773c5, number) + data[36:44]
-        salt = os.urandom(8)
-        other = struct.pack("<IQIi", 0xedab447b, number, count, 48) + salt
-        if spoil == "salt" and self.pings == 1:
-            first = self.secret(other)
-            self.salt = salt
-            self.packet(first)
+        assert number > self.last and number % 4 == 0 and 12 <= len(data) - 32 - n < 28
+        self.last, r = number, reader(data[32:32 + n])
+        if data[32:36] == ints(0x62d6b459):  # msgs_ack
+            r.int()
+            assert count == self.sent * 2 and r.int() == 0x1cb5c415
+            for _ in range(r.int()):
+                self.unsaid.remove(r.long())
+            assert not r.data
             return
-        if spoil == "old":
-            self.secret(other, int(time.time()) - 400 << 32 | 1)
-            self.secret(other, int(time.time()) + 400 << 32 | 1)
-        if spoil == "container":
-            made = struct.pack("<IQQ", 0x9ec20908, number, 1) + self.salt
-            both = b"".join(struct.pack("<QII", int(time.time()) << 32 | i, 1, len(m)) + m for i, m in ((1, made), (5, pong)))
-            return self.secret(struct.pack("<II", 0x73f1f8dc, 2) + both)
-        if spoil == "clock":
-            return self.secret(struct.pack("<IQIi", 0xa7eff811, number, count, 17))
-        self.secret(pong, session=bytes(8) if spoil == "session" else None, spoil=spoil)
+        assert count == self.sent * 2 + 1
+        self.sent += 1
+        late = self.now() - (number >> 32)
+        if late > 300 or late < -30 or self.spoil == "clock":
+            return self.send((struct.pack("<IQII", 0xa7eff811, number, count, 16 if late > 0 else 17), 0))
+        if self.spoil == "number":
+            return self.send((struct.pack("<IQII", 0xa7eff811, number, count, 32), 0))
+        if data[:8] != self.salt or (self.spoil == "salt" and not self.asked):
+            self.asked += ["salt"] * (data[:8] == self.salt)
+            self.learn(self.key, self.dc, os.urandom(8))
+            old = self.salt
+            self.send((struct.pack("<IQII", 0xedab447b, number, count, 48) + self.known[self.key_id][2], 0))
+            return
+        said = self.question(r)
+        if self.spoil == "gzip":
+            said = ints(0x3072cfa1) + tl(gzip.compress(said))
+        if self.spoil in GZIPS:
+            said = ints(0x3072cfa1) + tl(GZIPS[self.spoil]())
+        said = struct.pack("<IQ", 0xf35c6d01, number) + said
+        if self.spoil == "old":
+            for off in (-400, 400):
+                self.send((said[:12] + ints(0x2144ca19, 500) + tl(b"OLD"), 1), number=self.now() + off << 32 | 1)
+        if self.spoil == "copy":
+            self.packet(self.send((ints(0xe317af7e), 1)))  # to be confirmed once
+        both = [(struct.pack("<IQQ", 0x9ec20908, number, 1) + self.salt, 1)] * new + [(said, 1)]
+        if self.spoil == "apart":
+            for one in both:
+                self.send(one)
+        else:
+            self.send(*both, session=bytes(8) if self.spoil == "session" else None, spoil=self.spoil)
+
+    def question(self, r):
+        assert r.take(len(WHO)) == WHO
+        kind = "%08x" % r.int()
+        self.asked.append(kind)
+        try:
+            said = getattr(self, "on_" + kind)(r)
+            assert not r.data
+            return said
+        except refuse as e:
+            return struct.pack("<Ii", 0x2144ca19, e.args[0]) + tl(e.args[1].encode())
+
+    # ---- what Telegram can do ----
+
+    def on_a677244f(self, r):  # auth.sendCode
+        assert (r.text(), r.int(), r.text()) == (PHONE.encode(), API_ID, API_HASH.encode()) and (r.int(), r.int()) == (0xad253d78, 0)
+        if self.spoil == "flood":
+            raise refuse(420, "FLOOD_WAIT_300")
+        if self.spoil == "round" or (self.spoil == "moved" and self.dc == 2):
+            raise refuse(303, "PHONE_MIGRATE_%d" % (6 - self.dc))
+        if self.spoil == "nowhere":
+            raise refuse(303, "PHONE_MIGRATE_9")
+        if self.spoil == "money":
+            return ints(0xf8827ebf) + tl(b"x")
+        way = {"set up": ints(0xa5491dea, 0), "strange": ints(0x12345678)}.get(self.spoil) or WAYS.get(self.spoil, WAYS["app"])[0]
+        self.hash = os.urandom(9).hex().encode()
+        return ints(0x5e002502, 2 | 4) + way + tl(self.hash) + ints(0x72a3158c, 60)
+
+    def welcome(self):
+        self.signed.add(self.key_id)
+        return struct.pack("<IIIQ", 0x2ea2c0d4, 0, 0xd3bc4b7a, 1)
+
+    def on_8d52a951(self, r):  # auth.signIn
+        flags = r.int()
+        assert flags == (2 if self.spoil == "mail" else 1) and (r.text(), r.text()) == (PHONE.encode(), self.hash)
+        assert flags == 1 or r.int() == 0x922e55a9
+        if r.text() != CODE.encode():
+            raise refuse(400, "PHONE_CODE_INVALID")
+        if self.password:
+            raise refuse(401, "SESSION_PASSWORD_NEEDED")
+        return ints(0x44747e9a, 0) if self.spoil == "no account" else self.welcome()
+
+    def on_548a30f5(self, r):  # account.getPassword
+        self.salts, self.b, self.srp, g = (os.urandom(40), os.urandom(16)), int.from_bytes(os.urandom(256), "big"), os.urandom(8), 3
+        one = lambda data, salt: sha256(salt + data + salt)
+        x = one(one(self.password.encode(), self.salts[0]), self.salts[1])
+        self.v = pow(g, int.from_bytes(one(hashlib.pbkdf2_hmac("sha512", x, self.salts[0], 100000), self.salts[1]), "big"), self.prime)
+        k = int.from_bytes(sha256(num(self.prime) + num(g)), "big")
+        self.half = {"B 0": 0, "B prime": self.prime, "B small": 5}.get(self.spoil, (k * self.v + pow(g, self.b, self.prime)) % self.prime)
+        prime = self.prime - 2 if self.spoil == "other prime" else self.prime
+        algo = ints(0x3a912d4a) + tl(self.salts[0]) + tl(self.salts[1]) + ints(5 if self.spoil == "other g" else g) + tl(num(prime))
+        return ints(0x957b50fb, 4 | 8) + algo + tl(num(self.half)) + self.srp + tl(b"my\x1b dog") + algo + ints(0x4a82327e) + tl(os.urandom(256))
+
+    def on_d18b4d16(self, r):  # auth.checkPassword
+        assert r.int() == 0xd27ff082 and r.take(8) == self.srp
+        theirs, proof = r.text(), r.text()
+        a, u = int.from_bytes(theirs, "big"), int.from_bytes(sha256(theirs + num(self.half)), "big")
+        assert len(theirs) == 256 and 1 < a < self.prime - 1
+        shared = sha256(num(pow(a * pow(self.v, u, self.prime), self.b, self.prime)))
+        mix = bytes(x ^ y for x, y in zip(sha256(num(self.prime)), sha256(num(3))))
+        if proof != sha256(mix + sha256(self.salts[0]) + sha256(self.salts[1]) + theirs + num(self.half) + shared):
+            raise refuse(400, "PASSWORD_HASH_INVALID")
+        return self.welcome()
+
+    def need_sign_in(self):
+        if self.key_id not in self.signed or self.spoil == "ended":
+            raise refuse(401, "AUTH_KEY_UNREGISTERED")
+
+    def on_edd4882a(self, r):  # updates.getState
+        self.need_sign_in()
+        return ints(0xa56c2a3e, 1, 0, self.now(), 1, 0)
+
+    def on_3e72ba19(self, r):  # auth.logOut
+        self.need_sign_in()
+        self.signed.remove(self.key_id)
+        return ints(0xc3a2835f, 0)
 
 
-def tg(sh, root, spoil=""):
-    server = telegram(root, spoil)
-    said = sh.cmd("tg")
-    server.thread.join(5)
-    server.server.close()
-    assert not server.wrong, (spoil, server.wrong, said)
-    return said, server.pings
+GZIPS = {"cut gzip": lambda: gzip.compress(bytes(range(256)) * 8)[:60], "bomb": lambda: gzip.compress(bytes(10 ** 6)),
+         "not gzip": lambda: os.urandom(100), "loose gzip": lambda: gzip.compress(b"")[:10] + b"\x07" + bytes(40),
+         "far back": lambda: gzip.compress(b"")[:10] + bytes.fromhex("4b4c04a2") + bytes(8)}
 
 
-def tg_test_connects(sh, root, out):
-    for spoil, pings in ("", 1), ("container", 1), ("retry", 1), ("salt", 2), ("old", 1):
-        said = tg(sh, root, spoil)
-        assert "secure connection made" in said[0] and said[1] == pings, (spoil, said)
+SIGNED_IN = "\nsigned in. The key is in /.tg"
+
+
+def tg_login(sh, codes=(CODE,), passwords=(), api_id=str(API_ID), api_hash=API_HASH, phone="+34 600-111 222"):
+    """Answers what `tg login` asks for, until it ends. What was on the screen."""
+    typed = {"api id: ": [api_id], "api hash: ": [api_hash], "(+34...): ": [phone], "the code: ": list(codes), "(not shown): ": list(passwords)}
+    asked = re.compile(b"(" + b"|".join(re.escape(q.encode()) for q in typed) + rb")\Z|" + PROMPT.pattern)
+    shown = sh.keys("tg login" + EOL, asked)
+    while True:
+        answers = next((typed[q] for q in typed if shown.endswith(q)), None)
+        if answers is None:
+            return shown
+        shown += sh.keys(answers.pop(0) + EOL if answers else "\x03", asked)
+
+
+def tg_test_login(sh, root, out):
+    with telegram(root, signed=False) as server:
+        shown = tg_login(sh)
+    (name, (key, dc, _)), = server.known.items()
+    assert "secure connection made" in shown and SIGNED_IN in shown and server.signed == {name}, shown
+    assert get(root + "/.tg") == b"tg1\n" + ints(dc, API_ID) + key and dc == 2
+
+
+def tg_test_login_asks_again_for_a_wrong_code(sh, root, out):
+    with telegram(root, signed=False) as server:
+        shown = tg_login(sh, codes=("11111", CODE))
+    assert shown.count("wrong code") == 1 and SIGNED_IN in shown and server.connections == 3, shown
+
+
+def tg_test_login_stops_after_three_wrong_codes(sh, root, out):
+    with telegram(root, signed=False) as server:
+        shown = tg_login(sh, codes=("1", "2", "3", CODE))
+    assert SIGNED_IN not in shown and server.connections == 4, shown
+
+
+def tg_test_login_password(sh, root, out):
+    with telegram(root, password="mi perro \u00f1", signed=False):
+        shown = tg_login(sh, passwords=("mi gato", "mi perro \u00f1"))
+    assert "your hint: my? dog" in shown and shown.count("wrong password") == 1 and SIGNED_IN in shown, shown
+    assert "gato" not in shown and "perro" not in shown and b"perro" not in get(root + "/.tg")
+
+
+def tg_test_login_moves_to_the_other_server(sh, root, out):
+    with telegram(root, "moved", signed=False) as server:
+        assert SIGNED_IN in tg_login(sh)
+    key, dc, _ = server.known[next(iter(server.signed))]
+    assert get(root + "/.tg") == b"tg1\n" + ints(4, API_ID) + key and dc == 4
+
+
+def tg_test_login_ways_of_the_code(sh, root, out):
+    for way, (_, words) in WAYS.items():
+        with telegram(root, way, signed=False):
+            shown = tg_login(sh)
+        assert words in shown and SIGNED_IN in shown, (way, shown)
+        os.remove(root + "/.tg")
+
+
+def tg_test_login_refused_saves_nothing(sh, root, out):
+    bad = dict(codes=("1", "2", "3", "4")), dict(passwords=("a", "b", "c", "d"))
+    for spoil, password, typed, why in (
+            ("", None, bad[0], "wrong code"), ("", "x", bad[1], "wrong password"), ("flood", None, {}, "wait 6 minutes"),
+            ("round", None, {}, "from server to server"), ("nowhere", None, {}, "PHONE_MIGRATE_9"), ("money", None, {}, "wants money"),
+            ("set up", None, {}, "mail address first"), ("strange", None, {}, "in a way that picoos does not know"),
+            ("no account", None, {}, "has no Telegram account"), ("B 0", "x", {}, "unsafe"), ("B prime", "x", {}, "unsafe"),
+            ("B small", "x", {}, "unsafe"), ("other prime", "x", {}, "must be updated"), ("other g", "x", {}, "must be updated")):
+        with telegram(root, spoil, password, signed=False):
+            shown = tg_login(sh, **{"passwords": ("x",), **typed})
+        assert "error: tg: " in shown and why in shown.split("error: tg: ")[1], (spoil, shown)
+        assert not os.path.exists(root + "/.tg"), spoil
+
+
+def tg_test_login_typed_wrong_connects_nowhere(sh, root, out):
+    with telegram(root, signed=False) as server:
+        for typed, why in ((dict(api_id="12x"), "is a number"), (dict(api_id="0"), "is a number"), (dict(api_hash="abc"), "is 32 letters"),
+                           (dict(api_hash="g" * 32), "is 32 letters"), (dict(phone="123"), "not a phone number")):
+            assert why in tg_login(sh, **typed), typed
+    assert not server.connections
 
 
 def tg_test_pretenders(sh, root, out):
     for spoil, why in (("key", "does not know"), ("nonce", "strange answer"), ("prime", "new numbers"), ("g", "new numbers"),
-                       ("small", "unsafe"), ("big", "unsafe"), ("hash", "strange answer"), ("proof", "strange answer")):
-        said = tg(sh, root, spoil)
-        assert why in said[0] and "secure" not in said[0] and not said[1], (spoil, said)
+                       ("small", "unsafe"), ("big", "unsafe"), ("hash", "strange answer"), ("proof", "strange answer"), ("short", "strange answer")):
+        with telegram(root, spoil, signed=False) as server:
+            shown = tg_login(sh)
+        assert why in shown and "secure" not in shown and not server.asked and not os.path.exists(root + "/.tg"), (spoil, shown)
+
+
+def tg_test_new_key_at_the_second_try(sh, root, out):
+    with telegram(root, "retry", signed=False):
+        assert SIGNED_IN in tg_login(sh)
+
+
+def tg_test_signed_in(sh, root, out):
+    for spoil in "", "apart", "salt", "old", "ahead", "behind", "gzip", "copy":
+        with telegram(root, spoil) as server:
+            shown = sh.cmd("tg")
+        assert "signed in, server 2 answered in" in shown and server.asked[-1] == "edd4882a", (spoil, shown)
 
 
 def tg_test_broken_answers(sh, root, out):
-    for spoil, why in (("closed", "closed the connection"), ("refused", "error 404"), ("huge", "strange answer"),
-                       ("short", "strange answer"), ("tampered", "strange answer"), ("session", "strange answer"),
-                       ("length", "strange answer"), ("clock", "error 17")):
-        said = tg(sh, root, spoil)
-        assert why in said[0] and "secure" not in said[0], (spoil, said)
+    for spoil, why in (("closed", "closed the connection"), ("refused", "has lost this sign-in"), ("huge", "strange answer"),
+                       ("tampered", "strange answer"), ("session", "strange answer"), ("length", "strange answer"),
+                       ("clock", "refused a message"), ("number", "error 32"), *((name, "strange answer") for name in GZIPS)):
+        server = telegram(root, spoil)
+        shown = sh.cmd("tg")
+        server.__exit__(1)
+        assert shown.startswith("error: tg: ") and why in shown and os.path.exists(root + "/.tg"), (spoil, shown)
+
+
+def tg_test_logout(sh, root, out):
+    with telegram(root) as server:
+        assert sh.cmd("tg logout") == "signed out"
+    assert not server.signed and not os.path.exists(root + "/.tg")
+
+
+def tg_test_ended_from_another_device(sh, root, out):
+    for command, said in ("tg", "error: tg: Telegram ended this sign-in, type: tg login"), ("tg logout", "signed out"):
+        with telegram(root, "ended"):
+            assert sh.cmd(command) == said
+        assert not os.path.exists(root + "/.tg")
+
+
+def tg_test_without_or_with_a_damaged_key(sh, root, out):
+    with telegram(root) as server:
+        put(root + "/.tg", get(root + "/.tg")[:-1])
+        for command in "tg", "tg logout", "tg login":
+            assert "/.tg is damaged" in sh.cmd(command), command
+        os.remove(root + "/.tg")
+        for command in "tg", "tg logout":
+            assert "not signed in" in sh.cmd(command), command
+    assert not server.connections
+
+
+def tg_test_login_twice(sh, root, out):
+    with telegram(root) as server:
+        assert "signed in already" in sh.cmd("tg login")
+    assert not server.connections
 
 
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "find", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

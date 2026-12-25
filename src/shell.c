@@ -319,7 +319,7 @@ const char shell_help[] =
     "music [WORDS]        songs from YouTube Music (n next)\n"
     "apps                 programs in flash\n"
     "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
-    "tg                   Telegram: tests the connection (no sign-in yet)\n"
+    "tg [login|logout]    Telegram: signs in (reading comes later)\n"
     "do WORDS             or just type what you want\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
     "timer 10m [TEXT]     also 30s, 1h30m\n"
@@ -576,7 +576,7 @@ static void cmd_ping(void)
 
 static void cmd_tg(void)
 {
-    tg_cmd();
+    tg_cmd(sh.argc, sh.argv);
 }
 
 static void cmd_ssh(void)
