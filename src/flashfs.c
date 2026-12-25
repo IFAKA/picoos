@@ -1,9 +1,24 @@
+/* Files on NOR flash: two slots, the one in use holds a snapshot and a journal.
+ *
+ * Snapshot: header page, file data, directory. Behind it entries, each from a fresh page: header
+ * page, the new file's data (if any), a whole new directory. The newest directory is the files.
+ * The header page is programmed LAST, so a cut before it leaves the state before. An entry counts
+ * only if its data CRC is right, its seq is the last one + 1 and its header CRC starts from the
+ * CRC of the header before it: what an earlier life of the slot left behind never fits.
+ * A sector is erased when the writing enters it. Mount stops at the first page that is no next
+ * entry; if the rest of that sector is not erased (a cut, a file given up) nothing is appended.
+ * Then, or when an entry does not fit, all live files go into the other slot as a new snapshot
+ * (seq goes on; mount takes the snapshot with the higher one). The other slot is needed only then.
+ * A new file that outgrows the slot moves there, with what it has so far, and goes on as the
+ * start of that snapshot. Cuts: during an entry the slot in use keeps its old entries, during a
+ * full copy it is not touched; so the files are always the old or the new ones. */
 #include <string.h>
 
 #include "flashfs.h"
 #include "os.h"
 
-#define MAGIC 0x31534650u /* "PFS1" */
+#define MAGIC 0x31534650u /* "PFS1": a snapshot */
+#define ENTRY 0x31454650u /* "PFE1": a journal entry */
 #define READERS 4
 #define WRITER 100
 
@@ -23,12 +38,14 @@ typedef struct {
 
 static struct {
     int active; /* slot holding the current files, -1: none yet */
-    header head;
-    /* the snapshot being written */
+    header head; /* the newest one: of the snapshot or of the last entry */
+    uint32_t end; /* where the next entry starts */
+    int dirty;    /* nothing can be appended: the next change copies all */
+    /* what is being written: a snapshot (start 0) or an entry of the slot in use */
     int target, err;
-    uint32_t pos, crc;
+    uint32_t start, pos, crc;
     uint8_t page[FFS_PAGE];
-    /* a new file, not yet in any snapshot: its data is at the start of target */
+    /* a new file, not yet in any directory: its data is behind the header page at start */
     int pending, writing;
     uint32_t pending_size;
     char pending_path[OS_PATH_MAX];
@@ -60,31 +77,59 @@ static const uint8_t *slot_base(int slot)
     return flash_base() + (slot == 2 ? FFS_OLD_SLOT1 : (uint32_t)slot * FFS_SLOT);
 }
 
-static uint32_t head_crc(const header *h)
+/* seed: 0 for a snapshot, the CRC of the header before for an entry */
+static uint32_t head_crc(const header *h, uint32_t seed)
 {
-    return crc32(0, (const uint8_t *)h, offsetof(header, head_crc));
+    return crc32(seed, (const uint8_t *)h, offsetof(header, head_crc));
 }
 
-static int valid(int slot, header *h)
+static int valid(int slot, uint32_t at, uint32_t seed, header *h)
 {
-    memcpy(h, slot_base(slot), sizeof *h);
-    return h->magic == MAGIC && h->head_crc == head_crc(h) && h->len <= FFS_CAPACITY &&
-           crc32(0, slot_base(slot) + FFS_PAGE, h->len) == h->data_crc;
+    const uint8_t *p = slot_base(slot) + at;
+    memcpy(h, p, sizeof *h);
+    return h->magic == (at ? ENTRY : MAGIC) && h->head_crc == head_crc(h, seed) &&
+           h->len <= FFS_SLOT - FFS_PAGE - at && crc32(0, p + FFS_PAGE, h->len) == h->data_crc;
+}
+
+static uint32_t whole_pages(uint32_t n)
+{
+    return (n + FFS_PAGE - 1) / FFS_PAGE * FFS_PAGE;
+}
+
+/* From the end of the journal to the next sector (which is erased before use). */
+static int tail_erased(void)
+{
+    const uint8_t *p = slot_base(fsys.active);
+    for (uint32_t i = fsys.end; i % FFS_SECTOR; i++)
+        if (p[i] != 0xFF)
+            return 0;
+    return 1;
 }
 
 void flashfs_mount(void)
 {
     memset(&fsys, 0, sizeof fsys);
     fsys.active = -1;
+    fsys.dirty = 1;
     for (int s = 0; s < 3; s++) {
         header h;
         if (s == 2 && fsys.active == 0)
             break; /* slot 0 exists only in the new layout */
-        if (valid(s, &h) && (fsys.active < 0 || h.seq > fsys.head.seq)) {
+        if (valid(s, 0, 0, &h) && (fsys.active < 0 || h.seq > fsys.head.seq)) {
             fsys.active = s;
             fsys.head = h;
         }
     }
+    if (fsys.active != 0 && fsys.active != 1)
+        return; /* no files yet, or the old layout: only ever read */
+    header h;
+    fsys.end = whole_pages(FFS_PAGE + fsys.head.len);
+    while (fsys.end < FFS_SLOT && valid(fsys.active, fsys.end, fsys.head.head_crc, &h) &&
+           h.seq == fsys.head.seq + 1) {
+        fsys.head = h;
+        fsys.end = whole_pages(fsys.end + FFS_PAGE + h.len);
+    }
+    fsys.dirty = !tail_erased();
 }
 
 int flashfs_spare(void)
@@ -174,14 +219,23 @@ static int parent_ok(const char *path)
     return r;
 }
 
-/* ---- writing a snapshot ---- */
+/* ---- writing a snapshot or an entry ---- */
 
-static void stream_begin(void)
+/* full: a new snapshot in the other slot; else an entry at the end of the journal */
+static void stream_begin(int full)
 {
-    fsys.target = flashfs_spare();
-    fsys.pos = FFS_PAGE;
+    fsys.target = full ? flashfs_spare() : fsys.active;
+    fsys.start = full ? 0 : fsys.end;
+    fsys.pos = fsys.start + FFS_PAGE;
     fsys.crc = 0;
-    fsys.err = flash_erase((uint32_t)fsys.target * FFS_SLOT) ? PLAT_EIO : PLAT_OK;
+    fsys.err = PLAT_OK;
+    if (fsys.start % FFS_SECTOR == 0 && flash_erase((uint32_t)fsys.target * FFS_SLOT + fsys.start))
+        fsys.err = PLAT_EIO;
+}
+
+static int can_append(void)
+{
+    return !fsys.dirty && fsys.end <= FFS_SLOT - FFS_PAGE;
 }
 
 static void flush_page(uint32_t at)
@@ -191,6 +245,16 @@ static void flush_page(uint32_t at)
         fsys.err = PLAT_EIO;
     else if (flash_program(off, fsys.page))
         fsys.err = PLAT_EIO;
+}
+
+/* the last, unfinished page */
+static void flush_rest(void)
+{
+    uint32_t used = fsys.pos % FFS_PAGE;
+    if (used) {
+        memset(fsys.page + used, 0xFF, FFS_PAGE - used);
+        flush_page(fsys.pos - used);
+    }
 }
 
 static void stream_put(const void *data, size_t n)
@@ -213,23 +277,43 @@ static void stream_put(const void *data, size_t n)
 
 static int stream_commit(uint32_t dir_off, uint32_t count)
 {
-    uint32_t used = fsys.pos % FFS_PAGE;
-    if (fsys.err == PLAT_OK && used) {
-        memset(fsys.page + used, 0xFF, FFS_PAGE - used);
-        flush_page(fsys.pos - used);
+    int full = !fsys.start;
+    uint32_t seed = full ? 0 : fsys.head.head_crc;
+    if (fsys.err == PLAT_OK)
+        flush_rest();
+    if (fsys.err == PLAT_OK) {
+        header h = { full ? MAGIC : ENTRY, fsys.head.seq + 1, fsys.pos - fsys.start - FFS_PAGE,
+                     dir_off, count, fsys.crc, 0 };
+        h.head_crc = head_crc(&h, seed);
+        memset(fsys.page, 0xFF, FFS_PAGE);
+        memcpy(fsys.page, &h, sizeof h);
+        header back;
+        if (flash_program((uint32_t)fsys.target * FFS_SLOT + fsys.start, fsys.page) ||
+            !valid(fsys.target, fsys.start, seed, &back)) {
+            fsys.err = PLAT_EIO;
+        } else {
+            fsys.active = fsys.target;
+            fsys.head = back;
+            fsys.end = whole_pages(fsys.pos);
+            fsys.dirty = 0;
+        }
     }
-    if (fsys.err != PLAT_OK)
-        return fsys.err;
-    header h = { MAGIC, fsys.head.seq + 1, fsys.pos - FFS_PAGE, dir_off, count, fsys.crc, 0 };
-    h.head_crc = head_crc(&h);
-    memset(fsys.page, 0xFF, FFS_PAGE);
-    memcpy(fsys.page, &h, sizeof h);
-    header back;
-    if (flash_program((uint32_t)fsys.target * FFS_SLOT, fsys.page) || !valid(fsys.target, &back))
-        return PLAT_EIO;
-    fsys.active = fsys.target;
-    fsys.head = back;
-    return PLAT_OK;
+    if (fsys.err != PLAT_OK && !full)
+        fsys.dirty = !tail_erased();
+    return fsys.err;
+}
+
+/* The new file does not fit behind the journal: it moves to the start of the other slot,
+ * where it goes on as the first data of a new snapshot. */
+static void spill(void)
+{
+    uint32_t from = fsys.start + FFS_PAGE;
+    flush_rest();
+    if (fsys.err == PLAT_EIO)
+        return; /* what would be copied is not all there */
+    stream_begin(1);
+    stream_put(slot_base(fsys.active) + from, fsys.pending_size);
+    fsys.dirty = !tail_erased();
 }
 
 typedef struct {
@@ -266,20 +350,19 @@ static void put_record(int type, const char *path, size_t plen, uint32_t off, ui
     stream_put(path, plen);
 }
 
-/* Writes the current files with the change applied. With add_pending the stream
- * is already open and holds the pending data; otherwise it starts here. */
-static int apply(const change *c)
+/* Writes the change into the open stream: a snapshot takes all file data with it, an entry
+ * leaves the data where it is. With add_pending the stream already holds the new file's. */
+static int write_change(const change *c)
 {
     char path[OS_PATH_MAX];
     entry e;
     uint32_t i = 0, at = 0, count = 0;
-    if (!c->add_pending)
-        stream_begin();
-    while (next_entry(&i, &at, &e))
+    int full = !fsys.start;
+    while (full && next_entry(&i, &at, &e))
         if (mapped(c, &e, path) && e.r.type == PLAT_FILE)
             stream_put(slot_base(fsys.active) + e.r.off, e.r.size);
 
-    uint32_t dir_off = fsys.pos, data = FFS_PAGE;
+    uint32_t dir_off = fsys.pos, data = fsys.start + FFS_PAGE;
     if (c->add_pending) {
         put_record(PLAT_FILE, c->to, strlen(c->to), data, fsys.pending_size);
         data += fsys.pending_size;
@@ -290,7 +373,7 @@ static int apply(const change *c)
         size_t n = mapped(c, &e, path);
         if (!n)
             continue;
-        put_record(e.r.type, path, n, data, e.r.size);
+        put_record(e.r.type, path, n, full ? data : e.r.off, e.r.size);
         data += e.r.size;
         count++;
     }
@@ -299,6 +382,26 @@ static int apply(const change *c)
         count++;
     }
     return stream_commit(dir_off, count);
+}
+
+/* Appends the change; copies everything only when that cannot be done. */
+static int apply(const change *c)
+{
+    if (c->add_pending) {
+        int r = write_change(c), was_entry = fsys.start != 0;
+        if (r != PLAT_ENOSPC || !was_entry)
+            return r;
+        spill();
+        return write_change(c);
+    }
+    if (can_append()) {
+        stream_begin(0);
+        int r = write_change(c);
+        if (r != PLAT_ENOSPC)
+            return r;
+    }
+    stream_begin(1);
+    return write_change(c);
 }
 
 /* ---- the record outside the files: magic, length, CRC, bytes ---- */
@@ -360,7 +463,7 @@ int plat_open(const char *path, int mode)
             return r;
         if (fsys.pending)
             return PLAT_EIO;
-        stream_begin();
+        stream_begin(!can_append());
         if (fsys.err != PLAT_OK)
             return fsys.err;
         fsys.pending = fsys.writing = 1;
@@ -403,6 +506,8 @@ int plat_file_write(int h, const void *buf, size_t n)
 {
     if (h != WRITER || !fsys.writing)
         return PLAT_EINVAL;
+    if (fsys.err == PLAT_OK && fsys.start && n > FFS_SLOT - fsys.pos)
+        spill();
     stream_put(buf, n);
     if (fsys.err == PLAT_OK)
         fsys.pending_size += (uint32_t)n;
@@ -460,6 +565,8 @@ int plat_remove(const char *path)
 {
     if (is_pending(path)) {
         fsys.pending = fsys.writing = 0;
+        if (fsys.start) /* what it wrote stays behind the journal */
+            fsys.dirty = !tail_erased();
         return PLAT_OK;
     }
     int type;

@@ -152,7 +152,7 @@ int plat_net_load(void *buf, size_t n); /* PLAT_OK only for a whole record of n 
 const unsigned char *plat_flash(uint32_t off);
 int plat_flash_erase(uint32_t off);                        /* one 4 KB sector; 0: done */
 int plat_flash_program(uint32_t off, const uint8_t *page); /* 256 bytes of erased flash; 0: done */
-uint32_t plat_flash_spare(void); /* the file snapshot not in use: the next save overwrites it */
+uint32_t plat_flash_spare(void); /* the file slot not in use: a later save may overwrite it */
 void plat_restart(void);         /* through stage0 */
 
 #endif

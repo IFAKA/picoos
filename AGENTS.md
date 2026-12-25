@@ -117,10 +117,11 @@ the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `cons
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
 (screen picture: `build/sim/screen.png`).
 
-Pico files: 2 MB of flash at 1 MB, two 1 MB snapshots used in turn (sequence + CRC, header written last), so
-power loss during a change leaves the old files. Limits: 1,048,320 bytes for data + 12 bytes + path per entry; one
-file written at a time; every change rewrites all data (more data = slower saves, more flash wear). Flashing a new
-program keeps the files.
+Pico files: 2 MB of flash at 1 MB, two 1 MB slots (how and why: the top of `flashfs.c`). The slot in use holds a snapshot of all files and a journal behind
+it: a change appends its new data and the whole directory (header page last), so power loss leaves the old or the new files. Only when an entry does not fit,
+or a cut or a given-up file left the tail unerased, all files are copied into the other slot (slow: the whole files). Limits: 1,048,320 bytes for data + 12
+bytes + path per entry; one file written at a time. A picoos from before the journal shows only the last full copy: going back to it is safe at the trial
+(nothing is saved before `y`), but `update` to such an old build later shows old files. Flashing a new program keeps the files.
 The saved Wi-Fi name + password are plain bytes in their own 4 KB sector at 3 MB (no command shows them).
 No heap and no host headers elsewhere, buffers are static, stack frames stay under 1 KB.
 

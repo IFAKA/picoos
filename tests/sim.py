@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Tests of the Pico code on the Mac. Usage: sim.py SIM. Saves build/sim/screen.png."""
 import os, random, re, struct, subprocess, sys, tempfile, zlib
+from concurrent.futures import ThreadPoolExecutor
 
 SIM = os.path.abspath(sys.argv[1])
 SCREEN = "build/sim/screen.png"
 CTRL_S, CTRL_Q = "\x13", "\x11"
 
 
-def run(flash, keys, cut=None, **env):
+def run(flash, keys, cut=None, counts=None, **env):
     """Boots the simulated Pico on this flash and types keys. Returns (status, output, ops, ppm)."""
     with tempfile.TemporaryDirectory() as tmp:
         ppm = os.path.join(tmp, "s.ppm")
@@ -16,7 +17,9 @@ def run(flash, keys, cut=None, **env):
                            env={**os.environ, **env})
         assert p.returncode in (0, 9) and (p.returncode == 9) == bool(cut), (p.returncode, p.stderr[-2000:])
         image = open(ppm, "rb").read() if p.returncode == 0 else b""
-        ops = re.search(rb"ops (\d+)", p.stderr)
+        ops = re.search(rb"ops (\d+) erases (\d+)", p.stderr)
+        if counts is not None:
+            counts.append(int(ops.group(2)))
         return p.returncode, p.stdout.decode("latin1"), ops and int(ops.group(1)), image
 
 
@@ -42,6 +45,259 @@ def png(ppm, path):
 def cells(ppm):
     """The screen as 30 lines of (ink mask, inverse-independent) cells, to compare screens."""
     return ppm.split(b"\n", 3)[3]
+
+
+# The flash layout of flashfs.c, to put a test straight into the state it is about.
+MB, PAGE, SECTOR = 1 << 20, 256, 4096
+
+
+def put(flash, image):
+    assert len(image) == 2 * MB + SECTOR
+    with open(flash, "wb") as f:
+        f.write(image)
+
+
+def blank():
+    return bytearray(b"\xff" * (2 * MB + SECTOR))
+
+
+def directory(files, at):
+    """files: {path: bytes, or None for a directory}, their data from slot offset `at`. (data, directory)"""
+    data = records = b""
+    for path, content in files.items():
+        records += struct.pack("<BBHII", content is None, len(path), 0, at + len(data), len(content or b"")) + path.encode()
+        data += content or b""
+    return data, records
+
+
+def header(magic, seq, body, dir_off, count, seed=0):
+    h = struct.pack("<6I", magic, seq, len(body), dir_off, count, zlib.crc32(body))
+    return h + struct.pack("<I", zlib.crc32(h, seed))
+
+
+def pages(n):
+    return (n + PAGE - 1) // PAGE * PAGE
+
+
+def snapshot(image, slot, files, seq=1):
+    """Puts a snapshot of files into the slot. Returns the state to append journal() to."""
+    data, records = directory(files, PAGE)
+    h = header(0x31534650, seq, data + records, PAGE + len(data), len(files))
+    part = h.ljust(PAGE, b"\xff") + data + records
+    image[slot * MB:slot * MB + len(part)] = part
+    return {"slot": slot, "seq": seq, "crc": zlib.crc32(h[:24]), "end": pages(len(part)), "files": files}
+
+
+def journal(image, state, junk):
+    """An entry that changes no file but takes junk bytes: what a slot looks like after many saves."""
+    at = state["end"]
+    base = state["slot"] * MB
+    old = image[base:base + at]
+    count = len(state["files"])
+    dir_off = struct.unpack("<I", old[12:16])[0]
+    records = bytes(old[dir_off:dir_off + sum(12 + len(p) for p in state["files"])])
+    body = b"j" * junk + records
+    h = header(0x31454650, state["seq"] + 1, body, at + PAGE + junk, count, state["crc"])
+    image[base + at:base + at + PAGE + len(body)] = h.ljust(PAGE, b"\xff") + body
+    state.update(seq=state["seq"] + 1, crc=zlib.crc32(h[:24], state["crc"]), end=pages(at + PAGE + len(body)))
+
+
+def nearly_full(slot, files, room):
+    """A flash whose slot has `room` bytes left behind the journal (whole pages)."""
+    image = blank()
+    state = snapshot(image, slot, files)
+    records = len(directory(files, 0)[1])
+    journal(image, state, MB - room - state["end"] - PAGE - records)
+    assert state["end"] == MB - room
+    return bytes(image)
+
+
+def files_on(flash, paths):
+    """{path: content or None} as one fresh boot shows them (cat() does one)."""
+    rest = run(flash, "".join("cat %s\r" % p for p in paths))[1]
+    got = {}
+    for p in paths:
+        rest = rest.split("\r\x1b[%dC\n" % (7 + len(p)), 1)[1]
+        body, rest = rest.split("\r/$ ", 1)
+        got[p] = None if "no such file" in body else body
+    return got
+
+
+def sweep(flash, start, keys, paths, after="echo after > zz\r"):
+    """Cut the power at every flash operation of keys: the files are the old or the new ones, and
+    the next save works. Returns (old, new, ops)."""
+    put(flash, start)
+    old = files_on(flash, paths)
+    ops = run(flash, keys)[2]
+    new = files_on(flash, paths)
+    assert old != new and ops, (old, new, ops)
+    seen = []
+    for n in range(1, ops + 1):
+        put(flash, start)
+        assert run(flash, keys, cut=n)[0] == 9
+        got = files_on(flash, paths)
+        assert got in (old, new), ("cut", n, got)
+        seen.append(got == new)
+        run(flash, after)
+        assert cat(flash, "zz") == "after\n" and files_on(flash, paths) == got, ("after cut", n)
+    assert not seen[0]
+    return old, new, ops
+
+
+FILES = {"/k": b"keep\n", "/f": b"old " * 700 + b"\n", "/d": None, "/d/x": b"ex\n" * 200, "/d/y": b"why\n"}
+PATHS = ["k", "f", "d/x", "d/y", "e/x", "e/y", "new/n"]
+BIG = b"".join(b"%07d\n" % i for i in range(768))  # 6 KB
+
+
+def started(slot, files=FILES):
+    image = blank()
+    snapshot(image, slot, files)
+    return bytes(image)
+
+
+def used(flash, slot):
+    return open(flash, "rb").read()[slot * MB:][:4] == b"PFS1"
+
+
+def test_journal_save_cheap(flash):
+    image = blank()
+    snapshot(image, 0, {"/note": b"n" * 100, **{"/f%d" % i: b"z" * 10240 for i in range(50)}})
+    put(flash, image)
+    erases = []
+    run(flash, "echo x >> note\r", counts=erases)
+    assert erases[0] < 5 and not used(flash, 1), erases
+    assert cat(flash, "note") == "n" * 100 + "x\n"
+
+
+def cut_both_slots(flash, keys, paths=PATHS):
+    for slot in (0, 1):
+        put(flash, started(slot))
+        run(flash, keys)
+        assert not used(flash, 1 - slot), "copied where an append should do"
+        sweep(flash, started(slot), keys, paths)
+
+
+def test_journal_cut_save(flash):
+    cut_both_slots(flash, "echo new >> f\r")
+
+
+def test_journal_cut_rm(flash):
+    cut_both_slots(flash, "rm d/y\r")
+
+
+def test_journal_cut_mv_dir(flash):
+    cut_both_slots(flash, "mv d e\r")
+
+
+def test_journal_cut_mkdir(flash):
+    """A directory is not something cat shows: the listing is the old or the new one."""
+    for slot in (0, 1):
+        put(flash, started(slot))
+        old = run(flash, "ls\r")[1]
+        ops = run(flash, "mkdir new\r")[2]
+        new = run(flash, "ls\r")[1]
+        assert old != new
+        for n in range(1, ops + 1):
+            put(flash, started(slot))
+            run(flash, "mkdir new\r", cut=n)
+            assert run(flash, "ls\r")[1] in (old, new), ("cut", n)
+            run(flash, "mkdir new\recho n > new/n\r")
+            assert files_on(flash, ["new/n", "d/y"]) == {"new/n": "n\n", "d/y": "why\n"}, ("cut", n)
+
+
+def test_journal_cut_full_copy(flash):
+    """The journal is full: the save copies the files to the other slot."""
+    for slot in (0, 1):
+        sweep(flash, nearly_full(slot, FILES, 8 * PAGE), "echo new >> f\r", PATHS)
+        assert used(flash, 1 - slot)
+
+
+def test_journal_cut_twice(flash):
+    """A cut leaves a dirty tail, and the save after it is cut too."""
+    change = "echo new >> f\r"
+    for slot in (0, 1):
+        put(flash, started(slot))
+        ops = run(flash, change)[2]
+        for n in (2, ops // 2, ops):
+            put(flash, started(slot))
+            run(flash, change, cut=n)
+            # (half of a header page holds the whole header, so the last cut may give the new state)
+            assert cat(flash, "f") in (FILES["/f"].decode(), FILES["/f"].decode() + "new\n")
+            sweep(flash, open(flash, "rb").read(), change, PATHS)
+
+
+def test_journal_cut_new_file_moves(flash):
+    """A file that outgrows the slot while it is written goes on in the other one."""
+    for slot in (0, 1):
+        sweep(flash, nearly_full(slot, {"/big": BIG, "/k": b"keep\n"}, 16 * PAGE), "cp big two\r",
+              ["big", "k", "two"])
+        assert used(flash, 1 - slot) and cat(flash, "two") == BIG.decode()
+
+
+def test_journal_no_room_for_directory(flash):
+    """The new file's data just fits behind the journal, its directory does not."""
+    sweep(flash, nearly_full(0, {"/big": BIG, "/k": b"keep\n"}, PAGE + len(BIG)), "cp big two\r", ["big", "k", "two"])
+    assert used(flash, 1) and cat(flash, "two") == BIG.decode()
+
+
+def test_journal_given_up(flash):
+    """A command that fails leaves what it wrote behind the journal; the next save copes."""
+    put(flash, started(0, {"/big": BIG, "/k": b"keep\n"}))
+    run(flash, "cat big nothing > out\recho next >> k\r")
+    assert files_on(flash, ["big", "k", "out"]) == {"big": BIG.decode(), "k": "keep\nnext\n", "out": None}
+
+
+def test_journal_over_the_end(flash):
+    put(flash, nearly_full(0, {"/k": b"keep\n"}, 20 * SECTOR))
+    want = {"f%d" % i: "line %d\n" % i * 40 for i in range(40)}
+    run(flash, "".join(("echo line %d >> %s\r" % (i, f)) * 40 for i, f in enumerate(want) if i < 4))
+    run(flash, "".join("cp f%d f%d\recho line %d > f%d\r" % (i % 4, i, i, i) for i in range(4, 40)))
+    for i in range(4, 40):
+        want["f%d" % i] = "line %d\n" % i
+    assert used(flash, 1)
+    assert files_on(flash, list(want) + ["k"]) == {**want, "k": "keep\n"}
+
+
+def test_journal_old_life(flash):
+    """An entry an earlier life of the slot left right behind the snapshot is not taken."""
+    def life(k):
+        image = blank()
+        k = k * (SECTOR - PAGE - len(directory({"/k": b""}, 0)[1]) - 1) + "\n"
+        assert snapshot(image, 0, {"/k": k.encode()}, seq=7)["end"] == SECTOR
+        put(flash, image)
+        return k
+    life("a")
+    run(flash, "echo s > s\r")
+    left = open(flash, "rb").read()[SECTOR:2 * SECTOR]
+    k = life("b")
+    image = bytearray(open(flash, "rb").read())
+    image[SECTOR:2 * SECTOR] = left
+    put(flash, image)
+    assert files_on(flash, ["s", "k"]) == {"s": None, "k": k}
+    run(flash, "echo new > n\r")
+    assert files_on(flash, ["n", "k"]) == {"n": "new\n", "k": k}
+
+
+def test_journal_damaged_entry(flash):
+    """An entry whose data did not stay on the flash is not taken."""
+    image = blank()
+    end = snapshot(image, 0, FILES)["end"]
+    put(flash, image)
+    run(flash, "echo new >> f\r")
+    image = bytearray(open(flash, "rb").read())
+    assert image[end + PAGE] == ord("o")
+    image[end + PAGE] = 0
+    put(flash, image)
+    assert cat(flash, "f") == FILES["/f"].decode()
+    run(flash, "echo after > zz\r")
+    assert files_on(flash, ["zz", "k"]) == {"zz": "after\n", "k": "keep\n"}
+
+
+def test_journal_cut_full_rm(flash):
+    """No room left even for a new directory: rm copies the files without the one."""
+    for slot in (0, 1):
+        sweep(flash, nearly_full(slot, FILES, PAGE), "rm d/y\r", PATHS)
+        assert used(flash, 1 - slot)
 
 
 def test_persistence(flash):
@@ -242,7 +498,7 @@ def test_power_loss(flash):
     assert ops >= 10, ops
     new = old + "new\n"
     seen = set()
-    for round_ in range(2):  # both directions: slot 0 -> 1 and 1 -> 0
+    for round_ in range(2):  # from a fresh slot, and again behind one more entry
         if round_:
             with open(flash, "wb") as f:
                 f.write(start)
@@ -265,13 +521,12 @@ def test_power_loss(flash):
 def test_old_layout(flash):
     """Files saved by the 512 KB layout (slots at 2 MB and 2.5 MB) are still there."""
     mb = 1 << 20
-    run(flash, "echo one > f\r")
-    first = open(flash, "rb").read()
-    run(flash, "echo two >> f\r")
-    second = open(flash, "rb").read()
-    one, two = first[:4096], second[mb:mb + 4096]  # seq 1 and seq 2
+    one, two = blank(), blank()
+    snapshot(one, 0, {"/f": b"one\n"}, seq=1)
+    snapshot(two, 0, {"/f": b"one\ntwo\n"}, seq=2)
+    one, two = bytes(one[:4096]), bytes(two[:4096])
     for at_2mb, at_2mb5, want in ((one, two, "one\ntwo\n"), (two, one, "one\ntwo\n"), (one, None, "one\n")):
-        image = bytearray(b"\xff" * len(first))
+        image = blank()
         image[mb:mb + 4096] = at_2mb
         if at_2mb5:
             image[mb * 3 // 2:mb * 3 // 2 + 4096] = at_2mb5
@@ -472,18 +727,24 @@ def test_term_fuzz(flash):
     term(rng.randbytes(40000))
 
 
-failed = 0
-os.makedirs("build/sim", exist_ok=True)
-for name, test in list(globals().items()):
-    if not name.startswith("test_"):
-        continue
+def one(item):
+    name, test = item
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            result = test(os.path.join(tmp, "flash.bin"))
-            if result:
-                print("power loss: cut at each of %d flash operations, twice" % result)
+            return name, test(os.path.join(tmp, "flash.bin")), None
         except Exception as e:
+            return name, None, repr(e)[:1500]
+
+
+failed = 0
+os.makedirs("build/sim", exist_ok=True)
+tests = [(n, t) for n, t in list(globals().items()) if n.startswith("test_")]
+with ThreadPoolExecutor(6) as pool:
+    for name, result, error in pool.map(one, tests):
+        if error:
             failed += 1
-            print("FAIL %s: %s" % (name, repr(e)[:1500]))
+            print("FAIL %s: %s" % (name, error))
+        elif result:
+            print("power loss: cut at each of %d flash operations, twice" % result)
 print("sim FAILED: %d" % failed if failed else "sim OK (screen: %s)" % SCREEN)
 sys.exit(1 if failed else 0)
