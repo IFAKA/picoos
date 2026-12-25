@@ -2436,6 +2436,12 @@ def share_test_unzip_own_zip_into_an_empty_pico(sh, root, out):
     assert status == 200 and b"3 saved, 0 there already, 0 left out" in said, (status, said)
     assert {name: get(root + "/" + name) for name in files(root)} == want and os.path.isdir(root + "/nothing in it")
 
+def share_test_unzip_count_is_a_line_on_the_screen(sh, root, out):
+    with sharing(sh, root) as p:
+        start = len(sh.log)
+        p.ask("PUT", "/.zip", packed({"a": b"1"}))
+        sh.wait(re.compile(rb"1 saved, 0 there already, 0 left out \(a dot in front, or too long\)\r\n"), start)
+
 def share_test_unzip_packed_files(sh, root, out):
     want = {"words.txt": b"to be or not to be " * 9000, "far": far(150000), "empty": b""}
     with sharing(sh, root) as p:

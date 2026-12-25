@@ -17,7 +17,7 @@ enum { HEAD = 2048, CHUNK = 1460, HEAD_MS = 3000, STALL_MS = 10000, IDLE_MS = 10
 
 #define TOP "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">" \
     "<title>Pico</title><style>:root{color-scheme:light dark}body{font:18px sans-serif;margin:16px;" \
-    "word-break:break-all}a,input,textarea,button{display:block;width:100%;box-sizing:border-box;font:inherit;" \
+    "overflow-wrap:anywhere}a,input,textarea,button{display:block;width:100%;box-sizing:border-box;font:inherit;" \
     "padding:14px;margin:8px 0}a{border:1px solid #888;border-radius:8px;text-decoration:none}</style>"
 static const char login_page[] =
     "<form method=post action=/><p>Code on the Pico's screen<input name=c inputmode=numeric maxlength=6 required "
@@ -26,7 +26,7 @@ static const char send_page[] =
     "<a href=/.zip>All files as one zip</a><p>Send files<input type=file multiple onchange=up(this.files)>"
     "<p>Unpack a zip<input type=file accept=.zip onchange=\"up(this.files,'/.zip')\"><textarea id=t rows=3 placeholder=\"Text for the "
     "Pico\"></textarea><button onclick=say()>Send text</button><p id=m></p><script>"
-    "async function put(u,b){try{let r=await fetch(u,{method:'PUT',body:b});return r.ok?'':await r.text()}"
+    "async function put(u,b){try{let r=await fetch(u,{method:'PUT',body:b});return r.ok&&u!='/.zip'?'':await r.text()}"
     "catch(e){return u+': failed '}}"
     "async function up(l,z){let e='';for(let f of l){m.textContent='Sending '+f.name;"
     "e+=!z&&f.size>1048320?f.name+': too big (1 MB at most) ':await put(z||encodeURIComponent(f.name),f)}"
@@ -755,10 +755,12 @@ static void unzip(void)
             saved += u->writing;
     }
     line("got ", "a zip,", length, why);
-    snprintf(text, sizeof text, "%d saved, %d there already, %d left out (a dot in front, or too long)%s%s%s%s\n",
+    snprintf(text, sizeof text, "%d saved, %d there already, %d left out (a dot in front, or too long)%s%s%s%s",
              saved, there, dropped, why ? ". Stopped at " : "", !why ? "" : s->io[0] ? s->io : "the start",
              why ? ": " : "", why ? why : "");
     term_text(text);
+    term_puts("\n");
+    term_flush();
     reply(why ? "500 Failed" : "200 OK", text);
 }
 
