@@ -13,10 +13,13 @@
 
 #define CONNECT_MS 15000
 #define CALL_MS 2000                  /* headphones that called and set nothing up: we do */
+#define CALLS 3                       /* headphones that were just let go often miss the first call */
+#define AGAIN_MS 1000
 #define PACKET (1 + 5 * SBC_FRAME_MAX) /* fits the usual 672 byte MTU */
 
 static struct {
     int added, state, want;
+    int calls, urgent;
     int asked_stream, open, streaming, asked_start, asked_send;
     uint16_t cid;                  /* 0: no signalling link */
     uint8_t seid;
@@ -36,6 +39,9 @@ static const uint8_t capabilities[] = {
     2, SBC_BITPOOL
 };
 
+/* Broadcom's own command (handle, 0xFF high or 0 normal). Without it Wi-Fi held the sound back 50-200 ms every second. */
+static const hci_cmd_t acl_priority = { 0xFC57, "H1" };
+
 static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
 
 static void lost(const char *why, int status)
@@ -45,7 +51,7 @@ static void lost(const char *why, int status)
         a2dp_source_disconnect(snd.cid); /* so that the next sound_start() can call again */
     snd.state = SOUND_GONE;
     snd.cid = 0;
-    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = 0;
+    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = snd.urgent = 0;
     ring_rest();
 }
 
@@ -98,8 +104,9 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         status = a2dp_subevent_signaling_connection_established_get_status(e);
         a2dp_subevent_signaling_connection_established_get_bd_addr(e, who);
         if (status != ERROR_CODE_SUCCESS) {
+            printf("sound: no answer (0x%02x)\n", status); /* "no stream" follows */
             if (snd.state == SOUND_LOOKING)
-                lost("no answer", status);
+                snd.cid = 0;
         } else if (bd_addr_cmp(who, snd.addr) || !snd.mem) {
             a2dp_source_disconnect(a2dp_subevent_signaling_connection_established_get_a2dp_cid(e)); /* not ours */
         } else {
@@ -117,7 +124,10 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
     case A2DP_SUBEVENT_STREAM_ESTABLISHED:
         status = a2dp_subevent_stream_established_get_status(e);
         if (status != ERROR_CODE_SUCCESS) {
-            lost("no stream", status);
+            if (snd.state == SOUND_LOOKING && !snd.cid && snd.calls < CALLS)
+                snd.asked_stream = 0, snd.since = now_ms(); /* step() calls again */
+            else
+                lost("no stream", status);
             break;
         }
         snd.seid = a2dp_subevent_stream_established_get_local_seid(e);
@@ -178,12 +188,13 @@ static void add_service(void)
     snd.added = 1;
 }
 
-/* Calls the headphones, once: when they are off, only sound_start() tries again. */
+/* Calls the headphones, CALLS times at most: then only sound_start() tries again. */
 static void call(void)
 {
     if (snd.asked_stream || hci_get_state() != HCI_STATE_WORKING)
         return;
     snd.asked_stream = 1;
+    snd.calls++;
     snd.since = now_ms();
     uint16_t cid = 0;
     uint8_t status = a2dp_source_establish_stream(snd.addr, &cid);
@@ -196,7 +207,7 @@ static void call(void)
 static void step(void)
 {
     if (snd.state == SOUND_LOOKING) {
-        if (!snd.cid)
+        if (!snd.cid && (!snd.calls || now_ms() - snd.since >= AGAIN_MS))
             call();
         else if (!snd.asked_stream && now_ms() - snd.since >= CALL_MS)
             call(); /* they called us and then waited */
@@ -204,6 +215,9 @@ static void step(void)
             lost("too long", 0);
         }
     }
+    hci_connection_t *link = snd.open && !snd.urgent ? hci_connection_for_bd_addr_and_type(snd.addr, BD_ADDR_TYPE_ACL) : NULL;
+    if (link && hci_can_send_command_packet_now())
+        snd.urgent = hci_send_cmd(&acl_priority, link->con_handle, 0xFF) == ERROR_CODE_SUCCESS;
     follow();
     ask();
 }
@@ -236,7 +250,7 @@ void sound_start(void *mem, int size)
     if (!snd.added)
         add_service();
     snd.state = SOUND_LOOKING;
-    snd.asked_stream = 0;
+    snd.asked_stream = snd.calls = 0;
     snd.since = now_ms();
     printf("sound: calling %s\n", snd.name);
     step();
@@ -279,7 +293,7 @@ void sound_stop(void)
         }
     }
     snd.cid = 0;
-    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = snd.want = 0;
+    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = snd.urgent = snd.want = 0;
     snd.state = SOUND_NONE;
     snd.mem = NULL;
 }

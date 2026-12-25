@@ -74,12 +74,12 @@ static void test(const char *name)
         }
         int want = (int)(t * 0.0441 / 128);
         assert(frames <= want && frames >= want - 5);
-    } else if (!strcmp(name, "stall")) { /* half a second without a poll: 100 ms is caught up, not more */
+    } else if (!strcmp(name, "stall")) { /* the radio held the sound back 250 ms: all of it goes out late, nothing is left out */
         fill(100);
         play(0, 0, 1);
-        int frames = play(500000, 500000, 1);
-        assert(frames >= 30 && frames <= 4410 / 128);
-        assert(play(501000, 501000, 1) == 0);
+        int frames = play(250000, 250000, 1);
+        assert(frames >= 80 && frames <= 11025 / 128);
+        assert(play(251000, 251000, 1) == 0);
     } else if (!strcmp(name, "late_data")) { /* the network was late: what comes is not sent all at once */
         ring_init(&mem, sizeof mem);
         play(0, 1000000, 10000);

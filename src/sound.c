@@ -8,7 +8,8 @@
 
 #define RATE 441             /* samples per 10 ms */
 #define UNIT 10000           /* `owed` counts samples in these parts, so no microsecond is lost */
-#define LATE_US 100000u      /* after a gap, at most this much is sent in a hurry */
+#define LATE_US 400000u      /* what the radio held back is sent late, not left out: the headphones' buffer would never fill again */
+#define DRY_US 100000u       /* when nothing waited: no flood when data comes */
 #define PER_PACKET 15        /* the count in a packet has 4 bits */
 
 static struct {
@@ -129,8 +130,9 @@ int ring_due(uint32_t now_us, int max)
     if (gone > LATE_US)
         gone = LATE_US;
     ring.owed += gone * RATE;
-    if (ring.owed > LATE_US * RATE) /* also when nothing waited: no flood when data comes */
-        ring.owed = LATE_US * RATE;
+    uint32_t most = atomic_load(&ring.head) == atomic_load(&ring.tail) ? DRY_US : LATE_US;
+    if (ring.owed > most * RATE)
+        ring.owed = most * RATE;
     return packet(max);
 }
 
