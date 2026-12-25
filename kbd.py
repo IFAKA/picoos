@@ -358,7 +358,6 @@ class Sound:
 class Video:
     """The Pico plays a video by itself: this Mac, when it listens, only plays the sound."""
     SND = re.compile(rb"\x1b\]7777;(snd|alt);([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
-    FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
     KEEP = b"\x1b]7777;keep\x07"  # Tab: the Pico goes to its list, the music plays on
@@ -393,9 +392,6 @@ class Video:
         while found := self.VOLUME.search(self.seen):
             self.seen = self.seen[:found.start()] + self.seen[found.end():]
             self.sound.louder(5 if found[1] == b"+" else -5)
-        while found := self.FIND.search(self.seen):
-            self.seen = self.seen[found.end():]
-            write_all(port, self.search(found[2].decode(errors="replace"), int(found[1])))
         if self.KEEP in self.seen:
             self.seen = self.seen.split(self.KEEP)[-1]
             self.sound.kept = True
@@ -430,30 +426,6 @@ class Video:
         self.run = subprocess.Popen(
             ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "139/ba[ext=m4a][abr<80]/140/ba", "-j", "--", link],
             stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.PIPE, start_new_session=True)
-
-    @staticmethod
-    def search(words, page=0):
-        """Up to 8 lines `title TAB link`, then an empty line: what the Pico shows for `yt WORDS`."""
-        try:
-            out = subprocess.run(
-                ["uvx", "yt-dlp[default]@latest", "-q", "--no-warnings", "-4", "--flat-playlist", "--print",
-                 "%(duration)s\t%(title).48s\t%(channel).24s\t%(id)s", "--", "ytsearch%d:%s" % (8 * page + 8, words)],
-                stdin=subprocess.DEVNULL, capture_output=True, timeout=25).stdout.decode(errors="replace").encode("ascii", "ignore").decode()  # the screen has no emoji
-        except (OSError, subprocess.TimeoutExpired):
-            out = ""
-        lines = []
-        for line in out.splitlines()[8 * page:]:
-            parts = line.split("\t")
-            if len(parts) < 4 or not re.fullmatch(r"[A-Za-z0-9_\-]{11}", parts[-1]):
-                continue
-            try:
-                t = int(float(parts[0]))
-                length = "%d:%02d:%02d" % (t // 3600, t // 60 % 60, t % 60) if t >= 3600 else "%d:%02d" % (t // 60, t % 60)
-            except ValueError:
-                continue  # no length: a live stream, which the player cannot play yet
-            title, channel = " ".join(parts[1:-2]).strip()[:40], parts[-2].strip()
-            lines.append("%8s %s\x1f%s\thttps://www.youtube.com/watch?v=%s\n" % (length, title, channel, parts[-1]))
-        return ("".join(lines) + "\n").encode()
 
     def go(self, port):
         """The picture waits for the sound: start it once that is ready, or will not come."""
