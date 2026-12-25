@@ -25,7 +25,10 @@ static struct {
     uint32_t since;
     void *mem;
 } snd;
-static uint8_t packet[PACKET], codec[4], record[150];
+static uint8_t codec[4];
+static struct out {
+    uint8_t packet[PACKET], record[150];
+} *out; /* the end of the memory sound_start() was given */
 
 static const uint8_t capabilities[] = {
     AVDTP_SBC_44100 << 4 | AVDTP_SBC_JOINT_STEREO,
@@ -76,9 +79,9 @@ static void send(void)
     snd.asked_send = 0;
     if (!snd.streaming || !snd.want)
         return;
-    int n = ring_packet(packet, payload(), &stamp);
+    int n = ring_packet(out->packet, payload(), &stamp);
     if (n)
-        a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, packet, (uint16_t)n);
+        a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, out->packet, (uint16_t)n);
     ask(); /* more is due after a gap */
 }
 
@@ -167,8 +170,8 @@ static void add_service(void)
     if (end)
         snd.seid = avdtp_local_seid(end);
     sdp_init();
-    a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
-    sdp_register_service(record);
+    a2dp_source_create_sdp_record(out->record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
+    sdp_register_service(out->record);
     gap_set_class_of_device(0x20041C); /* audio source: some headphones look before they call */
     gap_set_page_timeout(0x2000);      /* 5 s: one radio, Wi-Fi waits while we call */
     gap_set_allow_role_switch(false);  /* we lead both links, keyboard and sound */
@@ -208,7 +211,8 @@ static void step(void)
 void sound_start(void *mem, int size)
 {
     if (mem != snd.mem) { /* a second try keeps what waits */
-        ring_init(mem, size);
+        out = (struct out *)((uint8_t *)mem + size) - 1;
+        ring_init(mem, size - (int)sizeof *out);
         snd.mem = mem;
     }
     if (snd.state == SOUND_LOOKING || snd.state == SOUND_READY)

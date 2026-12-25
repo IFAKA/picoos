@@ -3,7 +3,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#include "sbc_encoder.h"
 #include "sbcring.h"
 #include "sound.h"
 
@@ -13,14 +12,13 @@
 #define PER_PACKET 15        /* the count in a packet has 4 bits */
 
 static struct {
+    struct ring_work *work;
     uint8_t *slot;           /* one frame each */
     uint32_t slots;
     atomic_uint head, tail;  /* frames ever written and taken */
     atomic_int bitpool, gain; /* core 0 sets them, core 1 reads */
     /* core 1 */
     int staged;              /* samples per channel waiting for a whole frame */
-    int16_t stage[SBC_SAMPLES * 2];
-    SBC_ENC_PARAMS enc;
     /* core 0 */
     uint32_t last, owed, played, stamp;
     int running;
@@ -28,18 +26,20 @@ static struct {
 
 void ring_init(void *mem, int size)
 {
-    ring.slot = mem;
-    ring.slots = (uint32_t)(size / SBC_FRAME_MAX);
+    ring.work = mem;
+    ring.slot = (uint8_t *)(ring.work + 1);
+    ring.slots = ((uint32_t)size - sizeof *ring.work) / SBC_FRAME_MAX;
     atomic_store(&ring.head, 0);
     atomic_store(&ring.tail, 0);
     atomic_store(&ring.bitpool, SBC_BITPOOL);
-    ring.enc.s16SamplingFreq = SBC_sf44100;
-    ring.enc.s16ChannelMode = SBC_JOINT_STEREO;
-    ring.enc.s16NumOfSubBands = 8;
-    ring.enc.s16NumOfBlocks = 16;
-    ring.enc.s16AllocationMethod = SBC_LOUDNESS;
-    ring.enc.s16BitPool = SBC_BITPOOL;
-    SBC_Encoder_Init(&ring.enc);
+    SBC_ENC_PARAMS *enc = &ring.work->enc;
+    enc->s16SamplingFreq = SBC_sf44100;
+    enc->s16ChannelMode = SBC_JOINT_STEREO;
+    enc->s16NumOfSubBands = 8;
+    enc->s16NumOfBlocks = 16;
+    enc->s16AllocationMethod = SBC_LOUDNESS;
+    enc->s16BitPool = SBC_BITPOOL;
+    SBC_Encoder_Init(enc);
     ring.stamp = 0;
     sound_drop();
 }
@@ -79,21 +79,22 @@ void sound_write(const int16_t *lr, int n)
 {
     uint32_t head = atomic_load_explicit(&ring.head, memory_order_relaxed);
     int gain = 10000 - atomic_load(&ring.gain);
+    struct ring_work *work = ring.work;
     while (n > 0) {
         int take = SBC_SAMPLES - ring.staged;
         if (take > n)
             take = n;
         for (int i = 0; i < take * 2; i++)
-            ring.stage[ring.staged * 2 + i] = (int16_t)(lr[i] * gain / 10000);
+            work->stage[ring.staged * 2 + i] = (int16_t)(lr[i] * gain / 10000);
         ring.staged += take;
         lr += take * 2;
         n -= take;
         if (ring.staged < SBC_SAMPLES)
             break;
-        ring.enc.s16BitPool = (int16_t)atomic_load(&ring.bitpool);
-        ring.enc.ps16PcmBuffer = ring.stage;
-        ring.enc.pu8Packet = ring.slot + head % ring.slots * SBC_FRAME_MAX;
-        SBC_Encoder(&ring.enc);
+        work->enc.s16BitPool = (int16_t)atomic_load(&ring.bitpool);
+        work->enc.ps16PcmBuffer = work->stage;
+        work->enc.pu8Packet = ring.slot + head % ring.slots * SBC_FRAME_MAX;
+        SBC_Encoder(&work->enc);
         ring.staged = 0;
         atomic_store_explicit(&ring.head, ++head, memory_order_release);
     }

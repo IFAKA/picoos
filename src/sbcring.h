@@ -4,9 +4,17 @@
 #define PICOOS_SBCRING_H
 #include <stdint.h>
 
+#include "sbc_encoder.h"
+
 #define SBC_BITPOOL 53      /* the most we ask for */
 #define SBC_SAMPLES 128     /* per channel in one frame */
 #define SBC_FRAME_MAX 119   /* bytes: joint stereo, 16 blocks, 8 subbands, bitpool 53 */
+
+/* What core 1 works with. ring_init() puts it at the front of `mem` (aligned for it), the frames that wait behind it. */
+struct ring_work {
+    int16_t stage[SBC_SAMPLES * 2];
+    SBC_ENC_PARAMS enc;
+};
 
 void ring_init(void *mem, int size);
 void ring_bitpool(int bitpool);              /* what the other side takes; used from the next frame on */

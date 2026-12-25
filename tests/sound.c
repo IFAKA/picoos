@@ -8,13 +8,17 @@
 #include "sound.h"
 
 #define MTU 660 /* 5 frames of 119 and the count */
-static uint8_t mem[100 * SBC_FRAME_MAX], out[2048];
+static struct {
+    struct ring_work work;
+    uint8_t frames[100][SBC_FRAME_MAX];
+} mem;
+static uint8_t out[2048];
 static int16_t pcm[2 * 128 * 100];
 static uint32_t stamp;
 
 static void fill(int frames)
 {
-    ring_init(mem, sizeof mem);
+    ring_init(&mem, sizeof mem);
     sound_volume(100);
     for (int i = 0; i < 2 * 128 * frames; i++)
         pcm[i] = (int16_t)(i * 37);
@@ -34,12 +38,12 @@ static int play(uint32_t from, uint32_t to, uint32_t step)
 static void test(const char *name)
 {
     if (!strcmp(name, "room")) {
-        ring_init(mem, sizeof mem);
+        ring_init(&mem, sizeof mem);
         assert(sound_room() == 100 * 128);
         sound_write(pcm, 100 * 128);
         assert(sound_room() == 0);
     } else if (!strcmp(name, "odd_sizes")) { /* pieces that are not whole frames add up */
-        ring_init(mem, sizeof mem);
+        ring_init(&mem, sizeof mem);
         for (int i = 0; i < 64; i++)
             sound_write(pcm, 100);
         assert(sound_room() == (100 - 50) * 128);
@@ -77,7 +81,7 @@ static void test(const char *name)
         assert(frames >= 30 && frames <= 4410 / 128);
         assert(play(501000, 501000, 1) == 0);
     } else if (!strcmp(name, "late_data")) { /* the network was late: what comes is not sent all at once */
-        ring_init(mem, sizeof mem);
+        ring_init(&mem, sizeof mem);
         play(0, 1000000, 10000);
         sound_write(pcm, 100 * 128);
         assert(play(1010000, 1010000, 1) <= 4410 / 128 + 1);
@@ -109,7 +113,7 @@ static void test(const char *name)
         assert(sound_room() == 0);
         assert(play(100000, 1000000, 10000) == 100 && out[1] == 0x9C);
     } else if (!strcmp(name, "bitpool")) { /* the other side takes less */
-        ring_init(mem, sizeof mem);
+        ring_init(&mem, sizeof mem);
         ring_bitpool(35);
         sound_write(pcm, 10 * 128);
         ring_due(0, MTU);
@@ -126,7 +130,7 @@ int main(int argc, char **argv)
     if (argc >= 4 && !strcmp(argv[1], "sbc")) { /* a PCM file through sound_write, the frames to another */
         FILE *in = fopen(argv[2], "rb"), *to = fopen(argv[3], "wb");
         assert(in && to);
-        ring_init(mem, sizeof mem);
+        ring_init(&mem, sizeof mem);
         sound_volume(argc > 4 ? atoi(argv[4]) : 100);
         size_t n;
         uint32_t t = 0;
