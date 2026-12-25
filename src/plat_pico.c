@@ -819,9 +819,11 @@ void plat_queue_clear(void)
         flash_safe_execute(run_flash_op, &gone, 1000);
 }
 
+/* what plat_search and plat_video leave for the player; never both at once: each ends in a restart or an error */
+static uint8_t note[FFS_SECTOR];
+
 void plat_search(const char *query)
 {
-    static uint8_t note[FFS_SECTOR];
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
     if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96)
         return;
@@ -839,12 +841,11 @@ void plat_search(const char *query)
 
 int plat_video(const char *url)
 {
-    static uint8_t note[FFS_SECTOR]; /* "URL1", address, zeros */
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
     if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
         return PLAT_ENOENT;
     memset(note, 0, sizeof note);
-    memcpy(note, "URL1", 4);
+    memcpy(note, "URL1", 4); /* then the address and zeros */
     if (!ytlink(url, (char *)note + 4, sizeof note - 5)) /* the player asks YouTube for the address itself */
         return PLAT_EINVAL;
     stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */
