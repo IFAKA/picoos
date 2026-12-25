@@ -134,8 +134,11 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         follow();
         break;
     case A2DP_SUBEVENT_COMMAND_REJECTED:
-        snd.asked_start = 0; /* asked again at the next poll */
-        printf("sound: command refused\n");
+        /* after a refusal BTstack never again says that a stream started: only a new connection does */
+        if (snd.open)
+            lost("refused", 0);
+        else
+            printf("sound: command refused\n");
         break;
     case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
         send();
