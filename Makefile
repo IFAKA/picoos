@@ -115,17 +115,18 @@ hello:
 	$(PICO_TC)/arm-none-eabi-size build/hello.elf
 
 # build/update/*.bin: what `update` on the Pico fetches
-update-files: pico
+update-files: browser
 	python3 pico/update_files.py build/update build/pico/picoos.elf $(YT)/build/ytplay.elf $(BROWSER)/build/pico/browser.elf
 
 # one file with everything, for people who do not build: build/picoos.uf2
 BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))
-release: pico
-	mkdir -p $(BROWSER)/build
-	$(MAKE) -C $(BROWSER) pico PICO_TC=$(PICO_TC) OS=$(CURDIR)
+# for both, or `update` could get an old browser; the Action has none
+browser: pico
+	if [ -d "$(BROWSER)" ]; then mkdir -p $(BROWSER)/build && $(MAKE) -C $(BROWSER) pico PICO_TC=$(PICO_TC) OS=$(CURDIR); fi
+release: browser
 	python3 pico/release.py build/picoos.uf2 build/pico/stage0.uf2 build/pico/picoos.uf2 $(YT)/build/ytplay.uf2 $(BROWSER)/build/pico/browser.uf2
 
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check $(CHECKS) clean pico hello release
+.PHONY: all run check $(CHECKS) clean pico hello release browser update-files
