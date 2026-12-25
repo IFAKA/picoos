@@ -11,7 +11,7 @@ HDR = src/os.h src/swap.h src/update.h src/plat.h src/keys.h src/glyphs.h $(NL)/
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
-PICO_MBEDTLS_PATH ?= $(HOME)/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo
+PICO_MBEDTLS_PATH ?= $(HOME)/toolchains/mbedtls-3.6.8
 MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util \
        ssl_tls ssl_client ssl_msg ssl_ciphersuites ssl_tls12_client ssl_debug_helpers_generated x509 x509_crt pk pk_wrap pk_ecc pkparse oid rsa rsa_alt_helpers ecdh md sha1 sha512 cipher cipher_wrap gcm
 MBEDLIB = build/mbed/libmbed.a
@@ -19,7 +19,7 @@ CPPFLAGS += -Isrc -I$(NL)/src -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FI
 
 all: picoos-mac
 
-$(MBEDLIB): src/ssh_mbedtls.h
+$(MBEDLIB): src/ssh_mbedtls.h Makefile
 	@mkdir -p build/mbed
 	for f in $(MBED); do $(CC) -O2 $(CPPFLAGS) -c -o build/mbed/$$f.o $(PICO_MBEDTLS_PATH)/library/$$f.c || exit 1; done
 	ar rcs $@ build/mbed/*.o

@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 bin=${PICO_TOOLCHAIN_PATH:-$HOME/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin}
-tls=${PICO_MBEDTLS_PATH:-$HOME/.espressif/esp-idf/components/openthread/openthread/third_party/mbedtls/repo}
+tls=${PICO_MBEDTLS_PATH:-$HOME/toolchains/mbedtls-3.6.8}
 out=${OUT:-build/armbench}
 hot=${HOT:-pico/hot.txt}
 mkdir -p "$out"
