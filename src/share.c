@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "http.h"
+#include "inflate.h"
 #include "os.h"
 #include "swap.h"
 
@@ -22,12 +23,13 @@ static const char login_page[] =
     "<form method=post action=/><p>Code on the Pico's screen<input name=c inputmode=numeric maxlength=6 required "
     "pattern=[0-9]{6} autofocus><button>Open</button></form>";
 static const char send_page[] =
-    "<a href=/.zip>All files as one zip</a><p>Send files<input type=file multiple onchange=up(this.files)><textarea id=t rows=3 placeholder=\"Text for the "
+    "<a href=/.zip>All files as one zip</a><p>Send files<input type=file multiple onchange=up(this.files)>"
+    "<p>Unpack a zip<input type=file accept=.zip onchange=\"up(this.files,'/.zip')\"><textarea id=t rows=3 placeholder=\"Text for the "
     "Pico\"></textarea><button onclick=say()>Send text</button><p id=m></p><script>"
     "async function put(u,b){try{let r=await fetch(u,{method:'PUT',body:b});return r.ok?'':await r.text()}"
     "catch(e){return u+': failed '}}"
-    "async function up(l){let e='';for(let f of l){m.textContent='Sending '+f.name;"
-    "e+=f.size>1048320?f.name+': too big (1 MB at most) ':await put(encodeURIComponent(f.name),f)}"
+    "async function up(l,z){let e='';for(let f of l){m.textContent='Sending '+f.name;"
+    "e+=!z&&f.size>1048320?f.name+': too big (1 MB at most) ':await put(z||encodeURIComponent(f.name),f)}"
     "if(e)m.textContent=e;else location.reload()}"
     "async function say(){m.textContent=await put('/shared.txt',t.value+'\\n')||'Sent'}</script>";
 
@@ -598,6 +600,168 @@ static void upload(char *rel, long length)
     say(why ? why : "saved");
 }
 
+/* The way back: the files of a zip are written while it arrives. Nothing of it is kept but the 32 KB that a packed
+ * file may look back into. */
+struct unzip {
+    struct inflate z;
+    size_t at, got;     /* s->in: what is taken of it, and what it holds */
+    int cut, writing;   /* writing: this file is saved; else only read, for it is there already */
+    uint32_t crc;       /* of what came out of this file so far */
+    unsigned char out[32768];
+};
+_Static_assert(LENT_MAIL + sizeof(struct unzip) <= PLAT_LENT, "unpacking must fit in the lent RAM");
+
+static int pull(void *arg) /* the next byte of the zip, -1 = there are no more */
+{
+    struct unzip *u = arg;
+    if (u->at == u->got && !u->cut) {
+        long got = s->todo ? body_read(s->in, CHUNK) : -1;
+        u->cut = got <= 0;
+        u->got = u->cut ? 0 : (size_t)got;
+        u->at = 0;
+    }
+    return u->cut ? -1 : (unsigned char)s->in[u->at++];
+}
+
+static uint32_t number(struct unzip *u, int n) /* the lowest byte first */
+{
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) {
+        int c = pull(u);
+        v |= (uint32_t)(c < 0 ? 0 : c) << 8 * i;
+    }
+    return v;
+}
+
+static int take(void *arg, size_t n) /* the next n bytes of the file stand in out */
+{
+    struct unzip *u = arg;
+    u->crc = swap_crc32(u->crc, u->out, n);
+    if (u->writing)
+        fs_put(&s->file, u->out, n);
+    return !u->writing || s->file.err == PLAT_OK;
+}
+
+static int as_it_is(struct unzip *u, uint32_t left) /* a file that is not packed */
+{
+    int ok = 1;
+    while (left && ok && !u->cut) {
+        size_t n = 0;
+        for (int c; n < sizeof u->out && left && (c = pull(u)) >= 0; left--)
+            u->out[n++] = (unsigned char)c;
+        ok = take(u, n);
+    }
+    return ok;
+}
+
+/* Reads a name of n bytes into s->io and s->path. 0 = it is left out: too long, or a part of it starts with a dot,
+ * which is private or leads out of the directory */
+static int name_of(struct unzip *u, uint32_t n)
+{
+    size_t at = 1;
+    int ok = n && n < OS_PATH_MAX - 1;
+    s->io[0] = '/';
+    for (; n && !u->cut; n--) {
+        int c = pull(u);
+        ok &= c >= 32 && c != 127 && !(s->io[at - 1] == '/' && (c == '/' || c == '.'));
+        if (ok)
+            s->io[at++] = (char)c;
+    }
+    s->io[at] = '\0';
+    return place(s->io) && ok && fs_name_ok(s->path);
+}
+
+static int directories(int all) /* makes the ones on the way to s->path, with all also the last one */
+{
+    int err = PLAT_OK;
+    for (char *p = s->path; p && (err == PLAT_OK || err == PLAT_EEXIST);) {
+        p = strchr(p + 1, '/');
+        if (p)
+            *p = '\0';
+        if (p || all)
+            err = plat_mkdir(s->path);
+        if (p)
+            *p = '/';
+    }
+    return err == PLAT_EEXIST ? PLAT_OK : err;
+}
+
+static void unzip(void)
+{
+    struct unzip *u = (struct unzip *)((char *)plat_lent() + LENT_MAIL);
+    const char *why = NULL;
+    char text[OS_PATH_MAX + 160];
+    int saved = 0, there = 0, dropped = 0;
+    long length = s->todo;
+    u->z.out = u->out;
+    u->z.size = sizeof u->out;
+    u->z.next = pull;
+    u->z.full = take;
+    u->z.arg = u;
+    u->at = u->got = 0;
+    u->cut = 0;
+    s->io[0] = '\0';
+    while (!why) {
+        plat_info info;
+        uint32_t sign = number(u, 4);
+        if (sign == 0x02014b50 || sign == 0x06054b50) /* the list at the end: all files came before it */
+            break;
+        if (sign != 0x04034b50) {
+            why = u->cut ? "cut off" : "this is not a zip";
+            break;
+        }
+        number(u, 2);
+        uint32_t flags = number(u, 2), how = number(u, 2);
+        number(u, 4);
+        uint32_t crc = number(u, 4), left = number(u, 4);
+        number(u, 4);
+        uint32_t name = number(u, 2), extra = number(u, 2);
+        int ok = name_of(u, name), dir = s->io[strlen(s->io) - 1] == '/', err = ok ? directories(dir) : PLAT_OK;
+        for (; extra && !u->cut; extra--)
+            pull(u);
+        u->writing = 0;
+        u->crc = 0;
+        dropped += !ok;
+        if (ok && !dir && err == PLAT_OK && plat_stat(s->path, &info) == PLAT_OK) {
+            there++;
+        } else if (ok && !dir && err == PLAT_OK) {
+            err = fs_begin(&s->file, s->path);
+            u->writing = err == PLAT_OK;
+        }
+        if (err != PLAT_OK)
+            why = fs_error(err);
+        else if ((flags & 1) || (how && how != 8))
+            why = "packed in a way the Pico does not know";
+        else
+            ok = how ? inflate(&u->z) : as_it_is(u, left);
+        if (!why && (flags & 8)) { /* its checksum and two sizes come behind it, mostly after a mark */
+            crc = number(u, 4);
+            if (crc == 0x08074b50)
+                crc = number(u, 4);
+            number(u, 4);
+            number(u, 4);
+        }
+        if (!why && u->writing && s->file.err != PLAT_OK)
+            why = fs_error(s->file.err);
+        else if (!why && u->cut)
+            why = "cut off";
+        else if (!why && (!ok || u->crc != crc))
+            why = "damaged";
+        if (u->writing && why)
+            fs_abort(&s->file);
+        else if (u->writing && (err = fs_commit(&s->file)) != PLAT_OK)
+            why = fs_error(err);
+        else
+            saved += u->writing;
+    }
+    line("got ", "a zip,", length, why);
+    snprintf(text, sizeof text, "%d saved, %d there already, %d left out (a dot in front, or too long)%s%s%s%s\n",
+             saved, there, dropped, why ? ". Stopped at " : "", !why ? "" : s->io[0] ? s->io : "the start",
+             why ? ": " : "", why ? why : "");
+    term_text(text);
+    reply(why ? "500 Failed" : "200 OK", text);
+}
+
 static void serve(void)
 {
     struct request r;
@@ -625,8 +789,8 @@ static void serve(void)
         say(login_page);
     } else if (!get && strcmp(r.method, "PUT")) {
         reply("405 Method Not Allowed", "no");
-    } else if (get && !strcmp(r.target, "/.zip") && !s->only[0]) {
-        zip();
+    } else if (!strcmp(r.target, "/.zip") && !s->only[0]) {
+        get ? zip() : unzip();
     } else if (!clean(r.target)) {
         reply("404 Not Found", "not found (names with a dot are private)");
     } else if (get) {

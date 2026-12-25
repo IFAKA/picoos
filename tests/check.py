@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import base64, concurrent.futures, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, io, json, multiprocessing, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time, zipfile
+import base64, concurrent.futures, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, io, json, multiprocessing, os, pty, random, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time, zipfile, zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico"))
@@ -2405,6 +2405,132 @@ def share_test_zip_too_many_files(sh, root, out):
         assert status == 500 and b"too many files" in body
         assert p.ask("GET", "/")[0] == 200
 
+
+def packed(files, how=zipfile.ZIP_DEFLATED, to=None):
+    """A zip as a phone or a computer makes it."""
+    to = to or io.BytesIO()
+    with zipfile.ZipFile(to, "w", how) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return to.getvalue()
+
+
+def far(n):
+    """n bytes that packed say: the same as 32506 bytes before, as far as zlib looks back."""
+    return (random.Random(7).randbytes(32506) * (n // 32506 + 1))[:n]
+
+
+def share_test_unzip_own_zip_into_an_empty_pico(sh, root, out):
+    want = {"trips/june/ñandú 1.txt": b"gate 4", "photo.jpg": BLOB, "empty": b""}
+    os.makedirs(root + "/trips/june")
+    os.mkdir(root + "/nothing in it")
+    for name, data in want.items():
+        put(root + "/" + name, data)
+    with sharing(sh, root) as p:
+        body = p.ask("GET", "/.zip")[2]
+        for name in os.listdir(root):
+            shutil.rmtree(root + "/" + name) if os.path.isdir(root + "/" + name) else os.remove(root + "/" + name)
+        start = len(sh.log)
+        status, _, said = p.ask("PUT", "/.zip", body)
+        sh.wait(re.compile(rb"got a zip, %d bytes: done" % len(body)), start)
+    assert status == 200 and b"3 saved, 0 there already, 0 left out" in said, (status, said)
+    assert {name: get(root + "/" + name) for name in files(root)} == want and os.path.isdir(root + "/nothing in it")
+
+def share_test_unzip_packed_files(sh, root, out):
+    want = {"words.txt": b"to be or not to be " * 9000, "far": far(150000), "empty": b""}
+    with sharing(sh, root) as p:
+        status, _, said = p.ask("PUT", "/.zip", packed(want))
+    assert status == 200 and {name: get(root + "/" + name) for name in files(root)} == want, said
+
+def share_test_unzip_repeat_from_32768_back(sh, root, out):
+    start = random.Random(8).randbytes(32768)
+    bits = "110" + "11000101" + "11101" + "1" * 13 + "0000000" # last block, 258 bytes from 32768 back, end
+    bits = "1" + "10" + bits[3:]
+    data = b"\0\0\x80\xff\x7f" + start + bytes(int(bits[i:i + 8][::-1], 2) for i in range(0, len(bits), 8))
+    want = start + start[:258]
+    assert zlib.decompress(data, -15) == want
+    head = struct.pack("<4sHHHIIIIHH", b"PK\3\4", 20, 0, 8, 0, zlib.crc32(want), len(data), len(want), 1, 0) + b"x"
+    with sharing(sh, root) as p:
+        status, _, said = p.ask("PUT", "/.zip", head + data + b"PK\5\6")
+    assert status == 200 and get(root + "/x") == want, said
+
+def share_test_unzip_sizes_after_the_data(sh, root, out):
+    class Stream(io.BytesIO): # a program that writes as it goes cannot go back to the head of a file
+        def seek(self, *a):
+            raise io.UnsupportedOperation
+        tell = seek
+    want = {"a.txt": b"to be or not to be " * 500, "b": b"2"}
+    body = packed(want, to=Stream())
+    assert body[6] & 8
+    with sharing(sh, root) as p:
+        status, _, said = p.ask("PUT", "/.zip", body)
+    assert status == 200 and {name: get(root + "/" + name) for name in files(root)} == want, said
+
+def share_test_unzip_skips_the_times_beside_a_name(sh, root, out):
+    name = zipfile.ZipInfo("a")
+    name.extra = b"UT\5\0\3PK\3\4"
+    with sharing(sh, root) as p:
+        said = p.ask("PUT", "/.zip", packed({name: b"1", "b": b"2"}))[2]
+    assert files(root) == ["a", "b"] and get(root + "/a") == b"1", said
+
+def share_test_unzip_dot_names_and_ways_out(sh, root, out):
+    above = sorted(os.listdir(os.path.dirname(root)))
+    bad = ["../up", "/top", "a/../../up", ".ask_key", "a/.ssh_key", "a//b", "tab\tname", "x" * 64, "y/" * 127 + "z"]
+    with sharing(sh, root) as p:
+        status, _, said = p.ask("PUT", "/.zip", packed({name: b"bad" for name in bad} | {"good": b"1"}))
+    assert status == 200 and b"1 saved, 0 there already, 9 left out" in said, said
+    assert files(root) == ["good"] and sorted(os.listdir(os.path.dirname(root))) == above
+
+def share_test_unzip_keeps_what_is_there(sh, root, out):
+    put(root + "/note", b"new")
+    with sharing(sh, root) as p:
+        said = p.ask("PUT", "/.zip", packed({"note": b"old", "other": b"1"}))[2]
+    assert b"1 saved, 1 there already" in said, said
+    assert get(root + "/note") == b"new" and get(root + "/other") == b"1"
+
+def share_test_unzip_damaged_file_is_not_saved(sh, root, out):
+    body = packed({"first": b"1", "photo": BLOB, "last": b"3"}, zipfile.ZIP_STORED)
+    with sharing(sh, root) as p:
+        status, _, said = p.ask("PUT", "/.zip", body.replace(BLOB[:300], BLOB[:299] + b"!", 1))
+        assert status == 500 and b"1 saved" in said and b"Stopped at /photo: damaged" in said, said
+        assert p.ask("GET", "/")[0] == 200
+    assert files(root) == ["first"]
+
+def share_test_unzip_cut_off(sh, root, out):
+    body = packed({"first": b"1", "photo": BLOB}, zipfile.ZIP_STORED)
+    with sharing(sh, root) as p, p.socket() as s:
+        s.sendall(p.head("PUT", "/.zip", length=len(body)) + body[:50000])
+        s.shutdown(socket.SHUT_WR)
+        status, _, said = p.answer(s)
+    assert status == 500 and b"1 saved" in said and b"Stopped at /photo: cut off" in said, said
+    assert files(root) == ["first"]
+
+def share_test_unzip_what_it_cannot_read(sh, root, out):
+    locked = bytearray(packed({"a": b"1"}))
+    locked[6] |= 1
+    with sharing(sh, root) as p:
+        for body, why in (b"hello, this is text", b"this is not a zip"), (b"", b"cut off"), \
+                (locked, b"packed in a way"), (packed({"a": b"1"}, zipfile.ZIP_BZIP2), b"packed in a way"):
+            status, _, said = p.ask("PUT", "/.zip", bytes(body))
+            assert status == 500 and why in said, (why, said)
+    assert files(root) == []
+
+def share_test_unzip_into_the_shared_directory(sh, root, out):
+    os.mkdir(root + "/trips")
+    with sharing(sh, root, "share trips") as p:
+        assert p.ask("PUT", "/.zip", packed({"june/gate": b"4"}))[0] == 200
+    assert files(root) == ["trips/june/gate"]
+
+def share_test_unzip_not_beside_one_file(sh, root, out):
+    put(root + "/ticket.pdf", b"SEAT 12")
+    with sharing(sh, root, "share ticket.pdf") as p:
+        assert p.ask("PUT", "/.zip", packed({"a": b"1"}))[0] != 200
+    assert files(root) == ["ticket.pdf"]
+
+def share_test_unzip_needs_the_code(sh, root, out):
+    with sharing(sh, root, enter=False) as p:
+        assert p.ask("PUT", "/.zip", packed({"a": b"1"}))[0] == 403
+    assert files(root) == []
 
 def share_test_upload_every_byte(sh, root, out):
     os.mkdir(root + "/in")

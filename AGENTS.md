@@ -110,7 +110,8 @@ certificate roots). A video opened in the browser restarts into the player; `bro
 Share (`share.c`): `share [PATH]` (one file or directory) serves a small web page on port 80 to a phone on the same Wi-Fi: download, upload (several files), a text
 box (`/shared.txt`). A fresh 6-digit code, then a cookie; 5 wrong codes, q/Esc/^C or 10 minutes without a request end it. **Plain http: others on that Wi-Fi with a
 sniffer could read it.** Dot names are never listed, sent or written; a taken name gets `-2`; Host and Origin must be the Pico's address. The backup: "All files as one zip" on the page (`/.zip`, not packed, no dot names,
-nothing kept on the Pico). Its list stands behind `struct share`: about 1,000 short names, more is an error, never a zip with files missing. One connection at a time:
+nothing kept on the Pico). Its list stands behind `struct share`: about 1,000 short names, more is an error, never a zip with files missing. The way back: "Unpack a zip" (`PUT /.zip`) writes
+the files while they arrive, stored or packed, also from other programs; a file that is there stays as it is, so one cut off can be sent again. Not: locked or zip64. One connection at a time:
 `plat_tcp_listen/accept` hand out only a caller that has sent something. The Mac build listens on 127.0.0.1. Tests: `share_test_*` (asan; `/.share_idle` = ms).
 
 Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the only file with POSIX headers,
