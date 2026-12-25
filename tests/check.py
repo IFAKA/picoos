@@ -1171,6 +1171,64 @@ class reader:
         return said
 
 
+def longs(*values):
+    return b"".join(struct.pack("<q", v) for v in values)
+
+
+def vector(items):
+    return ints(0x1cb5c415, len(items)) + b"".join(items)
+
+
+def words(text):
+    return tl(text if isinstance(text, bytes) else text.encode())
+
+
+class Talk:
+    """One chat of the pretend Telegram. kind: "user", "chat" (small group), "group" (supergroup) or "channel"."""
+    def __init__(self, kind, number, name, texts=(), unread=0, pinned=False, username="", me=False, deleted=False):
+        self.kind, self.id, self.name, self.hash, self.unread, self.pinned = kind, number, name, number * 7919 + 2 ** 40, unread, pinned
+        self.username, self.me, self.deleted, self.messages = username, me, deleted, []
+        for text in texts:
+            self.say(text)
+
+    def say(self, text="", out=False, sender=0, date=None, media=b"", action=b""):
+        """sender: who, in a group. Each message is a minute after the one before it."""
+        number = self.messages[-1][0] + 1 if self.messages else 1
+        date = date or 1700000000 + self.id % 1000 * 3600 + number * 60
+        self.messages.append((number, date, text, out, sender, media, action))
+        return self
+
+    def peer(self):
+        ctor = {"user": 0x59511722, "chat": 0x36c6019a}.get(self.kind, 0xa2a5371e)
+        return ints(ctor) + longs(self.id)
+
+    def card(self):
+        """The user or chat object"""
+        at = [words(self.username)] if self.username else []
+        if self.kind == "user":
+            first, _, last = self.name.partition(" ")
+            flags = 1 | 2 * bool(first) | 4 * bool(last) | 8 * bool(at) | self.me << 10 | self.deleted << 13
+            names = [words(n) for n in (first, last) if n]
+            return ints(0x31774388, flags, 0) + longs(self.id, self.hash) + b"".join(names + at)
+        if self.kind == "chat":
+            return ints(0x41cbf256, 0) + longs(self.id) + words(self.name) + ints(0x37c1011c, 2, 0, 1)
+        flags = 1 << 13 | (1 << 8 if self.kind == "group" else 1 << 5) | (1 << 6 if at else 0)
+        return ints(0x1c32b11c, flags, 0) + longs(self.id, self.hash) + words(self.name) + b"".join(at) + ints(0x37c1011c, 0)
+
+    def message(self, one):
+        number, date, text, out, sender, media, action = one
+        flags = (2 if out else 0) | (1 << 8 if sender else 0) | (1 << 9 if media else 0)
+        head = ints(0x7a800e0a, flags, number) if action else ints(0x95ef6f2b, flags, 0, number)
+        who = ints(0x59511722) + longs(sender) if sender else b""
+        return head + who + self.peer() + ints(date) + (action or words(text) + media)
+
+
+def cards(talks, senders=()):
+    """The chats and users vectors of an answer"""
+    every = [*talks, *senders]
+    return vector([t.card() for t in every if t.kind != "user"]) + vector([t.card() for t in every if t.kind == "user"])
+
+
 class telegram:
     """A pretend Telegram with two servers, 2 and 4, strict with all that picoos sends. spoil: what it does wrong, or what is
     special about the account. signed: picoos has a key that is signed in."""
@@ -1182,6 +1240,7 @@ class telegram:
         self.spoil, self.password, self.wrong, self.asked, self.n = spoil, password, [], [], PRIMES[0] * PRIMES[1]
         self.known, self.signed, self.session, self.shift = {}, set(), None, {"ahead": 7200, "behind": -7200}.get(spoil, 0)
         self.unsaid, self.connections, self.stop = set(), 0, socket.socketpair()
+        self.talks, self.people, self.found, self.limits, self.odd, self.drop = [], [], ([], []), [], b"", False  # people: senders in groups
         self.prime = int.from_bytes(bytes(int(b, 16) for b in re.findall(
             r"0x(\w\w)", re.search(r"dh_prime\[256\] = \{(.*?)\}", open("src/tg.c").read(), re.S)[1])), "big")
         self.servers = {socket.create_server(("127.0.0.1", 0)): dc for dc in (2, 4)}
@@ -1480,6 +1539,46 @@ class telegram:
         self.need_sign_in()
         return ints(0xa56c2a3e, 1, 0, self.now(), 1, 0)
 
+    def peer_of(self, r):
+        """Reads an InputPeer; the hash must be the one that was given out"""
+        ctor = r.int()
+        if ctor == 0x7f3b18ea:
+            return None
+        number = r.long()
+        kinds = {0xdde8a54c: ("user",), 0x35a95cb9: ("chat",), 0x27bcbbfc: ("group", "channel")}[ctor]
+        talk, = [t for t in self.talks + self.people if t.id == number and t.kind in kinds]
+        assert ctor == 0x35a95cb9 or r.long() == talk.hash
+        return talk
+
+    def on_a0f4cb4f(self, r):  # messages.getDialogs
+        self.need_sign_in()
+        flags, folder, date, number = r.int(), r.int(), r.int(), r.int()
+        after, limit = self.peer_of(r), r.int()
+        if self.drop:
+            self.drop = False
+            raise EOFError  # the line breaks: no answer
+        assert flags & ~1 == 2 and folder == 0 and r.long() == 0 and 0 < limit <= 100
+        self.limits.append(limit)
+        every = [t for t in self.talks if not t.pinned]
+        if after:
+            assert (number, date) == after.messages[-1][:2]
+            every = every[every.index(after) + 1:]
+        if not flags & 1:  # pinned ones come first whatever the offset
+            every = [t for t in self.talks if t.pinned] + every
+        shown = every[:limit]
+        dialogs = [ints(0xfc89f7f3, 4 if t.pinned else 0) + t.peer() + ints(t.messages[-1][0], 0, 0, t.unread, 0, 0, 0, 0x99622c0c, 0)
+                   for t in shown]
+        head = ints(0x71e094f3, len(every)) if len(every) > len(shown) else ints(0x15ba6c40)
+        tops = [t.message(t.messages[-1]) for t in shown]
+        return head + vector(dialogs) + vector(tops) + cards(shown, self.people) + self.odd
+
+    def on_11f812d8(self, r):  # contacts.search
+        self.need_sign_in()
+        self.searched, limit = r.text().decode(), r.int()
+        assert 0 < limit <= 100
+        mine, others = self.found
+        return ints(0xb3134d9d) + vector([t.peer() for t in mine]) + vector([t.peer() for t in others]) + cards(mine + others)
+
     def on_3e72ba19(self, r):  # auth.logOut
         self.need_sign_in()
         self.signed.remove(self.key_id)
@@ -1583,17 +1682,157 @@ def tg_test_new_key_at_the_second_try(sh, root, out):
         assert SIGNED_IN in tg_login(sh)
 
 
+def tg_screen(shown):
+    """The rows of the last screen drawn, the status row last"""
+    return [text for _, text in re.findall(r"\x1b\[(\d+);1H(?:\x1b\[7m)?([^\x1b]*)\x1b\[0m", shown.rsplit("\x1b[2J", 1)[-1])]
+
+
+DRAWN = re.compile(rb"q quit\x1b\[0m")
+
+
+def tg_list(sh, command="tg"):
+    return tg_screen(sh.keys(command + EOL, DRAWN))
+
+
+def tg_keys(sh, keys):
+    return tg_screen(sh.keys(keys, DRAWN))
+
+
+def tg_quit(sh):
+    sh.keys("q", PROMPT)
+
+
+def family():
+    """Three chats: a person, a small group and a channel"""
+    group = Talk("chat", 20, "Family")
+    group.say("dinner at 8", sender=31)
+    return [Talk("user", 30, "Ana Ruiz", ["hola", "see you"], unread=2), group, Talk("channel", 40, "News", ["rain today"])]
+
+
+def tg_test_list(sh, root, out):
+    with telegram(root) as server:
+        server.talks, server.people = family(), [Talk("user", 31, "Beto")]
+        rows = tg_list(sh)
+        tg_quit(sh)
+    assert [r.split() for r in rows[:3]] == [["1*", "16", "Nov", "Ana", "Ruiz", "see", "you"], ["2", "15", "Nov", "Family", "Beto:", "dinner", "at", "8"],
+                                             ["3", "16", "Nov", "News", "rain", "today"]], rows
+    assert len(rows) == 4 and rows[3].startswith("Telegram") and server.limits == [23], (rows, server.limits)
+
+
+def tg_test_list_names_and_labels(sh, root, out):
+    with telegram(root) as server:
+        media = dict(photo=ints(0xe216eb63, 0), place=ints(0x56e0d474, 0xb4ecc1bd))
+        contact = ints(0x70322949) + words("1") + words("Eva") + words("Paz") + words("") + longs(5)
+        server.talks = [Talk("user", 30, "Me", ["note"], me=True), Talk("user", 31, "", ["x"], deleted=True),
+                        Talk("user", 32, "Caf\u00e9 \x1b]0;x\x07", ["a\x1b[2J\nb\r\u200d\U0001f600"]), Talk("user", 33, "Own").say("yes", out=True),
+                        Talk("user", 34, "Pic").say("look", media=media["photo"]), Talk("user", 35, "Con").say(media=contact),
+                        Talk("chat", 36, "Trip").say(action=ints(0x94bd38ed), sender=31)]
+        server.people = [Talk("user", 31, "", deleted=True)]
+        server.talks.pop(1)
+        server.talks.insert(1, server.people[0].say("x"))
+        server.people = []
+        shown = sh.keys("tg" + EOL, DRAWN)
+        rows = tg_screen(shown)
+        tg_quit(sh)
+    names = [(r[11:27].rstrip(), r[28:]) for r in rows[:7]]
+    assert names == [("Saved messages", "note"), ("deleted account", "x"), ("Cafe ?]0;x?", "a?[2J b ?"), ("Own", "me: yes"),
+                     ("Pic", "[photo] look"), ("Con", "[contact Eva Paz]"), ("Trip", "deleted account: pinned a message")], names
+    assert "\x1b]" not in shown and "\x07" not in shown
+
+
+def tg_test_list_keys_and_pages(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 100 + i, "n%d" % i, ["m"], pinned=i == 0) for i in range(30)]
+        tg_list(sh)
+        older = tg_keys(sh, "n")
+        newer = tg_keys(sh, "p")
+        tg_quit(sh)
+    assert [r.split()[-2] for r in older[:-1]] == ["n%d" % i for i in range(23, 30)], older
+    assert newer[0].split()[-2] == "n0" and len(newer) == 24, newer
+
+
+def tg_test_list_time_today(sh, root, out):
+    sh.cmd("tz 2")
+    now = int(time.time())
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Ana").say("now", date=now)]
+        rows = tg_list(sh)
+        tg_quit(sh)
+    assert rows[0].split()[1] == time.strftime("%H:%M", time.gmtime(now + 7200)), rows
+
+
+def tg_test_list_line_broke(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_list(sh)
+        server.drop, server.talks = True, family()[2:]
+        rows = tg_keys(sh, "r")
+        tg_quit(sh)
+    assert rows[0].split()[-3] == "News" and server.connections == 2 and len(server.limits) == 2, (rows, server.limits)
+
+
+def tg_test_list_ended_while_open(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_list(sh)
+        server.spoil = "ended"
+        shown = sh.keys("r", PROMPT)
+    assert "Telegram ended this sign-in" in shown and not os.path.exists(root + "/.tg"), shown
+
+
+def tg_test_list_search(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[2:]
+        server.found = [Talk("user", 50, "Carla", username="carlita")], [Talk("group", 60, "Carpool", username="car_pool")]
+        rows = tg_list(sh, "tg car pool")
+        back = tg_keys(sh, "b")
+        tg_quit(sh)
+    assert server.searched == "car pool" and [r.split() for r in rows[:-1]] == [["1", "Carla", "@carlita"], ["2", "Carpool", "@car_pool"]], rows
+    assert back[0].split()[-3:] == ["News", "rain", "today"], back
+
+
+def tg_test_list_answer_too_long(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 100 + i, "n%d" % i, ["long " * 600]) for i in range(10)]
+        rows = tg_list(sh)
+        tg_quit(sh)
+    assert server.limits == [23, 11, 5] and len(rows) == 6 and server.connections == 3, (rows, server.limits)
+
+
+def tg_test_list_answer_packed_too_long(sh, root, out):
+    with telegram(root, "gzip") as server:
+        server.talks = [Talk("user", 100 + i, "n%d" % i, ["long " * 600]) for i in range(30)]
+        rows = tg_list(sh)
+        tg_quit(sh)
+    assert server.limits == [23, 11] and len(rows) == 12, (rows, server.limits)
+
+
+def tg_test_list_something_new(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Ana").say(media=ints(0x12345678))]
+        assert "needs an update" in sh.cmd("tg")
+
+
+def tg_test_ask_may_not_read_chats(sh, root, out):
+    with telegram(root) as server, claude(root, runs("tg"), says("done")) as web:
+        assert "run it?" not in sh.keys("ask what is new" + EOL, ASK)
+        sh.keys(EOL, PROMPT)
+    assert "not a command that can run here" in result(web) and not server.connections
+
+
 def tg_test_signed_in(sh, root, out):
     for spoil in "", "apart", "salt", "old", "ahead", "behind", "gzip", "copy":
         with telegram(root, spoil) as server:
-            shown = sh.cmd("tg")
-        assert "signed in, server 2 answered in" in shown and server.asked[-1] == "edd4882a", (spoil, shown)
+            server.talks = family()[:1]
+            rows = tg_list(sh)
+            tg_quit(sh)
+        assert rows[0].split()[-2:] == ["see", "you"] and server.asked[-1] == "a0f4cb4f", (spoil, rows)
 
 
 def tg_test_broken_answers(sh, root, out):
     for spoil, why in (("closed", "closed the connection"), ("refused", "has lost this sign-in"), ("huge", "strange answer"),
                        ("tampered", "strange answer"), ("session", "strange answer"), ("length", "strange answer"),
-                       ("clock", "refused a message"), ("number", "error 32"), *((name, "strange answer") for name in GZIPS)):
+                       ("clock", "refused a message"), ("number", "error 32"), *((name, "too long for this Pico" if name == "bomb" else "strange answer") for name in GZIPS)):
         server = telegram(root, spoil)
         shown = sh.cmd("tg")
         server.__exit__(1)

@@ -72,6 +72,7 @@ int alerts_tick(void);    /* 1 while a banner is up */
 void alerts_dismiss(void);
 void clock_sync(const char *http_date); /* "Tue, 22 Dec 2026 10:00:00 GMT" */
 void clock_stamp(char *out, size_t n); /* the same way, with the hours from UTC; "" while the clock is not set */
+long long clock_local(long long utc, char *day, size_t n); /* in local seconds; day: "24 Dec" */
 void clock_cmd(int argc, char **argv); /* date tz timer alarm cal stopwatch brightness */
 size_t clock_ram(void);
 
@@ -139,9 +140,9 @@ size_t ssh_ram(void);
 /* share.c: files to and from a phone, over a web page */
 void share_cmd(const char *path, const char *shown_name);
 
-/* tg.c: Telegram, so far only the sign-in */
+/* tg.c: Telegram: the sign-in and the list of chats */
 void tg_cmd(int argc, char **argv);
-size_t tg_lent(void); /* borrowed while it runs */
+size_t tg_lent(void); /* borrowed while it runs, above the text page of web */
 
 /* hints.c: letters on the things on the screen. out: text to type or a command to run */
 enum { HINT_NONE, HINT_TYPE, HINT_RUN };

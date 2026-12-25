@@ -104,7 +104,7 @@ const char *term_ascii(unsigned u)
     case 0x2192: return "->";
     case 0x20AC: return "EUR";
     case 0xB0: return "deg";
-    case 0xAD: case 0x200B: case 0xFEFF: case 0xFE0F: return "";
+    case 0xAD: case 0x200B: case 0x200D: case 0xFEFF: case 0xFE0F: return "";
     }
     return "?";
 }

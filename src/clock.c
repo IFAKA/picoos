@@ -147,6 +147,15 @@ void clock_stamp(char *out, size_t n)
              s / 3600, s / 60 % 60, s % 60, ck.tz < 0 ? '-' : '+', ck.tz < 0 ? -ck.tz : ck.tz);
 }
 
+long long clock_local(long long utc, char *day, size_t n)
+{
+    int y, m, d;
+    long long t = utc + ck.tz * 3600;
+    date_of(t / DAY, &y, &m, &d);
+    snprintf(day, n, "%d %.3s", d, months + (m - 1) * 3);
+    return t;
+}
+
 void clock_sync(const char *s)
 {
     int d, y, h, mi, sec;

@@ -14,6 +14,7 @@
 
 #include "os.h"
 #include "inflate.h"
+#include "tg_table.h"
 
 #define SLOW_MS 15000 /* longest wait for an answer */
 #define PACKET 4096
@@ -23,6 +24,11 @@
 #define ACKS 16
 #define ACCOUNT "/.tg" /* MAGIC, server, api id, key */
 #define MAGIC "tg1\n"
+#define DEEP 48   /* objects inside objects */
+#define LISTED 28 /* chats on one page of the list */
+#define MARKS 96  /* elements of one list in an answer whose place is noted */
+#define ROW 96    /* bytes of one row of the list */
+#define PAGES 16  /* older pages of the list to go back through */
 
 static const unsigned char server_key[256] = {
     0xe8, 0xbb, 0x33, 0x05, 0xc0, 0xb5, 0x2c, 0x6c, 0xf2, 0xaf, 0xdf, 0x76, 0x37, 0x31, 0x34, 0x89,
@@ -69,6 +75,25 @@ struct lock { /* what the server says about the second password */
     uint64_t id;
 };
 
+/* users, chats and channels number themselves apart */
+enum { NOBODY, USER, CHAT, CHANNEL };
+
+struct peer {
+    uint64_t id, hash; /* hash: Telegram wants it back to believe that we know them */
+    uint8_t kind;
+};
+
+struct many { /* a list in an answer: where each of its elements starts */
+    int n;
+    uint16_t at[MARKS];
+};
+
+struct frame { /* an object that skip() is inside of */
+    uint32_t flags[3], left; /* left: objects of a list still to go into */
+    uint16_t op;             /* where in tg_ops it goes on */
+    uint8_t nflags;
+};
+
 struct tg {
     const char *why;
     char text[96], error[64]; /* what Telegram says is wrong, in its words, and its number: */
@@ -90,9 +115,22 @@ struct tg {
     mbedtls_sha512_context half[2];
     struct inflate z;
     mbedtls_aes_context aes;
-    unsigned char work[512], out[PACKET], in[4 * PACKET], plain[4 * PACKET];
+    struct frame deep[DEEP];
+    unsigned char *base; /* the answer that the places below are counted from */
+    struct many dialogs, messages, chats, users;
+    int big, unknown;    /* the answer did not fit; it holds something that tg_table.h does not */
+    char row[LISTED][ROW], note[96], words[64];
+    struct peer peers[LISTED];
+    int rows, sel, page, more, found; /* of the list on the screen; found: it is what a search found */
+    struct cursor {
+        uint32_t date;
+        int id;
+        struct peer peer;
+    } pages[PAGES], next; /* where each page starts, and the one after this */
+    unsigned char work[512], out[PACKET], in[6 * PACKET], plain[12 * PACKET];
 };
-#define t (*(struct tg *)plat_lent())
+#define t (*(struct tg *)((char *)plat_lent() + LENT_MAIL)) /* the text page of web.c stands below */
+_Static_assert(LENT_MAIL + sizeof(struct tg) <= PLAT_LENT, "tg must fit in the lent RAM");
 
 size_t tg_lent(void)
 {
@@ -312,8 +350,12 @@ static int receive_packet(void)
     if (!receive(t.in, 4, start))
         return 0;
     size_t n = (size_t)load(t.in, 4);
-    if (n < 4 || n > sizeof t.in)
+    if (n < 4 || n >= 1 << 24)
         return fail("strange answer");
+    if (n > sizeof t.in) { /* the rest is not read: the line is of no use after this */
+        t.big = 1;
+        return fail("strange answer");
+    }
     if (!receive(t.in, n, start))
         return 0;
     if (n == 4) {
@@ -760,7 +802,10 @@ static void unpack(void)
     t.z.out = t.plain;
     t.z.size = sizeof t.plain;
     t.z.next = packed;
-    t.bad |= !inflate_gzip(&t.z);
+    if (!inflate_gzip(&t.z)) {
+        t.bad = 1;
+        t.big = t.z.n + 258 >= t.z.size; /* 258: the longest single step of the packing */
+    }
     t.p = t.plain;
     t.end = t.plain + t.z.n;
 }
@@ -1286,28 +1331,666 @@ static int remember(void)
     return new_session();
 }
 
+/* ---- reading answers: tg_table.h says what is in each kind of object, so that all of it can be stepped over ---- */
+
+enum { SKIP, TEXT, OBJECT, FLAGS, WORDS_OF, TEXTS, OBJECTS, END, IF }; /* the same in tools/tl.py */
+
+static void enter(struct frame *f) /* an object starts at t.p */
+{
+    uint32_t id = get32();
+    int low = 0, high = TG_KINDS;
+    while (low < high) {
+        int mid = (low + high) / 2;
+        if (tg_ids[mid] < id)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    if (low == TG_KINDS || tg_ids[low] != id) {
+        t.unknown |= !t.bad;
+        t.bad = 1;
+    } else
+        f->op = tg_at[low], f->left = 0, f->nflags = 0;
+}
+
+static void skip(void) /* steps over the object at t.p, whatever it is */
+{
+    struct frame *f = t.deep;
+    size_t len;
+    enter(f);
+    while (!t.bad) {
+        if (f->left) {
+            f->left--;
+            if (++f == t.deep + DEEP)
+                t.bad = 1;
+            else
+                enter(f);
+            continue;
+        }
+        unsigned op = tg_ops[f->op++], what = op & 7;
+        if (op == END) {
+            if (f == t.deep)
+                return;
+            f--;
+            continue;
+        }
+        if (op & IF) {
+            unsigned when = tg_ops[f->op++];
+            if (!(f->flags[when >> 5] >> (when & 31) & 1))
+                continue;
+        }
+        uint32_t n = 1;
+        if (what >= WORDS_OF) {
+            if (get32() != 0x1cb5c415)
+                t.bad = 1;
+            n = get32();
+            if (n > (size_t)(t.end - t.p) / 4)
+                t.bad = 1;
+            if (t.bad)
+                return;
+        }
+        if (what == FLAGS)
+            f->flags[f->nflags++] = get32();
+        else if (what == OBJECT || what == OBJECTS)
+            f->left = n;
+        else if (what == SKIP || what == WORDS_OF)
+            get(4 * n * (op >> 4));
+        else
+            while (n-- && !t.bad)
+                get_text(&len);
+    }
+}
+
+/* Steps over a list of objects and notes where they start (m NULL: does not) */
+static void each(struct many *m)
+{
+    if (get32() != 0x1cb5c415)
+        t.bad = 1;
+    uint32_t n = get32();
+    if (m)
+        m->n = 0;
+    while (n-- && !t.bad) {
+        if (m && m->n < MARKS)
+            m->at[m->n++] = (uint16_t)(t.p - t.base);
+        skip();
+    }
+}
+
+static void seek(uint16_t at)
+{
+    t.p = t.base + at;
+}
+
+static struct peer get_peer(void)
+{
+    uint32_t id = get32();
+    struct peer p = { .kind = id == 0x59511722 ? USER : id == 0x36c6019a ? CHAT : id == 0xa2a5371e ? CHANNEL : NOBODY };
+    p.id = get64();
+    return p;
+}
+
+static int same(const struct peer *a, const struct peer *b)
+{
+    return a->kind == b->kind && a->id == b->id;
+}
+
+static void put_peer(const struct peer *p)
+{
+    put32(p->kind == USER ? 0xdde8a54c : p->kind == CHAT ? 0x35a95cb9 : p->kind == CHANNEL ? 0x27bcbbfc : 0x7f3b18ea);
+    if (p->kind)
+        put64(p->id);
+    if (p->kind == USER || p->kind == CHANNEL)
+        put64(p->hash);
+}
+
+/* A text from Telegram as the screen can show it: the font's letters, never a control byte; lines: new lines stay */
+static size_t screen_text(char *to, size_t size, const unsigned char *p, size_t n, int lines)
+{
+    size_t used = 0;
+    for (size_t i = 0; i < n;) {
+        unsigned u = p[i++];
+        if (u >= 0x80) {
+            int more = u >= 0xF0 ? 3 : u >= 0xE0 ? 2 : u >= 0xC0 ? 1 : 0;
+            u = more ? u & (0x3F >> more) : '?';
+            while (more-- && i < n && (p[i] & 0xC0) == 0x80)
+                u = u << 6 | (p[i++] & 63);
+            if (u < 0x80)
+                u = '?';
+        }
+        const char *s = u == '\n' ? (lines ? "\n" : " ") : u == '\t' || u == '\r' ? " " : term_ascii(u);
+        size_t k = strlen(s);
+        if (used + k >= size)
+            break;
+        memcpy(to + used, s, k);
+        used += k;
+    }
+    to[used] = '\0';
+    return used;
+}
+
+/* The next text of the answer, for the screen */
+static size_t word(char *to, size_t size)
+{
+    size_t n;
+    unsigned char *p = get_text(&n);
+    return screen_text(to, size, p, n, 0);
+}
+
+/* The name of p, and its hash into p. Its @name too where one is wanted. What the answer says about it: its flags */
+static uint32_t who(struct peer *p, char *name, size_t size, char *at, size_t at_size)
+{
+    struct many *m = p->kind == USER ? &t.users : &t.chats;
+    unsigned char *back = t.p;
+    uint32_t flags = 0;
+    snprintf(name, size, "%s", p->kind == USER ? "deleted account" : "?");
+    if (at)
+        at[0] = '\0';
+    for (int i = 0; i < m->n; i++) {
+        seek(m->at[i]);
+        uint32_t kind = get32(), has = 0;
+        if (p->kind == USER && kind == 0x31774388) { /* user */
+            has = get32();
+            get32();
+            if (get64() != p->id)
+                continue;
+            flags = has;
+            p->hash = has & 1 ? get64() : 0;
+            size_t n = has & 2 ? word(name, size) : 0;
+            if (has & 4) {
+                if (n && n + 2 < size)
+                    name[n++] = ' ';
+                n += word(name + n, size - n);
+            }
+            if (has & 8 && at && at_size > 1) {
+                at[0] = '@';
+                word(at + 1, at_size - 1);
+            }
+            if (has & 1 << 13 || !n)
+                snprintf(name, size, "deleted account");
+            if (has & 1 << 10)
+                snprintf(name, size, "Saved messages");
+        } else if (p->kind == CHAT && (kind == 0x41cbf256 || kind == 0x6592a1a7)) { /* chat, chatForbidden */
+            if (kind == 0x41cbf256)
+                get32();
+            if (get64() != p->id)
+                continue;
+            word(name, size);
+        } else if (p->kind == CHANNEL && (kind == 0x1c32b11c || kind == 0x17d493d5)) { /* channel, channelForbidden */
+            has = get32();
+            if (kind == 0x1c32b11c)
+                get32();
+            if (get64() != p->id)
+                continue;
+            flags = has;
+            p->hash = kind == 0x17d493d5 || has & 1 << 13 ? get64() : 0;
+            word(name, size);
+            if (kind == 0x1c32b11c && has & 1 << 6 && at && at_size > 1) {
+                at[0] = '@';
+                word(at + 1, at_size - 1);
+            }
+        } else
+            continue;
+        break;
+    }
+    t.p = back;
+    return flags;
+}
+
+struct message {
+    uint32_t kind, flags, date;
+    int id;
+    struct peer from, to; /* from: NOBODY when it is not said */
+    const unsigned char *text;
+    size_t len;
+};
+
+/* The message at t.p. After it t.p stands at its media (flags bit 9), of a service message at its action */
+static void read_message(struct message *m)
+{
+    memset(m, 0, sizeof *m);
+    m->kind = get32();
+    int service = m->kind == 0x7a800e0a;
+    if (m->kind != 0x95ef6f2b && !service)
+        return; /* messageEmpty */
+    m->flags = get32();
+    uint32_t more = service ? 0 : get32();
+    m->id = (int)get32();
+    if (m->flags & 1 << 8)
+        m->from = get_peer();
+    if (!service && m->flags & 1u << 29)
+        get32();
+    if (more & 1 << 12)
+        get_text(&m->len);
+    m->to = get_peer();
+    if (m->flags & 1 << 28)
+        get_peer();
+    if (!service) {
+        if (m->flags & 4)
+            skip(); /* fwd_from */
+        if (m->flags & 1 << 11)
+            get64();
+        if (more & 1)
+            get64();
+        if (more & 1 << 19)
+            get_peer();
+    }
+    if (m->flags & 8)
+        skip(); /* reply_to */
+    m->date = get32();
+    if (!service)
+        m->text = get_text(&m->len);
+}
+
+/* "[file a.pdf]" and the like for the document at t.p */
+static void document_label(char *to, size_t size, uint32_t media)
+{
+    char name[48] = "";
+    int sticker = 0, video = media & (1 << 6 | 1 << 7), voice = media & 1 << 8, seconds = 0;
+    if (get32() == 0x8fd4c4d8) { /* document */
+        size_t n;
+        uint32_t flags = get32();
+        get(16);
+        get_text(&n);
+        get(4);
+        get_text(&n);
+        get(8);
+        if (flags & 1)
+            each(NULL);
+        if (flags & 2)
+            each(NULL);
+        get(4);
+        get32();
+        for (uint32_t count = get32(); count-- && !t.bad;) {
+            unsigned char *at = t.p;
+            uint32_t kind = get32();
+            if (kind == 0x6319d612)
+                sticker = 1;
+            else if (kind == 0x43c57c48 || kind == 0x11b58939)
+                video = 1;
+            else if (kind == 0x9852f9c6) {
+                voice |= get32() & 1 << 10;
+                seconds = (int)get32();
+            } else if (kind == 0x15590068)
+                word(name, sizeof name);
+            t.p = at;
+            skip();
+        }
+    }
+    if (sticker)
+        snprintf(to, size, "[sticker]");
+    else if (voice)
+        snprintf(to, size, "[voice %u:%02u]", (unsigned)seconds / 60, (unsigned)seconds % 60);
+    else if (video)
+        snprintf(to, size, "[video]");
+    else
+        snprintf(to, size, name[0] ? "[file %s]" : "[file]", name);
+}
+
+/* What a message carries besides its text, from the media at t.p. "" for a link's preview */
+static void media_label(char *to, size_t size)
+{
+    char first[40], last[40];
+    size_t n;
+    uint32_t kind = get32();
+    to[0] = '\0';
+    if (kind == 0xe216eb63)
+        snprintf(to, size, "[photo]");
+    else if (kind == 0x56e0d474 || kind == 0xb940c666 || kind == 0x2ec0533f)
+        snprintf(to, size, "[place]");
+    else if (kind == 0x70322949) { /* contact */
+        get_text(&n);
+        word(first, sizeof first);
+        word(last, sizeof last);
+        snprintf(to, size, "[contact %s%s%s]", first, last[0] ? " " : "", last);
+    } else if (kind == 0x773f4e66) { /* poll */
+        get32();
+        get32();
+        get64();
+        get32();
+        get32();
+        word(first, sizeof first);
+        snprintf(to, size, "[poll: %s]", first);
+    } else if (kind == 0x52d8ccd9) {
+        uint32_t flags = get32();
+        if (flags & 1)
+            document_label(to, size, flags);
+        else
+            snprintf(to, size, "[file]");
+    } else if (kind != 0x3ded6320 && kind != 0xddf10c3b) /* empty, web page */
+        snprintf(to, size, "[something this Pico cannot show]");
+}
+
+/* What a service message says happened */
+static void action_label(char *to, size_t size)
+{
+    char title[40];
+    uint32_t kind = get32();
+    const char *what = kind == 0x15cefd00 || kind == 0x031224c3 || kind == 0xebbca3cb ? "joined"
+                       : kind == 0xa43f30cc ? "left"
+                       : kind == 0x94bd38ed ? "pinned a message"
+                       : kind == 0x80e11a7f || kind == 0x7a0d7f42 ? "call"
+                       : kind == 0x7fcb13a8 ? "new group photo"
+                       : kind == 0xf3f25f76 ? "joined Telegram"
+                                            : "[something this Pico cannot show]";
+    if (kind == 0xbd47cbad || kind == 0x95d2ac92 || kind == 0xb5a1ce5a) { /* created, new name */
+        word(title, sizeof title);
+        snprintf(to, size, "%s %s", kind == 0xb5a1ce5a ? "new name:" : "created", title);
+    } else
+        snprintf(to, size, "%s", what);
+}
+
+/* The message in one line, for the list */
+static void summary(const struct message *m, char *to, size_t size)
+{
+    to[0] = '\0';
+    if (m->kind == 0x7a800e0a)
+        action_label(to, size);
+    else if (m->kind == 0x95ef6f2b) {
+        size_t n = 0;
+        if (m->flags & 1 << 9) {
+            media_label(to, size);
+            n = strlen(to);
+            if (n && m->len && n + 2 < size)
+                to[n++] = ' ';
+        }
+        screen_text(to + n, size - n, m->text, m->len, 0);
+    }
+}
+
+/* ---- the list of chats ---- */
+
+/* Sends what build(limit) puts into t.out and returns the kind of the answer, at t.base, or 0. A line that had broken
+ * is opened again, and an answer too long for the Pico is asked for again with half as much. */
+static uint32_t fetch(void (*build)(int limit), int limit)
+{
+    for (int again = t.open;;) {
+        build(limit);
+        uint32_t kind = call();
+        if (kind) {
+            t.base = t.p;
+            return kind;
+        }
+        if (t.big && limit > 1)
+            limit /= 2;
+        else if (again && t.why)
+            again = 0;
+        else {
+            if (t.big)
+                t.why = "the answer is too long for this Pico";
+            return 0;
+        }
+        t.why = NULL;
+        t.big = 0;
+        hang_up();
+        if (!new_session())
+            return 0;
+    }
+}
+
+static void ask_dialogs(int limit)
+{
+    const struct cursor *from = &t.pages[t.page];
+    begin(0xa0f4cb4f); /* messages.getDialogs */
+    put32(2 | (t.page > 0)); /* folder 0: not the archive; after page 1, without the pinned ones */
+    put32(0);
+    put32(from->date);
+    put32((uint32_t)from->id);
+    put_peer(&from->peer);
+    put32((uint32_t)limit);
+    put64(0);
+}
+
+static void ask_found(int limit)
+{
+    begin(0x11f812d8); /* contacts.search */
+    put_string(t.words);
+    put32((uint32_t)limit);
+}
+
+static int page_size(void)
+{
+    int rows, cols;
+    plat_screen_size(&rows, &cols);
+    return rows - 1 < LISTED ? rows - 1 : LISTED;
+}
+
+/* "14:05" today, else "24 Dec" */
+static void when(uint32_t date, char *to, size_t size)
+{
+    char day[16], today[16];
+    long long at = clock_local(date, day, sizeof day);
+    clock_local((long long)t.server_time + (plat_millis() - t.at_ms) / 1000, today, sizeof today);
+    if (strcmp(day, today))
+        snprintf(to, size, "%s", day);
+    else
+        snprintf(to, size, "%02d:%02d", (int)(at % 86400 / 3600), (int)(at % 3600 / 60));
+}
+
+/* One row from the dialog at t.p. 0: not a chat (the archive's folder) */
+static int row_of_dialog(int i)
+{
+    if (get32() != 0xfc89f7f3)
+        return 0;
+    uint32_t flags = get32();
+    struct peer p = get_peer();
+    int top = (int)get32();
+    get(8);
+    uint32_t unread = get32();
+    char name[40], from[24] = "", text[ROW] = "", time[16] = "";
+    uint32_t about = who(&p, name, sizeof name, NULL, 0);
+    for (int k = 0; k < t.messages.n; k++) {
+        struct message m;
+        seek(t.messages.at[k]);
+        read_message(&m);
+        if (m.id != top || !same(&m.to, &p))
+            continue;
+        summary(&m, text, sizeof text);
+        when(m.date, time, sizeof time);
+        if (m.flags & 2)
+            snprintf(from, sizeof from, "me: ");
+        else if (m.from.kind && (p.kind == CHAT || (p.kind == CHANNEL && about & 1 << 8))) { /* a group */
+            who(&m.from, from, sizeof from - 2, NULL, 0);
+            strcat(from, ": ");
+        }
+        t.next.date = m.date; /* the next page starts after the last one; the pinned ones stand above it */
+        t.next.id = m.id;
+        t.next.peer = p;
+        break;
+    }
+    t.peers[i] = p;
+    snprintf(t.row[i], ROW, "%2d%c %-6s %-16.16s %s%s", i + 1, unread || flags & 8 ? '*' : ' ', time, name, from, text);
+    return 1;
+}
+
+/* The list, or what a search found, into the rows. 0: no, t.why or t.error says why; the old rows stay */
+static int load_list(void)
+{
+    int limit = page_size(), rows = 0;
+    uint32_t kind = fetch(t.found ? ask_found : ask_dialogs, limit);
+    if (!kind)
+        return 0;
+    struct many mine;
+    if (t.found) {
+        if (kind != 0xb3134d9d)
+            return fail("strange answer");
+        each(&mine);
+        each(&t.dialogs);
+    } else {
+        if (kind == 0x71e094f3) /* dialogsSlice */
+            get32();
+        else if (kind != 0x15ba6c40)
+            return fail("strange answer");
+        each(&t.dialogs);
+        each(&t.messages);
+    }
+    each(&t.chats);
+    each(&t.users);
+    if (t.bad)
+        return fail(t.unknown ? "Telegram sent something new: picoos needs an update" : "strange answer");
+    t.next = t.pages[t.page];
+    if (t.found) {
+        struct many *lists[] = { &mine, &t.dialogs }; /* my own first, then the rest of Telegram */
+        for (int l = 0; l < 2; l++)
+            for (int k = 0; k < lists[l]->n && rows < limit; k++) {
+                seek(lists[l]->at[k]);
+                struct peer p = get_peer();
+                char name[40], at[40];
+                who(&p, name, sizeof name, at, sizeof at);
+                t.peers[rows] = p;
+                snprintf(t.row[rows], ROW, "%2d  %-6s %-16.16s %s", rows + 1, "", name, at);
+                rows++;
+            }
+    } else {
+        for (int k = 0; k < t.dialogs.n && rows < limit; k++) {
+            seek(t.dialogs.at[k]);
+            rows += row_of_dialog(rows);
+        }
+    }
+    if (t.bad)
+        return fail("strange answer");
+    t.rows = rows;
+    t.more = !t.found && kind == 0x71e094f3 && t.dialogs.n >= limit / 2;
+    t.sel = 0;
+    return 1;
+}
+
+static void go(int row, int col)
+{
+    char seq[24];
+    snprintf(seq, sizeof seq, "\x1b[%d;%dH", row, col);
+    term_puts(seq);
+}
+
+/* The status row at the bottom: what went wrong, else the title and the keys */
+static void status(int row, int cols, const char *keys)
+{
+    char line[128];
+    snprintf(line, sizeof line, "%s", t.note[0] ? t.note : keys);
+    if ((int)strlen(line) >= cols)
+        line[cols - 1] = '\0';
+    go(row, 1);
+    term_puts("\x1b[7m");
+    term_text(line);
+    term_puts("\x1b[0m");
+}
+
+static void show_list(void)
+{
+    int rows, cols;
+    plat_screen_size(&rows, &cols);
+    term_puts("\x1b[?25l\x1b[H\x1b[2J");
+    for (int i = 0; i < t.rows; i++) {
+        char line[ROW];
+        snprintf(line, sizeof line, "%s", t.row[i]);
+        if ((int)strlen(line) >= cols)
+            line[cols - 1] = '\0';
+        go(i + 1, 1);
+        term_puts(i == t.sel ? "\x1b[7m" : "");
+        term_text(line);
+        term_puts("\x1b[0m");
+    }
+    status(rows, cols, !t.rows ? (t.found ? "nobody found  b back  q quit" : "no chats  r reload  q quit")
+                       : t.found ? "Telegram search  Enter open  / again  b back  q quit"
+                                 : "Telegram  Enter open  n p older newer  / search  r again  q quit");
+    term_flush();
+}
+
+/* What went wrong since the last key, for the status row */
+static void note_error(void)
+{
+    explain();
+    if (t.why)
+        snprintf(t.note, sizeof t.note, "%s", t.why);
+    t.why = NULL;
+    t.error[0] = '\0';
+    t.unknown = 0;
+}
+
+/* `tg` and `tg WORDS`, until q */
+static void chats(void)
+{
+    t.found = t.words[0] != 0;
+    if (!load_list())
+        return;
+    term_puts("\x1b[?1049h");
+    for (int number = 0;;) {
+        show_list();
+        t.note[0] = '\0';
+        int k = term_key(), ok = 1;
+        if (k == 'q' || k == 3 || k == KEY_EOF || (k == 27 && !t.found))
+            break;
+        if (k >= '0' && k <= '9') {
+            number = number * 10 + k - '0';
+            if (number > t.rows)
+                number = k - '0' <= t.rows ? k - '0' : 0;
+            if (number)
+                t.sel = number - 1;
+            continue;
+        }
+        number = 0;
+        if ((k == 'j' || k == KEY_DOWN) && t.sel + 1 < t.rows)
+            t.sel++;
+        else if ((k == 'k' || k == KEY_UP) && t.sel)
+            t.sel--;
+        else if ((k == KEY_ENTER || k == 'l' || k == KEY_RIGHT) && t.rows)
+            snprintf(t.note, sizeof t.note, "reading a chat comes later");
+        else if (k == 'n' && t.more && t.page + 1 < PAGES) {
+            t.pages[t.page + 1] = t.next;
+            t.page++;
+            if (!(ok = load_list()))
+                t.page--;
+        } else if (k == 'p' && t.page) {
+            t.page--;
+            if (!(ok = load_list()))
+                t.page++;
+        } else if (k == '/') {
+            int rows, cols;
+            char words[sizeof t.words];
+            plat_screen_size(&rows, &cols);
+            go(rows, 1);
+            term_puts("\x1b[K\x1b[?25h");
+            if (term_line("search: ", words, sizeof words, 0) > 0) {
+                int was = t.found;
+                memcpy(t.words, words, sizeof words);
+                t.found = 1;
+                if (!(ok = load_list()))
+                    t.found = was;
+            }
+        } else if ((k == 'b' || k == 27 || k == KEY_BACKSPACE || k == 'h') && t.found) {
+            t.found = 0;
+            if (!(ok = load_list()))
+                t.found = 1;
+        } else if (k == 'r')
+            ok = load_list();
+        if (!ok && t.error[0] && t.code == 401)
+            break; /* ended from another device */
+        if (!ok)
+            note_error();
+    }
+    term_puts("\x1b[?1049l");
+}
+
 void tg_cmd(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "";
     int in = !strcmp(what, "login"), out = !strcmp(what, "logout");
     memset(&t, 0, sizeof t);
     int known = remember();
-    if (argc > 2 || (argc == 2 && !in && !out))
-        t.why = "tg, tg login or tg logout";
+    if ((in || out) && argc > 2)
+        t.why = "tg login or tg logout";
     else if (in && known)
         fail("signed in already (tg logout ends it)");
     else if (in && !t.why)
-        login();
-    else if (!known)
+        login(); else if (!known)
         fail("not signed in, type: tg login");
     else {
-        unsigned start = plat_millis();
         if (out)
             log_out();
         else {
-            begin(0xedd4882a); /* updates.getState */
-            if (call() != 0xa56c2a3e && !t.error[0])
-                fail("strange answer");
+            size_t n = 0;
+            for (int i = 1; i < argc && n + 1 < sizeof t.words; i++)
+                n += (size_t)snprintf(t.words + n, sizeof t.words - n, "%s%s", i > 1 ? " " : "", argv[i]);
+            chats();
         }
         int gone = !t.why && t.error[0] && t.code == 401; /* ended from another device */
         if (!t.why && (gone || (out && !t.error[0]))) {
@@ -1319,13 +2002,8 @@ void tg_cmd(int argc, char **argv)
             fail("Telegram ended this sign-in, type: tg login");
         else if (gone)
             t.error[0] = '\0';
-        if (!t.why && !t.error[0]) {
-            if (out)
-                snprintf(t.text, sizeof t.text, "signed out");
-            else
-                snprintf(t.text, sizeof t.text, "signed in, server %d answered in %u ms", t.dc, plat_millis() - start);
-            say(t.text);
-        }
+        if (out && !t.why && !t.error[0])
+            say("signed out");
     }
     hang_up();
     explain();
