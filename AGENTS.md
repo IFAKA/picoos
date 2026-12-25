@@ -122,6 +122,7 @@ it: a change appends its new data and the whole directory (header page last), so
 or a cut or a given-up file left the tail unerased, all files are copied into the other slot (slow: the whole files). Limits: 1,048,320 bytes for data + 12
 bytes + path per entry; one file written at a time. A picoos from before the journal shows only the last full copy: going back to it is safe at the trial
 (nothing is saved before `y`), but `update` to such an old build later shows old files. Flashing a new program keeps the files.
+`tests/flashfs.c` runs `flashfs.c` alone with 16 KB slots (`FFS_SLOT`): the power goes in every single flash operation, 10,000 times in 2 s.
 The saved Wi-Fi name + password are plain bytes in their own 4 KB sector at 3 MB (no command shows them).
 No heap and no host headers elsewhere, buffers are static, stack frames stay under 1 KB.
 

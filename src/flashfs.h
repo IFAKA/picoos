@@ -10,7 +10,9 @@
 
 #include <stdint.h>
 
+#ifndef FFS_SLOT /* tests/flashfs.c makes it small */
 #define FFS_SLOT (1024u * 1024u)
+#endif
 /* where the second of the old 512 KB slots sat; the first one is where slot 1 is now */
 #define FFS_OLD_SLOT1 (FFS_SLOT + FFS_SLOT / 2)
 #define FFS_SIZE (2u * FFS_SLOT)

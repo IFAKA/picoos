@@ -24,7 +24,7 @@
 static uint8_t *flash;
 static uint8_t screen[LCD_H][LCD_W][2];
 static const char *screen_path;
-static long ops, erases, cut = -1;
+static long ops, cut = -1;
 static int x0, x1, y0, y1;
 
 static void die(const char *why)
@@ -97,7 +97,6 @@ static void operation(uint32_t off, const uint8_t *page)
     if (off % n || off >= FFS_REGION)
         die("unaligned or out of range flash operation");
     int fail = ++ops == cut;
-    erases += !page;
     if (fail)
         n /= 2;
     for (uint32_t i = 0; i < n; i++) {
@@ -324,7 +323,7 @@ int main(int argc, char **argv)
     net_boot();
     shell_run();
     dump();
-    fprintf(stderr, "ops %ld erases %ld\n", ops, erases);
+    fprintf(stderr, "ops %ld\n", ops);
     return 0;
 }
 

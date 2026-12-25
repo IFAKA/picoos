@@ -58,6 +58,10 @@ build/hidkeys-test: tests/hidkeys.c src/hidkeys.c src/hidkeys.h src/keys.c src/p
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/hidkeys.c src/hidkeys.c src/keys.c
 
 # a new picoos swapped in, with the power cut at every flash operation
+build/flashfs-test: tests/flashfs.c src/flashfs.c src/fs.c src/flashfs.h src/os.h src/plat.h Makefile
+	@mkdir -p build
+	$(CC) $(filter-out -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -O2 -Isrc -DFFS_SLOT=16384u -o $@ tests/flashfs.c src/flashfs.c src/fs.c
+
 build/swap-test: tests/swap.c src/swap.c src/swap.h Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -O2 -Isrc -o $@ tests/swap.c src/swap.c
@@ -70,11 +74,13 @@ build/sound-test: tests/sound.c src/sound.c src/sound.h src/sbcring.h Makefile
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -isystem $(SBC)/include -o $@ tests/sound.c src/sound.c build/sbc/*.o
 
 # the parts share nothing, so they run at the same time
-CHECKS = check-swap check-keys check-link check-mac check-asan check-sim check-sound
-check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test build/sound-test
+CHECKS = check-swap check-files check-keys check-link check-mac check-asan check-sim check-sound
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test build/flashfs-test build/sound-test
 	@$(MAKE) --no-print-directory -j4 $(CHECKS)
 check-swap:
 	build/swap-test
+check-files:
+	build/flashfs-test
 check-keys:
 	build/hidkeys-test
 check-link:
