@@ -39,23 +39,24 @@ static void show_line(const char *line, size_t len, size_t cur)
     plat_screen_size(&rows, &cols);
     if (cols < 10) cols = 10;
     size_t cwd_len = strlen(sh.cwd);
+    size_t cwd_cols = term_columns(sh.cwd, cwd_len);
     size_t cwd_room = (size_t)cols / 2;
-    const char *cwd = cwd_len > cwd_room ? sh.cwd + cwd_len - cwd_room : sh.cwd;
-    size_t prompt = strlen(cwd) + 2;
+    const char *cwd = cwd_cols > cwd_room ? sh.cwd + term_bytes(sh.cwd, cwd_len, cwd_cols - cwd_room) : sh.cwd;
+    size_t prompt = term_columns(cwd, strlen(cwd)) + 2;
     size_t room = (size_t)cols - prompt - 1;
-    size_t from = cur > room ? cur - room : 0;
-    size_t n = len - from < room ? len - from : room;
+    size_t typed = term_columns(line, cur);
+    size_t from = typed > room ? term_bytes(line, len, typed - room) : 0;
 
     term_putc('\r');
     term_text(cwd);
     term_puts("$ ");
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)line[from + i];
-        term_putc(c >= 127 ? '?' : (char)c);
+    for (size_t at = from, n = 0, next; at < len && n < room; at = next, n++) {
+        next = term_next(line, len, at);
+        term_puts(term_cell(line + at, next - at));
     }
     term_puts("\x1b[K\r");
     char seq[24];
-    snprintf(seq, sizeof seq, "\x1b[%uC", (unsigned)(prompt + cur - from));
+    snprintf(seq, sizeof seq, "\x1b[%uC", (unsigned)(prompt + term_columns(line + from, cur - from)));
     term_puts(seq);
 }
 
@@ -107,9 +108,9 @@ static int read_line(void)
             sh.line[0] = '\0';
             overflow = back = 0;
         } else if (k == KEY_LEFT) {
-            if (cur > 0) cur--;
+            if (cur > 0) cur = term_back(sh.line, cur);
         } else if (k == KEY_RIGHT) {
-            if (cur < len) cur++;
+            if (cur < len) cur = term_next(sh.line, len, cur);
         } else if (k == KEY_HOME || k == CTRL('a')) {
             cur = 0;
         } else if (k == KEY_END || k == CTRL('e')) {
@@ -128,12 +129,13 @@ static int read_line(void)
             sh.line[len = cur] = '\0';
         } else if (k == KEY_BACKSPACE || k == KEY_DELETE) {
             if (k == KEY_BACKSPACE && cur > 0)
-                cur--;
+                cur = term_back(sh.line, cur);
             else if (k == KEY_BACKSPACE)
                 continue;
             if (cur < len) {
-                memmove(sh.line + cur, sh.line + cur + 1, len - cur);
-                len--;
+                size_t n = term_next(sh.line, len, cur) - cur;
+                memmove(sh.line + cur, sh.line + cur + n, len - cur - n + 1);
+                len -= n;
             }
         } else if (k == KEY_UP || k == KEY_DOWN) {
             int to = back + (k == KEY_UP ? 1 : -1);

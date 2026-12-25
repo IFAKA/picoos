@@ -17,7 +17,13 @@ void term_put(const char *s, size_t n);
 void term_puts(const char *s);
 void term_putc(char c);
 void term_text(const char *s); /* control bytes shown as '?' */
-const char *term_ascii(unsigned u); /* the nearest thing the font has; good until the next call */
+const char *term_ascii(unsigned u); /* the nearest thing the font has, as UTF-8; good until the next call */
+/* text is UTF-8: one character is one column on the screen */
+size_t term_next(const char *s, size_t n, size_t at); /* where the character after the one at `at` begins */
+size_t term_back(const char *s, size_t at);           /* where the character before `at` begins */
+size_t term_columns(const char *s, size_t n);         /* characters in n bytes */
+size_t term_bytes(const char *s, size_t n, size_t columns); /* bytes of the first `columns` characters */
+const char *term_cell(const char *s, size_t len);     /* what to print for one character of a file: one column */
 char term_plain(char c);       /* '?' for a control byte; new line and tab stay */
 void term_data(const char *s, size_t n); /* a file's bytes: plain on the screen, untouched in a pipe */
 int term_key(void);            /* flushes, then waits for a key */

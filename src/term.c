@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "glyphs.h"
 #include "os.h"
 
 static char out[1024];
@@ -82,14 +83,19 @@ const char *term_ascii(unsigned u)
 {
     static const char latin[] = /* U+00C0..U+00FF */
         "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    static char one[2];
+    static char one[4];
+    int code = glyph_code(u);
+    if (code && code <= GLYPH_LETTERS) {
+        one[glyph_utf8(u, one)] = '\0';
+        return one;
+    }
+    one[1] = '\0';
     if ((u >= 0xC0 && u <= 0xFF) || (u >= 32 && u < 127)) {
         one[0] = u < 127 ? (char)u : latin[u - 0xC0];
         return one;
     }
     switch (u) {
     case 0xA0: return " ";
-    case 0xA1: return "!";
     case 0x2018: case 0x2019: return "'";
     case 0x201C: case 0x201D: case 0xAB: case 0xBB: return "\"";
     case 0x2013: case 0x2014: case 0x2212: return "-";
@@ -101,6 +107,60 @@ const char *term_ascii(unsigned u)
     case 0xAD: case 0x200B: case 0xFEFF: case 0xFE0F: return "";
     }
     return "?";
+}
+
+size_t term_next(const char *s, size_t n, size_t at)
+{
+    size_t end = at + 1;
+    if ((unsigned char)s[at] >= 0xC0)
+        while (end < n && end < at + 4 && (s[end] & 0xC0) == 0x80)
+            end++;
+    return end;
+}
+
+size_t term_back(const char *s, size_t at)
+{
+    size_t from = at - 1;
+    while (from && from + 4 > at && (s[from] & 0xC0) == 0x80)
+        from--;
+    return term_next(s, at, from) == at ? from : at - 1; /* stray bytes go one by one */
+}
+
+size_t term_columns(const char *s, size_t n)
+{
+    size_t columns = 0;
+    for (size_t at = 0; at < n; at = term_next(s, n, at))
+        columns++;
+    return columns;
+}
+
+size_t term_bytes(const char *s, size_t n, size_t columns)
+{
+    size_t at = 0;
+    while (at < n && columns--)
+        at = term_next(s, n, at);
+    return at;
+}
+
+const char *term_cell(const char *s, size_t len)
+{
+    static char one[5];
+    unsigned u = (unsigned char)s[0];
+    if (len == 1) {
+        one[0] = u < 32 || u >= 127 ? '?' : (char)u;
+        one[1] = '\0';
+        return one;
+    }
+    u &= 0x3Fu >> (len - 1);
+    for (size_t i = 1; i < len; i++)
+        u = u << 6 | (s[i] & 63u);
+    if (glyph_code(u)) {
+        memcpy(one, s, len);
+        one[len] = '\0';
+        return one;
+    }
+    const char *near = term_ascii(u);
+    return near[0] && !near[1] ? near : "?";
 }
 
 char term_plain(char c)
@@ -154,10 +214,10 @@ int term_line(const char *prompt, char *to, size_t size, int secret)
             return -1;
         }
         if (k == KEY_BACKSPACE && n) {
-            n--;
+            n = term_back(to, n);
             if (!secret)
                 term_puts("\b \b");
-        } else if (k >= 32 && k < (secret ? 256 : 127)) {
+        } else if (k >= 32 && k < 256 && k != 127) {
             if (n + 1 >= size) {
                 too_long = secret; /* it cannot be seen, so it must be said */
                 continue;

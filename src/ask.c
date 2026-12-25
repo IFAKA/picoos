@@ -276,12 +276,13 @@ static int copy(const char *p, char *out, size_t size)
 
 static void word_out(void)
 {
-    if (talk->col + (int)talk->word_len > talk->cols - 1 && talk->col) {
+    int wide = (int)term_columns(talk->word, talk->word_len);
+    if (talk->col + wide > talk->cols - 1 && talk->col) {
         term_putc('\n');
         talk->col = 0;
     }
     term_put(talk->word, talk->word_len);
-    talk->col += (int)talk->word_len;
+    talk->col += wide;
     talk->word_len = 0;
 }
 
@@ -298,11 +299,11 @@ static void print(const char *p)
                 term_putc(' '), talk->col++;
             continue;
         }
-        for (const char *s = term_ascii(u); *s; s++) {
-            if (talk->word_len == sizeof talk->word)
-                word_out();
-            talk->word[talk->word_len++] = *s;
-        }
+        const char *s = term_ascii(u);
+        if (talk->word_len + strlen(s) > sizeof talk->word)
+            word_out();
+        while (*s)
+            talk->word[talk->word_len++] = *s++;
     }
     word_out();
     term_putc('\n');

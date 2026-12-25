@@ -3,7 +3,9 @@
 
 #include "console.h"
 #include "font5x7.h"
+#include "glyphs.h"
 #include "lcd.h"
+#include "os.h"
 
 #define INVERSE 0x80
 #define LEFT_PX ((LCD_W - CON_COLS * 6) / 2)
@@ -33,6 +35,8 @@ static struct {
     int insert, no_wrap, app_keys, other; /* other: the second screen is up */
     int shift, graphics[2];    /* the VT100 line-drawing set */
     unsigned char last;        /* what CSI b repeats */
+    unsigned utf;              /* the character being put together */
+    int utf_more;              /* bytes it still needs */
     char reply[64];            /* answers to the server, until ssh takes them */
     int nreply;
     char banner[CON_COLS + 1], status[16];
@@ -52,10 +56,12 @@ static void clear_all(void)
 static void draw_cell(int row, int col, unsigned char v)
 {
     uint8_t px[6 * 8 * 2];
-    const uint8_t *glyph = font5x7[(v & 127) - 32];
+    int code = v & 127;
+    const uint8_t *glyph = code < 32 ? font_extra[code - 1] : font5x7[code - 32];
+    int joins = code > GLYPH_LETTERS && code <= GLYPH_LETTERS + 13; /* lines, block and shade fill the gap */
     for (int y = 0; y < 8; y++) {
         for (int x = 0; x < 6; x++) {
-            int ink = x < 5 && (glyph[x] >> y & 1);
+            int ink = (x < 5 || joins) && (glyph[x < 5 ? x : 3] >> y & 1);
             if (v & INVERSE)
                 ink = !ink;
             px[(y * 6 + x) * 2] = px[(y * 6 + x) * 2 + 1] = ink ? 0xFF : 0x00;
@@ -462,13 +468,116 @@ static void sequence(unsigned char c)
     }
 }
 
+/* the VT100 line letters, and what each looks like here */
+static const char dec_letters[] = "`ajklmnopqrstuvwx~";
+static const unsigned char dec_codes[] = { 24, 23, 16, 14, 13, 15, 21, 11, 11, 11, 11, 11, 17, 18, 20, 19, 12, 24 };
+_Static_assert(sizeof dec_codes == sizeof dec_letters - 1, "a code for each letter");
+_Static_assert(sizeof font_extra / sizeof font_extra[0] == sizeof glyph_unicode / sizeof glyph_unicode[0],
+               "a picture for each glyph");
+
+static int dec_code(unsigned char c) /* 0: not a line letter */
+{
+    const char *p = c ? strchr(dec_letters, c) : NULL;
+    return p ? dec_codes[p - dec_letters] : 0;
+}
+
+/* heavy, double, dashed and rounded lines (U+2500..) as their plain one */
+static int box_code(unsigned u)
+{
+    static const char like[] = "qqxxqqxxqqxxllllkkkkmmmmjjjjttttttttuuuuuuuuwwwwwwwwvvvvvvvvnnnn"
+                               "nnnnnnnnnnnnqqxxqxlllkkkmmmjjjtttuuuwwwvvvnnnlkjm/\\Xqxqxqxqxqxqx";
+    _Static_assert(sizeof like == 129, "U+2500..U+257F");
+    char c = like[u - 0x2500];
+    int code = dec_code((unsigned char)c);
+    return code ? code : c;
+}
+
+/* cells the server moves its cursor by: 0, 1 or 2 */
+static int width(unsigned u)
+{
+    static const uint16_t wide[][2] = {
+        { 0x1100, 0x115F }, { 0x231A, 0x231B }, { 0x23E9, 0x23EC }, { 0x23F0, 0x23F0 }, { 0x23F3, 0x23F3 },
+        { 0x25FD, 0x25FE }, { 0x2614, 0x2615 }, { 0x2648, 0x2653 }, { 0x267F, 0x267F }, { 0x2693, 0x2693 },
+        { 0x26A1, 0x26A1 }, { 0x26AA, 0x26AB }, { 0x26BD, 0x26BE }, { 0x26C4, 0x26C5 }, { 0x26CE, 0x26CE },
+        { 0x26D4, 0x26D4 }, { 0x26EA, 0x26EA }, { 0x26F2, 0x26F5 }, { 0x26FA, 0x26FA }, { 0x26FD, 0x26FD },
+        { 0x2705, 0x2705 }, { 0x270A, 0x270B }, { 0x2728, 0x2728 }, { 0x274C, 0x274C }, { 0x274E, 0x274E },
+        { 0x2753, 0x2755 }, { 0x2757, 0x2757 }, { 0x2795, 0x2797 }, { 0x27B0, 0x27B0 }, { 0x27BF, 0x27BF },
+        { 0x2B1B, 0x2B1C }, { 0x2B50, 0x2B50 }, { 0x2B55, 0x2B55 }, { 0x2E80, 0x303E }, { 0x3041, 0xA4CF },
+        { 0xAC00, 0xD7A3 }, { 0xF900, 0xFAFF }, { 0xFE30, 0xFE4F }, { 0xFF00, 0xFF60 }, { 0xFFE0, 0xFFE6 },
+    };
+    if ((u >= 0x300 && u <= 0x36F) || (u >= 0x20D0 && u <= 0x20FF) || (u >= 0x200B && u <= 0x200F) ||
+        (u >= 0xFE00 && u <= 0xFE0F) || (u >= 0xFE20 && u <= 0xFE2F) || u == 0xAD || u == 0xFEFF ||
+        (u >= 0xE0000 && u <= 0xE01EF))
+        return 0; /* marks that sit on the letter before */
+    if ((u >= 0x1F300 && u <= 0x1F64F) || (u >= 0x1F680 && u <= 0x1F6FF) || (u >= 0x1F900 && u <= 0x1F9FF) ||
+        (u >= 0x1FA70 && u <= 0x1FAFF) || (u >= 0x20000 && u <= 0x3FFFD))
+        return 2;
+    for (size_t i = 0; i < sizeof wide / sizeof wide[0]; i++)
+        if (u >= wide[i][0] && u <= wide[i][1])
+            return 2;
+    return 1;
+}
+
+/* the cell for a character past ASCII that takes one column */
+static unsigned char cell_for(unsigned u)
+{
+    int code = glyph_code(u);
+    if (code)
+        return (unsigned char)code;
+    if (u >= 0x2500 && u <= 0x257F)
+        return (unsigned char)box_code(u);
+    if (u >= 0x2580 && u <= 0x259F) /* blocks and shades */
+        return (unsigned char)glyph_code(u >= 0x2591 && u <= 0x2593 ? 0x2591 : 0x2588);
+    if (u == 0x2022 || u == 0x2219 || u == 0x25CF || u == 0x23FA)
+        return (unsigned char)glyph_code(0xB7);
+    if (u == 0x23BF)
+        return (unsigned char)glyph_code(0x2514);
+    if (u == 0x276F || u == 0x25B6 || u == 0x25B8)
+        return '>';
+    if (u == 0x2713 || u == 0x2714)
+        return 'v';
+    if (u == 0x2717 || u == 0x2718)
+        return 'x';
+    if ((u >= 0x2722 && u <= 0x274B) || (u >= 0x2800 && u <= 0x28FF)) /* spinners */
+        return '*';
+    char near = term_ascii(u)[0];
+    return near ? (unsigned char)near : '?';
+}
+
+static void show(unsigned u)
+{
+    int n = width(u);
+    if (n == 1) {
+        put_char(cell_for(u));
+    } else if (n == 2) {
+        if (con.cur.col == CON_COLS - 1 && !con.cur.wrap && !con.no_wrap)
+            put_cell((unsigned char)' '); /* it does not fit: it goes whole to the next line */
+        put_char('?');
+        put_char(' ');
+    }
+}
+
 static void text(unsigned char c)
 {
-    if ((c & 0xC0) == 0x80) /* one mark per UTF-8 character */
+    if (con.utf_more && (c & 0xC0) == 0x80) {
+        con.utf = con.utf << 6 | (c & 63u);
+        if (!--con.utf_more)
+            show(con.utf);
         return;
-    if (con.graphics[con.shift] && c >= 'j' && c <= 'x')
-        c = c == 'q' ? '-' : c == 'x' ? '|' : '+';
-    put_char(c);
+    }
+    if (con.utf_more) {
+        con.utf_more = 0;
+        put_char('?'); /* a character cut short */
+    }
+    if (c >= 0xC0 && c < 0xF8) {
+        con.utf_more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+        con.utf = c & (0x3Fu >> con.utf_more);
+    } else if (c >= 0x80) {
+        put_char('?');
+    } else {
+        int line = con.graphics[con.shift] ? dec_code(c) : 0;
+        put_char(line ? (unsigned char)line : c);
+    }
 }
 
 static void feed(unsigned char c)
@@ -548,9 +657,12 @@ void console_write(const char *s, size_t n)
 
 void console_banner(const char *text)
 {
-    size_t n = 0;
-    for (; text && text[n] && n < CON_COLS; n++)
-        con.banner[n] = text[n] >= 32 && text[n] < 127 ? text[n] : '?';
+    size_t n = 0, len = text ? strlen(text) : 0;
+    for (size_t at = 0; at < len && n < CON_COLS; at = term_next(text, len, at)) {
+        const char *c = term_cell(text + at, term_next(text, len, at) - at);
+        int code = c[1] ? glyph_code((((unsigned char)c[0] & 31u) << 6) | (c[1] & 63u)) : (unsigned char)c[0];
+        con.banner[n++] = (char)(code ? code : '?');
+    }
     con.banner[n] = '\0';
     flush();
 }

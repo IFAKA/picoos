@@ -104,9 +104,14 @@ static void unicode(unsigned u)
 {
     if (u < 128)
         visible((char)u);
-    else
-        for (const char *s = term_ascii(u); *s; s++)
-            visible(*s);
+    else {
+        const char *s = term_ascii(u);
+        if (wb.len + strlen(s) + 2 > PAGE) /* half a letter is worse than none */
+            wb.full = 1;
+        else
+            while (*s)
+                visible(*s++);
+    }
 }
 
 static void utf8(unsigned char c)
@@ -469,10 +474,10 @@ static void failed(const char *cmd, const char *why)
 static size_t line_end(size_t at, int cols, size_t *next)
 {
     size_t i = at, space = 0;
-    while (i < wb.len && wb.text[i] != '\n' && i - at < (size_t)cols) {
+    for (int col = 0; i < wb.len && wb.text[i] != '\n' && col < cols; col++) {
         if (wb.text[i] == ' ')
             space = i;
-        i++;
+        i = term_next(wb.text, wb.len, i);
     }
     if (i >= wb.len) {
         *next = wb.len;
@@ -514,7 +519,7 @@ static void draw(size_t top, int rows, int cols, const char *note)
     term_puts(seq);
     snprintf(status, sizeof status, "%s", note[0] ? note : "N Enter link  b back  o go  / search  s save  q quit");
     if ((int)strlen(status) >= cols)
-        status[cols - 1] = '\0';
+        status[term_bytes(status, strlen(status), (size_t)cols - 1)] = '\0';
     term_puts("\x1b[7m");
     term_text(status);
     term_puts("\x1b[0m\x1b[?25h");

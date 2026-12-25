@@ -630,10 +630,12 @@ APART static const char *list(void)
             continue;
         listed = i + 1;
         char *shown = m.line;
-        int n = snprintf(shown, sizeof m.line, "%2d%c %-6s %-14.14s %s", i + 1, r->unread ? '*' : ' ', r->day, r->from,
-                         r->subject);
+        int from = (int)term_bytes(r->from, strlen(r->from), 14); /* 14 characters, not bytes */
+        int pad = 14 - (int)term_columns(r->from, (size_t)from);
+        int n = snprintf(shown, sizeof m.line, "%2d%c %-6s %.*s%*s %s", i + 1, r->unread ? '*' : ' ', r->day, from,
+                         r->from, pad, "", r->subject);
         if (!term_captured() && cols > 0 && n >= cols)
-            shown[cols - 1] = '\0';
+            shown[term_bytes(shown, strlen(shown), (size_t)cols - 1)] = '\0';
         term_text(shown);
         term_putc('\n');
     }

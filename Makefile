@@ -7,7 +7,7 @@ NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/plat_posix.c
-HDR = src/os.h src/plat.h src/keys.h $(NL)/src/nl.h src/link.h src/http.h
+HDR = src/os.h src/plat.h src/keys.h src/glyphs.h $(NL)/src/nl.h src/link.h src/http.h
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)

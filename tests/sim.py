@@ -224,6 +224,13 @@ def test_hints(flash):
     png(labels, SCREEN.replace("screen", "hints"))
 
 
+GLYPHS = "ñÑáéíóúü¿¡─│┌┐└┘├┤┬┴┼█░·…←↑→↓"  # the cell codes 1.., as in src/glyphs.h
+
+
+def shown(code):
+    return GLYPHS[code - 1] if 0 < code <= len(GLYPHS) else chr(code)
+
+
 def term(data):
     """The console as ssh uses it: (its answers, application arrows, 30 lines, the inverse cells)."""
     p = subprocess.run([SIM, "--term"], input=data if isinstance(data, bytes) else data.encode(),
@@ -233,7 +240,7 @@ def term(data):
     answers, mode = p.stdout[:-30 * 53].rsplit(b"\n", 1)[0].rsplit(b"\n", 1)[0], p.stdout[:-30 * 53].rsplit(b"\n", 2)[1]
     rows = [cells[r * 53:(r + 1) * 53] for r in range(30)]
     inverse = {(r, c) for r in range(30) for c in range(53) if rows[r][c] & 128}
-    return answers, mode == b"1", ["".join(chr(b & 127) for b in row).rstrip() for row in rows], inverse
+    return answers, mode == b"1", ["".join(shown(b & 127) for b in row).rstrip() for row in rows], inverse
 
 
 E, REMOTE = "\x1b[", "\x1b[?7701h"  # ssh says: a remote shell
@@ -296,6 +303,48 @@ def test_term_swallowed(flash):
           "?2004h" + E + "!p" + E + ">4;2mf" + E + "22;0;0tg", "abcdefg")
     shows("\x1b[>\x1b[?1lok", "ok")  # vt220's own start-up string
     shows("ab" + E + "\r1Cz", "az")  # a control byte inside a sequence still works
+
+
+def test_term_utf8(flash):
+    shows(GLYPHS, GLYPHS)
+    shows("╭━╗┃╌▀▒ ÀΩ’ ●⠋✓", "┌─┐│─█░ A?' ·*v")  # no picture of its own: the nearest
+    shows("a\u0301b\ufe0f\u200bc", "abc")  # marks take no cell
+    shows(b"a\xf1b\x80c", "a?b?c")  # latin-1 from a remote: shown as broken, the rest stays
+
+
+def test_term_wide(flash):
+    """CJK and emoji move the cursor two cells, as the server counts them."""
+    shows("漢x😀y✅z", "? x? y? z")
+    shows("x" * 52 + "漢", "x" * 52, "?")  # it does not fit: whole on the next line
+
+
+def test_term_line_set(flash):
+    shows("\x1b(0lqwqk\r\nx x x\r\ntqnqu\r\nmqvqj\x1b(B q", "┌─┬─┐", "│ │ │", "├─┼─┤", "└─┴─┘ q")
+
+
+def test_typed_letters(flash):
+    """A letter of two bytes is one step for the arrows and the erasing keys."""
+    left = "\x1b[D"
+    run(flash, "echo añ\x7fo > a\recho ñ > b" + left * 4 + "z\recho ñ > c" + left * 5 + "\x1b[3~y\r")
+    got = [cat(flash, f).encode("latin1").decode() for f in "abc"]
+    assert got == ["ao\n", "ñz\n", "y\n"], got
+
+
+def test_editor_letters(flash):
+    left = "\x1b[D"
+    run(flash, "edit f\rañob\ncé" + left + "\x1b[3~x\x1b[A\x7f" + CTRL_S + CTRL_Q)
+    got = cat(flash, "f").encode("latin1").decode()
+    assert got.rstrip() == "aob\ncx", got
+
+
+def test_editor_shows_letters(flash):
+    """A file with Spanish letters shows them in the editor, in the same cells as plain ones."""
+    for name, word in (("a", "ano"), ("b", "año")):
+        run(flash, "edit %s\r%s\x13\x11" % (name, " ".join([word] * 20)))
+    plain = run(flash, "clear\redit a\r")[3]
+    spanish = run(flash, "clear\redit b\r")[3]
+    diff = sum(x != y for x, y in zip(plain, spanish))
+    assert 0 < diff < 4000, diff  # the tildes and the name, nothing shifted
 
 
 def test_term_answers(flash):

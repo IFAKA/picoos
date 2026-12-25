@@ -3,10 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "glyphs.h"
 #include "os.h"
 
 #define COLS_MAX 80
 #define ROWS_MAX 30
+#define WORD_MAX (2 * COLS_MAX + 1) /* a Spanish letter is 2 bytes */
 
 enum { NOT_A_TARGET, A_URL, AN_IP, A_LOGIN, A_FILE, A_DIR };
 
@@ -16,9 +18,11 @@ typedef struct {
 
 static const char keys[] = "asdfghjklqwertyuiopzxcvbnm";
 
+/* a cell holds ASCII, or the code of a glyph: the letters belong to words, lines and signs do not */
 static int is_break(char c)
 {
-    return (c & 127) <= ' ' || strchr("()[]{}<>\"'`,;|", c & 127);
+    int code = c & 127;
+    return code == ' ' || (code > GLYPH_LETTERS && code < ' ') || (code > ' ' && strchr("()[]{}<>\"'`,;|", code));
 }
 
 static int is_ip(const char *s)
@@ -51,22 +55,28 @@ static int classify(const char *cwd, char *word, char *path, int *line)
     return info.type == PLAT_DIR ? A_DIR : A_FILE;
 }
 
-/* The word at cells[from..to), without the punctuation that ends a sentence. */
-static size_t take(const char *cells, int from, int to, char *word)
+static int cell_text(char cell, char *to) /* to holds 3 bytes; returns how many */
 {
+    int code = cell & 127;
+    return glyph_utf8(code < ' ' && code ? glyph_unicode[code - 1] : (unsigned)code, to);
+}
+
+/* The word at cells[from..to), without the punctuation that ends a sentence. Returns its cells. */
+static int take(const char *cells, int from, int to, char *word)
+{
+    while (to > from && strchr(".:!?", cells[to - 1] & 127))
+        to--;
     size_t n = 0;
     for (int c = from; c < to; c++)
-        word[n++] = (char)(cells[c] & 127);
-    while (n && strchr(".:!?", word[n - 1]))
-        n--;
+        n += (size_t)cell_text(cells[c], word + n);
     word[n] = '\0';
-    return n;
+    return to - from;
 }
 
 /* The lowest targets get the first letters. */
 static int find_spots(const char *cwd, spot *spots)
 {
-    char cells[COLS_MAX], word[COLS_MAX + 1], path[OS_PATH_MAX];
+    char cells[COLS_MAX], word[WORD_MAX], path[OS_PATH_MAX];
     int count = 0, line;
     for (int r = ROWS_MAX - 1; r >= 0; r--) {
         int cols = plat_screen_row(r, cells, sizeof cells);
@@ -78,7 +88,7 @@ static int find_spots(const char *cwd, spot *spots)
             int end = c;
             while (end < cols && !is_break(cells[end]))
                 end++;
-            size_t n = take(cells, c, end, word);
+            int n = take(cells, c, end, word);
             if (n && classify(cwd, word, path, &line) != NOT_A_TARGET)
                 spots[count++] = (spot){(unsigned char)r, (unsigned char)c, (unsigned char)n};
             c = end;
@@ -89,8 +99,9 @@ static int find_spots(const char *cwd, spot *spots)
 
 static void put_at(int row, int col, char cell)
 {
-    char seq[32];
-    snprintf(seq, sizeof seq, "\x1b[%d;%dH\x1b[%dm%c\x1b[m", row + 1, col + 1, cell & 0x80 ? 7 : 0, cell & 127);
+    char seq[32], shown[4];
+    shown[cell_text(cell, shown)] = '\0';
+    snprintf(seq, sizeof seq, "\x1b[%d;%dH\x1b[%dm%s\x1b[m", row + 1, col + 1, cell & 0x80 ? 7 : 0, shown);
     term_puts(seq);
 }
 
@@ -98,7 +109,7 @@ int hints_run(const char *cwd, char *out, size_t n, int *line)
 {
     spot spots[sizeof keys - 1];
     char under[sizeof keys - 1];
-    char cells[COLS_MAX], word[COLS_MAX + 1], path[OS_PATH_MAX];
+    char cells[COLS_MAX], word[WORD_MAX], path[OS_PATH_MAX];
 
     term_flush(); /* the screen must hold everything written so far */
     int count = find_spots(cwd, spots);

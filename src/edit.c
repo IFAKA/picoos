@@ -47,7 +47,7 @@ static size_t next_col(size_t col, char c)
 static size_t column_of(size_t pos)
 {
     size_t col = 0;
-    for (size_t i = line_start(pos); i < pos; i++)
+    for (size_t i = line_start(pos); i < pos; i = term_next(ed.text, ed.len, i))
         col = next_col(col, ed.text[i]);
     return col;
 }
@@ -55,8 +55,10 @@ static size_t column_of(size_t pos)
 static size_t pos_at_column(size_t start, size_t want)
 {
     size_t col = 0, i = start;
-    while (i < ed.len && ed.text[i] != '\n' && next_col(col, ed.text[i]) <= want)
-        col = next_col(col, ed.text[i++]);
+    while (i < ed.len && ed.text[i] != '\n' && next_col(col, ed.text[i]) <= want) {
+        col = next_col(col, ed.text[i]);
+        i = term_next(ed.text, ed.len, i);
+    }
     return i;
 }
 
@@ -92,13 +94,12 @@ static void draw(const char *name)
     for (size_t row = 0; row < height; row++) {
         if (i <= ed.len) {
             size_t c = 0;
-            for (; i < ed.len && ed.text[i] != '\n'; i++) {
-                unsigned char b = (unsigned char)ed.text[i];
-                size_t next = next_col(c, (char)b);
-                for (; c < next; c++) {
+            for (size_t after; i < ed.len && ed.text[i] != '\n'; i = after) {
+                after = term_next(ed.text, ed.len, i);
+                const char *shown = ed.text[i] == '\t' ? " " : term_cell(ed.text + i, after - i);
+                for (size_t next = next_col(c, ed.text[i]); c < next; c++)
                     if (c >= ed.left && c < ed.left + width)
-                        term_putc(b == '\t' ? ' ' : b < 32 || b >= 127 ? '?' : (char)b);
-                }
+                        term_puts(shown);
             }
             i++;
         } else {
@@ -112,7 +113,7 @@ static void draw(const char *name)
                      name, ed.dirty ? " *" : "", (unsigned)ed.len,
                      (unsigned)(line + 1), ed.msg[0] ? ed.msg : "^S save ^Q quit");
     if (n >= (int)sizeof status) n = (int)sizeof status - 1;
-    if (n >= cols) status[cols - 1] = '\0';
+    if (n >= cols) status[term_bytes(status, (size_t)n, (size_t)cols - 1)] = '\0';
     term_puts("\x1b[7m");
     term_text(status);
     term_puts("\x1b[K\x1b[0m");
@@ -179,10 +180,11 @@ static void insert(char c)
     ed.dirty = 1;
 }
 
-static void erase(size_t at)
+static void erase(size_t at) /* the whole character there */
 {
-    memmove(ed.text + at, ed.text + at + 1, ed.len - at - 1);
-    ed.len--;
+    size_t n = term_next(ed.text, ed.len, at) - at;
+    memmove(ed.text + at, ed.text + at + n, ed.len - at - n);
+    ed.len -= n;
     ed.dirty = 1;
 }
 
@@ -233,9 +235,9 @@ void edit_run(const char *path, const char *shown_name)
         if (k == CTRL('s')) {
             save(path);
         } else if (k == KEY_LEFT) {
-            if (ed.cur > 0) ed.cur--;
+            if (ed.cur > 0) ed.cur = term_back(ed.text, ed.cur);
         } else if (k == KEY_RIGHT) {
-            if (ed.cur < ed.len) ed.cur++;
+            if (ed.cur < ed.len) ed.cur = term_next(ed.text, ed.len, ed.cur);
         } else if (k == KEY_HOME) {
             ed.cur = line_start(ed.cur);
         } else if (k == KEY_END) {
@@ -249,7 +251,7 @@ void edit_run(const char *path, const char *shown_name)
             if (end < ed.len)
                 ed.cur = pos_at_column(end + 1, ed.want);
         } else if (k == KEY_BACKSPACE) {
-            if (ed.cur > 0) erase(--ed.cur);
+            if (ed.cur > 0) erase(ed.cur = term_back(ed.text, ed.cur));
         } else if (k == KEY_DELETE) {
             if (ed.cur < ed.len) erase(ed.cur);
         } else if (k == KEY_ENTER) {

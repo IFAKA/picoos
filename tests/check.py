@@ -337,9 +337,9 @@ def test_web(sh, root, out):
             b"<h1>Caf&eacute; &amp; t\xc3\xa9</h1><p>one <a href=\"two\">next</a></p>")
     with serve({"/": page, "/two": b"<p>second page</p>"}) as web:
         shown = sh.keys("web %s/%s" % (web.url, EOL), re.compile(rb"q quit"))
-        assert "Cafe & te" in shown and "next[1]" in shown and "menu" not in shown and "var no" not in shown, shown
+        assert "Café & té" in shown and "next[1]" in shown and "menu" not in shown and "var no" not in shown, shown
         sh.keys("1" + EOL, re.compile(rb"second page(.|\n)*q quit"))
-        sh.keys("b", re.compile(rb"Cafe(.|\n)*q quit"))
+        sh.keys("b", re.compile(rb"Caf\xc3\xa9(.|\n)*q quit"))
         sh.keys("q", PROMPT)
 
 
@@ -452,7 +452,7 @@ def ask_test_without_a_key(sh, root, out):
 
 def ask_test_answers(sh, root, out):
     with claude(root, says("Hola \u2014 \"se\u00f1or\"\nbye")) as web:
-        assert 'Hola - "senor"\r\nbye' in sh.keys("ask hi there" + EOL, ASK)
+        assert 'Hola - "señor"\r\nbye' in sh.keys("ask hi there" + EOL, ASK)
     assert web.asked[0]["model"] == "claude-opus-5-6" and web.keys == ["test-key"]
     assert web.asked[0]["messages"] == [{"role": "user", "content": "hi there"}]
 
@@ -712,7 +712,7 @@ def mail_test_list_is_the_newest_15(sh, root, out):
 
 def mail_test_list_decodes_names(sh, root, out):
     with mailbox(root, letter("", sender="=?utf-8?B?Sm9zw6k=?= <j@y.org>", subject="=?iso-8859-1?q?ma=F1ana?=\n =?utf-8?q?_s=C3=AD?=")):
-        assert "Jose           manana si" in sh.cmd("mail")  # the screen has only ASCII
+        assert "José           mañana sí" in sh.cmd("mail")  # the padding counts letters, not bytes
 
 
 def mail_test_number_stays_on_its_message(sh, root, out):
