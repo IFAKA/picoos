@@ -24,6 +24,10 @@ servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
 Over SSH the Pico's screen is the terminal: TERM `vt220` (in every Linux terminfo base, no colours, so highlights come as inverse; it has
 no alternate screen, `?1049` still works for programs that send it). `console.c` does its sequences and the usual xterm ones; `?` answers (`6n`, `c`) go
 back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` runs the console alone (tests `test_term_*` in `tests/sim.py`, with a fuzz one).
+Sound over Bluetooth: `bt sound` (`off`) pairs headphones or a speaker (nearest audio device; saved in BTstack's flash bank, tag `PSND`; the keyboard's key
+and theirs never replace each other). picoos only pairs. The player plays: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
+tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source, player only; needs `pico_btstack_sbc_encoder`). No play or volume keys from
+the headphones. Compiled, never run with a real radio yet; debug lines on USB start with `sound:`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
 other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt and editor (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.

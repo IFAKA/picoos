@@ -1,0 +1,272 @@
+/* sound.h on the radio: an A2DP source (BTstack) that sends the ring of sound.c to the headphones `bt sound` paired.
+ * Only the player builds it. BTstack moves when cyw43 is polled (the player's build) or from its interrupt; calls from
+ * the program take the lwIP lock. No volume or play keys from the headphones (AVRCP): 12 KB of flash more. */
+#include <stdio.h>
+
+#include "btstack.h"
+#include "pico/cyw43_arch.h"
+#include "pico/stdlib.h"
+
+#include "bt_pico.h"
+#include "sbcring.h"
+#include "sound.h"
+
+#define CONNECT_MS 15000
+#define CALL_MS 2000                  /* headphones that called and set nothing up: we do */
+#define PACKET (1 + 5 * SBC_FRAME_MAX) /* fits the usual 672 byte MTU */
+
+static struct {
+    int added, state, want;
+    int asked_stream, open, streaming, asked_start, asked_send;
+    uint16_t cid;                  /* 0: no signalling link */
+    uint8_t seid;
+    bd_addr_t addr;
+    char name[32];
+    uint32_t since;
+    void *mem;
+} snd;
+static uint8_t packet[PACKET], codec[4], record[150];
+
+static const uint8_t capabilities[] = {
+    AVDTP_SBC_44100 << 4 | AVDTP_SBC_JOINT_STEREO,
+    AVDTP_SBC_BLOCK_LENGTH_16 << 4 | AVDTP_SBC_SUBBANDS_8 << 2 | AVDTP_SBC_ALLOCATION_METHOD_LOUDNESS,
+    2, SBC_BITPOOL
+};
+
+static uint32_t now_ms(void) { return to_ms_since_boot(get_absolute_time()); }
+
+static void lost(const char *why, int status)
+{
+    printf("sound: %s (0x%02x)\n", why, status);
+    if (snd.cid)
+        a2dp_source_disconnect(snd.cid); /* so that the next sound_start() can call again */
+    snd.state = SOUND_GONE;
+    snd.cid = 0;
+    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = 0;
+    ring_rest();
+}
+
+/* Starts or suspends the stream to match what sound_play() asked for. */
+static void follow(void)
+{
+    if (!snd.open || snd.asked_start || snd.want == snd.streaming)
+        return;
+    uint8_t status = snd.want ? a2dp_source_start_stream(snd.cid, snd.seid) : a2dp_source_pause_stream(snd.cid, snd.seid);
+    if (status == ERROR_CODE_SUCCESS)
+        snd.asked_start = 1; /* one at a time; a busy link is asked again at the next poll */
+}
+
+static int payload(void)
+{
+    int max = a2dp_max_media_payload_size(snd.cid, snd.seid);
+    return max > PACKET ? PACKET : max;
+}
+
+static void ask(void)
+{
+    if (snd.asked_send || !snd.streaming || !snd.want || !ring_due(time_us_32(), payload()))
+        return;
+    snd.asked_send = 1;
+    a2dp_source_stream_endpoint_request_can_send_now(snd.cid, snd.seid);
+}
+
+static void send(void)
+{
+    uint32_t stamp;
+    snd.asked_send = 0;
+    if (!snd.streaming || !snd.want)
+        return;
+    int n = ring_packet(packet, payload(), &stamp);
+    if (n)
+        a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, packet, (uint16_t)n);
+    ask(); /* more is due after a gap */
+}
+
+static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
+{
+    bd_addr_t who;
+    uint8_t status;
+    (void)channel;
+    (void)size;
+    if (type != HCI_EVENT_PACKET || hci_event_packet_get_type(e) != HCI_EVENT_A2DP_META)
+        return;
+    switch (hci_event_a2dp_meta_get_subevent_code(e)) {
+    case A2DP_SUBEVENT_SIGNALING_CONNECTION_ESTABLISHED:
+        status = a2dp_subevent_signaling_connection_established_get_status(e);
+        a2dp_subevent_signaling_connection_established_get_bd_addr(e, who);
+        if (status != ERROR_CODE_SUCCESS) {
+            if (snd.state == SOUND_LOOKING)
+                lost("no answer", status);
+        } else if (bd_addr_cmp(who, snd.addr) || !snd.mem) {
+            a2dp_source_disconnect(a2dp_subevent_signaling_connection_established_get_a2dp_cid(e)); /* not ours */
+        } else {
+            snd.cid = a2dp_subevent_signaling_connection_established_get_a2dp_cid(e);
+            snd.state = SOUND_LOOKING;
+            snd.since = now_ms();
+            printf("sound: %s answers\n", snd.name);
+        }
+        break;
+    case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION:
+        status = a2dp_subevent_signaling_media_codec_sbc_configuration_get_max_bitpool_value(e);
+        ring_bitpool(status);
+        printf("sound: bitpool %d\n", status);
+        break;
+    case A2DP_SUBEVENT_STREAM_ESTABLISHED:
+        status = a2dp_subevent_stream_established_get_status(e);
+        if (status != ERROR_CODE_SUCCESS) {
+            lost("no stream", status);
+            break;
+        }
+        snd.seid = a2dp_subevent_stream_established_get_local_seid(e);
+        snd.open = 1;
+        snd.state = SOUND_READY;
+        printf("sound: ready, %d bytes a packet\n", payload());
+        follow();
+        break;
+    case A2DP_SUBEVENT_STREAM_STARTED:
+        snd.streaming = 1;
+        snd.asked_start = 0;
+        follow();
+        break;
+    case A2DP_SUBEVENT_STREAM_SUSPENDED:
+        snd.streaming = snd.asked_start = snd.asked_send = 0;
+        ring_rest();
+        follow();
+        break;
+    case A2DP_SUBEVENT_COMMAND_REJECTED:
+        snd.asked_start = 0; /* asked again at the next poll */
+        printf("sound: command refused\n");
+        break;
+    case A2DP_SUBEVENT_STREAMING_CAN_SEND_MEDIA_PACKET_NOW:
+        send();
+        break;
+    case A2DP_SUBEVENT_STREAM_RELEASED:
+        if (snd.open)
+            lost("went away", 0);
+        break;
+    case A2DP_SUBEVENT_SIGNALING_CONNECTION_RELEASED:
+        if (snd.cid && a2dp_subevent_signaling_connection_released_get_a2dp_cid(e) == snd.cid) {
+            snd.cid = 0;
+            lost("went away", 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void add_service(void)
+{
+    a2dp_source_init();
+    a2dp_source_register_packet_handler(on_a2dp);
+    avdtp_stream_endpoint_t *end = a2dp_source_create_stream_endpoint(AVDTP_AUDIO, AVDTP_CODEC_SBC,
+        capabilities, sizeof capabilities, codec, sizeof codec);
+    if (end)
+        snd.seid = avdtp_local_seid(end);
+    sdp_init();
+    a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
+    sdp_register_service(record);
+    gap_set_class_of_device(0x20041C); /* audio source: some headphones look before they call */
+    gap_set_page_timeout(0x2000);      /* 5 s: one radio, Wi-Fi waits while we call */
+    gap_set_allow_role_switch(false);  /* we lead both links, keyboard and sound */
+    snd.added = 1;
+}
+
+/* Calls the headphones, once: when they are off, only sound_start() tries again. */
+static void call(void)
+{
+    if (snd.asked_stream || hci_get_state() != HCI_STATE_WORKING)
+        return;
+    snd.asked_stream = 1;
+    snd.since = now_ms();
+    uint16_t cid = 0;
+    uint8_t status = a2dp_source_establish_stream(snd.addr, &cid);
+    if (status != ERROR_CODE_SUCCESS)
+        lost("cannot call", status);
+    else if (cid)
+        snd.cid = cid;
+}
+
+static void step(void)
+{
+    if (snd.state == SOUND_LOOKING) {
+        if (!snd.cid)
+            call();
+        else if (!snd.asked_stream && now_ms() - snd.since >= CALL_MS)
+            call(); /* they called us and then waited */
+        if (snd.state == SOUND_LOOKING && now_ms() - snd.since >= CONNECT_MS) {
+            lost("too long", 0);
+        }
+    }
+    follow();
+    ask();
+}
+
+void sound_start(void *mem, int size)
+{
+    if (mem != snd.mem) { /* a second try keeps what waits */
+        ring_init(mem, size);
+        snd.mem = mem;
+    }
+    if (snd.state == SOUND_LOOKING || snd.state == SOUND_READY)
+        return;
+    if (!bt_on()) {
+        snd.state = SOUND_GONE;
+        printf("sound: the radio did not start\n");
+        return;
+    }
+    cyw43_arch_lwip_begin();
+    if (!bt_sound_saved(snd.addr, snd.name)) {
+        snd.state = SOUND_NONE;
+    } else {
+        if (!snd.added)
+            add_service();
+        snd.state = SOUND_LOOKING;
+        snd.asked_stream = 0;
+        snd.since = now_ms();
+        printf("sound: calling %s\n", snd.name);
+        step();
+    }
+    cyw43_arch_lwip_end();
+}
+
+int sound_state(void) { return snd.state; }
+
+const char *sound_name(void) { return snd.name; }
+
+void sound_play(int on)
+{
+    if (snd.want == on)
+        return;
+    snd.want = on;
+    cyw43_arch_lwip_begin();
+    if (!on)
+        ring_rest();
+    follow();
+    cyw43_arch_lwip_end();
+}
+
+void sound_poll(void)
+{
+    cyw43_arch_poll(); /* does nothing when BTstack runs from the interrupt */
+    cyw43_arch_lwip_begin();
+    step();
+    cyw43_arch_lwip_end();
+}
+
+void sound_stop(void)
+{
+    if (snd.cid) {
+        cyw43_arch_lwip_begin();
+        a2dp_source_disconnect(snd.cid);
+        cyw43_arch_lwip_end();
+        for (int i = 0; i < 50 && snd.cid; i++) {
+            cyw43_arch_poll();
+            busy_wait_ms(10);
+        }
+    }
+    snd.cid = 0;
+    snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = snd.want = 0;
+    snd.state = SOUND_NONE;
+    snd.mem = NULL;
+}
