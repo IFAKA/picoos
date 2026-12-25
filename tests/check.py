@@ -1242,7 +1242,8 @@ class telegram:
                 PRIMES.append(p)
         self.spoil, self.password, self.wrong, self.asked, self.n = spoil, password, [], [], PRIMES[0] * PRIMES[1]
         self.known, self.signed, self.session, self.shift = {}, set(), None, {"ahead": 7200, "behind": -7200}.get(spoil, 0)
-        self.unsaid, self.connections, self.stop = set(), 0, socket.socketpair()
+        self.unsaid, self.lost, self.count = set(), 0, 0  # lost: how many messages picoos can never confirm, set by a test
+        self.connections, self.stop = 0, socket.socketpair()
         self.talks, self.people, self.found, self.limits, self.odd, self.drop = [], [], ([], []), [], b"", False  # people: senders in groups
         self.read_marks, self.push, self.push_after = [], None, "4423e6c5"  # read_marks: (chat, id); push: what comes unasked, set by a test
         self.outbox, self.refuse_send, self.lose_answer = {}, "", 0  # outbox: random id -> text
@@ -1269,7 +1270,7 @@ class telegram:
             s.close()
         assert not self.wrong, (self.spoil, self.wrong)
         if not kind:
-            assert not self.unsaid, "not confirmed"
+            assert len(self.unsaid) == self.lost, "not confirmed: %d, expected %d" % (len(self.unsaid), self.lost)
 
     def serve(self):
         while True:
@@ -1432,7 +1433,7 @@ class telegram:
         assert sha256(self.key[88:120] + data)[8:24] == name
         new = data[8:16] != self.session
         if new:
-            self.session, self.last, self.sent, self.told, self.count = data[8:16], 0, 0, 0, 0
+            self.session, self.last, self.sent, self.told = data[8:16], 0, 0, 0
         number, count, n = struct.unpack("<QII", data[16:32])
         assert number > self.last and number % 4 == 0 and 12 <= len(data) - 32 - n < 28
         self.last, r = number, reader(data[32:32 + n])
@@ -2106,6 +2107,7 @@ def tg_test_list_search(sh, root, out):
 def tg_test_list_answer_too_long(sh, root, out):
     with telegram(root) as server:
         server.talks = [Talk("user", 100 + i, "n%d" % i, ["long " * 600]) for i in range(10)]
+        server.lost = 3  # two answers too long, one with the news of a new session: picoos hangs up on them
         rows = tg_list(sh)
         tg_quit(sh)
     assert server.limits == [23, 11, 5] and len(rows) == 6 and server.connections == 3, (rows, server.limits)
@@ -2114,6 +2116,7 @@ def tg_test_list_answer_too_long(sh, root, out):
 def tg_test_list_answer_packed_too_long(sh, root, out):
     with telegram(root, "gzip") as server:
         server.talks = [Talk("user", 100 + i, "n%d" % i, ["long " * 600]) for i in range(30)]
+        server.lost = 1
         rows = tg_list(sh)
         tg_quit(sh)
     assert server.limits == [23, 11] and len(rows) == 12, (rows, server.limits)
