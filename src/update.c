@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "mbedtls/sha256.h"
+#include "mbedtls/private/sha256.h"
 
 #include "http.h"
 #include "os.h"

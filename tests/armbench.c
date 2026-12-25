@@ -9,14 +9,14 @@
 #include "lcd.h"
 #include "os.h"
 #include "plat.h"
-#include "mbedtls/aes.h"
-#include "mbedtls/bignum.h"
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/gcm.h"
-#include "mbedtls/rsa.h"
-#include "mbedtls/sha256.h"
-#include "mbedtls/sha512.h"
+#include "mbedtls/private/aes.h"
+#include "mbedtls/private/bignum.h"
+#include "mbedtls/private/ecdsa.h"
+#include "mbedtls/private/ecp.h"
+#include "mbedtls/private/gcm.h"
+#include "mbedtls/private/rsa.h"
+#include "mbedtls/private/sha256.h"
+#include "mbedtls/private/sha512.h"
 
 #include "page.h" /* made by armbench.sh: page_html, page_gz */
 
@@ -216,13 +216,14 @@ static void exp_mod(void) /* Telegram's sign-in: a 2048-bit power */
 
 static void big_setup(void)
 {
-    unsigned char b[256], e[3] = { 1, 0, 1 };
+    unsigned char b[256];
     rng(0, b, sizeof b);
     b[0] |= 0x80;
     b[255] |= 1;
     mbedtls_mpi_read_binary(&n2048, b, sizeof b);
     mbedtls_rsa_init(&rsa);
-    check(!mbedtls_rsa_import_raw(&rsa, b, sizeof b, 0, 0, 0, 0, 0, 0, e, sizeof e), "rsa key");
+    check(!mbedtls_mpi_read_binary(&rsa.MBEDTLS_PRIVATE(N), b, sizeof b) && !mbedtls_mpi_lset(&rsa.MBEDTLS_PRIVATE(E), 65537), "rsa key");
+    rsa.MBEDTLS_PRIVATE(len) = sizeof b;
     rng(0, b, sizeof b);
     b[0] &= 0x7f;
     memcpy(sig, b, sizeof sig);

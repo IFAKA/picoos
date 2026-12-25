@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 bin=${PICO_TOOLCHAIN_PATH:-$HOME/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin}
-tls=${PICO_MBEDTLS_PATH:-$HOME/toolchains/mbedtls-3.6.8}
+tls=${PICO_MBEDTLS_PATH:-$HOME/toolchains/mbedtls-4.1.2}
 out=${OUT:-build/armbench}
 hot=${HOT:-pico/hot.txt}
 mkdir -p "$out"
@@ -53,14 +53,20 @@ one() { # SOURCE NAME-IN-HOT-LIST
 one tests/armbench.c armbench.c
 one "$out/crc.c" flashfs.c
 for f in console lcd term web http find inflate; do one src/$f.c $f.c; done
-for f in aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 sha512 asn1parse asn1write platform \
-         platform_util md rsa rsa_alt_helpers oid cipher cipher_wrap gcm; do one "$tls/library/$f.c" $f.c; done
+inc=
+for f in $(grep '^[a-z]' pico/mbedtls.txt); do
+    case $f in
+    tf-psa*.c) one "$tls/$f" "$(basename "$f")" ;;
+    */) inc="$inc -I$tls/$f" ;;
+    esac
+done
 
 cpu="-mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse"
 # the flags of the board's build (pico/CMakeLists.txt), but for the level
 xargs -n4 -P4 sh -c '"$0/arm-none-eabi-gcc" $1 -std=gnu11 -DNDEBUG -ffunction-sections -fdata-sections \
-    -DMBEDTLS_CONFIG_FILE="\"ssh_mbedtls.h\"" -Isrc -Ipico -I"$2/include" -I"$3" -c "$4" "$5" "$6" "$7"' \
-    "$bin" "$cpu" "$tls" "$out" < "$out/cmds"
+    -DMBEDTLS_CONFIG_FILE="\"ssh_mbedtls.h\"" -DTF_PSA_CRYPTO_CONFIG_FILE="\"ssh_mbedtls.h\"" \
+    -DMBEDTLS_DECLARE_PRIVATE_IDENTIFIERS= -Isrc -Ipico $2 -I"$3" -c "$4" "$5" "$6" "$7"' \
+    "$bin" "$cpu" "$inc" "$out" < "$out/cmds"
 "$bin/arm-none-eabi-objcopy" --weaken "$out/crc.o" # flashfs.c also has files; those of armbench.c stand
 "$bin/arm-none-eabi-gcc" $cpu -nostartfiles --specs=nosys.specs -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
     -T tests/armbench.ld "$out"/*.o -o "$out/armbench.elf" 2> "$out/link.log" || { cat "$out/link.log"; exit 1; }

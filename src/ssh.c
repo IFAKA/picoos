@@ -6,10 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mbedtls/aes.h"
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/sha256.h"
+#include "mbedtls/private/aes.h"
+#include "mbedtls/private/ecdsa.h"
+#include "mbedtls/private/ecp.h"
+#include "mbedtls/private/sha256.h"
 
 #include "os.h"
 

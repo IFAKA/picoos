@@ -10,18 +10,17 @@ set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
          ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c ${SRC}/update.c)
-# the parts of mbedTLS that ssh and web need (their warnings are not ours)
-set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
-set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
-    ${TLS}/ecdsa.c ${TLS}/sha256.c ${TLS}/asn1parse.c ${TLS}/asn1write.c ${TLS}/platform.c ${TLS}/platform_util.c)
-foreach(f ssl_tls ssl_client ssl_msg ssl_ciphersuites ssl_tls12_client ssl_debug_helpers_generated x509 x509_crt pk pk_wrap pk_ecc pkparse oid rsa rsa_alt_helpers ecdh md sha1 sha512 cipher cipher_wrap gcm)
-    list(APPEND THEIRS ${TLS}/${f}.c)
-endforeach()
+# the parts of Mbed TLS that ssh and web need (their warnings are not ours)
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt THEIRS REGEX "^[a-z].*[.]c$")
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt TLS_DIRS REGEX "^[a-z].*/$")
+list(TRANSFORM THEIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
+list(TRANSFORM TLS_DIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
 # tinycue (Apache-2.0, generated model): the ARM compiler warns about a path the Mac build proves unreachable
 set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
-target_include_directories(picoos PRIVATE ${SRC} ${NL}/src $ENV{PICO_MBEDTLS_PATH}/include)
-target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h" CYW43_CHIPSET_FIRMWARE_INCLUDE_FILE="wifi_fw.h")
+target_include_directories(picoos PRIVATE ${SRC} ${NL}/src ${TLS_DIRS})
+target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h" TF_PSA_CRYPTO_CONFIG_FILE="ssh_mbedtls.h"
+    MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS= CYW43_CHIPSET_FIRMWARE_INCLUDE_FILE="wifi_fw.h")
 target_link_options(picoos PRIVATE -Wl,--section-start=.wifi_fw=0x100C0000) # one copy for all programs, wifi_fw.h
 set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024;-Wno-format-truncation")
 # small for every file, the SDK's too; fast only for those hot.txt names (a source's own option comes last, so it wins)

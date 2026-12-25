@@ -10,19 +10,19 @@ SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c
 HDR = src/os.h src/swap.h src/update.h src/plat.h src/keys.h src/glyphs.h $(NL)/src/nl.h src/link.h src/http.h src/tg_table.h
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
-# TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
-PICO_MBEDTLS_PATH ?= $(HOME)/toolchains/mbedtls-3.6.8
-MBED = aes bignum bignum_core constant_time ecp ecp_curves ecdsa sha256 asn1parse asn1write platform platform_util \
-       ssl_tls ssl_client ssl_msg ssl_ciphersuites ssl_tls12_client ssl_debug_helpers_generated x509 x509_crt pk pk_wrap pk_ecc pkparse oid rsa rsa_alt_helpers ecdh md sha1 sha512 cipher cipher_wrap gcm
-MBEDLIB = build/mbed/libmbed.a
-CPPFLAGS += -Isrc -I$(NL)/src -I$(PICO_MBEDTLS_PATH)/include -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"'
+# TLS for ssh and https: the unpacked release of Mbed TLS 4.1; which parts: pico/mbedtls.txt
+PICO_MBEDTLS_PATH ?= $(HOME)/toolchains/mbedtls-4.1.2
+TLS := $(shell grep '^[a-z]' pico/mbedtls.txt)
+MBEDLIB = build/tls/libmbed.a
+CPPFLAGS += -Isrc -I$(NL)/src $(patsubst %/,-I$(PICO_MBEDTLS_PATH)/%,$(filter %/,$(TLS))) -DMBEDTLS_DECLARE_PRIVATE_IDENTIFIERS= \
+            -DMBEDTLS_CONFIG_FILE='"ssh_mbedtls.h"' -DTF_PSA_CRYPTO_CONFIG_FILE='"ssh_mbedtls.h"'
 
 all: picoos-mac
 
-$(MBEDLIB): src/ssh_mbedtls.h Makefile
-	@mkdir -p build/mbed
-	for f in $(MBED); do $(CC) -O2 $(CPPFLAGS) -c -o build/mbed/$$f.o $(PICO_MBEDTLS_PATH)/library/$$f.c || exit 1; done
-	ar rcs $@ build/mbed/*.o
+$(MBEDLIB): src/ssh_mbedtls.h pico/mbedtls.txt Makefile
+	@mkdir -p build/tls
+	for f in $(filter %.c,$(TLS)); do $(CC) -O2 $(CPPFLAGS) -c -o build/tls/$$(basename $$f .c).o $(PICO_MBEDTLS_PATH)/$$f || exit 1; done
+	ar rcs $@ $(patsubst %.c,build/tls/%.o,$(notdir $(filter %.c,$(TLS))))
 
 picoos-mac: $(OBJ) $(MBEDLIB)
 	$(CC) -o $@ $(OBJ) $(MBEDLIB) -lm

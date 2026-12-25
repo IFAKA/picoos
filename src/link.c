@@ -4,6 +4,7 @@
 #include "link.h"
 #include "mbedtls/ssl.h"
 #include "os.h"
+#include "psa/crypto.h"
 
 #define HANDSHAKE_MS 15000
 
@@ -20,10 +21,12 @@ size_t link_ram(void)
     return sizeof ln;
 }
 
-static int rng(void *ctx, unsigned char *out, size_t n)
+/* where the library gets every random number from */
+psa_status_t mbedtls_psa_external_get_random(mbedtls_psa_external_random_context_t *ctx, uint8_t *out, size_t size, size_t *n)
 {
     (void)ctx;
-    return plat_random(out, n);
+    *n = size;
+    return plat_random(out, size) == PLAT_OK ? PSA_SUCCESS : PSA_ERROR_INSUFFICIENT_ENTROPY;
 }
 
 static int bio_send(void *ctx, const unsigned char *p, size_t n)
@@ -87,12 +90,14 @@ int link_secure(const char *host, const struct root *roots, int n)
     ln.wait = HANDSHAKE_MS;
     ln.roots = roots;
     ln.n = n;
-    int r = mbedtls_ssl_config_defaults(&ln.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+    int r = psa_crypto_init() || mbedtls_ssl_config_defaults(&ln.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                         MBEDTLS_SSL_PRESET_DEFAULT);
+    // what is offered is all that is taken: the library's own list also holds RSA-PSS, which it takes without offering it
+    static const uint16_t signs[] = {0x0603, 0x0601, 0x0503, 0x0501, 0x0403, 0x0401, 0};
+    mbedtls_ssl_conf_sig_algs(&ln.conf, signs);
     mbedtls_ssl_conf_authmode(&ln.conf, roots ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
     if (roots)
         mbedtls_ssl_conf_ca_cb(&ln.conf, signer, NULL);
-    mbedtls_ssl_conf_rng(&ln.conf, rng, NULL);
     if (r || mbedtls_ssl_setup(&ln.ssl, &ln.conf) || mbedtls_ssl_set_hostname(&ln.ssl, host)) {
         link_close();
         return PLAT_EIO;

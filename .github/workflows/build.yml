@@ -21,8 +21,11 @@ jobs:
       # the browser's repo is private, so browser.bin is left out: update the browser from a computer
       - uses: actions/checkout@v4
         with: { repository: raspberrypi/pico-sdk, ref: 2.2.0, path: pico-sdk, submodules: true }
-      - uses: actions/checkout@v4
-        with: { repository: Mbed-TLS/mbedtls, ref: v3.6.8, path: mbedtls }
+      - name: Mbed TLS 4.1.2 (the release file; the git tag lacks the generated files)
+        run: |
+          curl -fsSL -o mbedtls.tar.bz2 https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2
+          echo "392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126  mbedtls.tar.bz2" | sha256sum -c
+          mkdir mbedtls && tar xf mbedtls.tar.bz2 -C mbedtls --strip-components=1
       - name: Arm GCC 14.3.rel1
         run: |
           sudo apt-get update && sudo apt-get install -y ninja-build

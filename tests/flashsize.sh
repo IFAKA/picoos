@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 export PICO_SDK_PATH=${PICO_SDK_PATH:-$HOME/pico-sdk}
 export PICO_TOOLCHAIN_PATH=${PICO_TOOLCHAIN_PATH:-$HOME/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin}
-export PICO_MBEDTLS_PATH=${PICO_MBEDTLS_PATH:-$HOME/toolchains/mbedtls-3.6.8}
+export PICO_MBEDTLS_PATH=${PICO_MBEDTLS_PATH:-$HOME/toolchains/mbedtls-4.1.2}
 nl=$NL
 for d in ../nl ../../../nl ../../../../nl; do
     [ -n "$nl" ] || [ ! -d $d ] || nl=$(cd $d && pwd)
