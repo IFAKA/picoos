@@ -15,6 +15,8 @@
 #define DEPTH 4              /* parts inside parts */
 #define DRAFT_MAX (32 * 1024)
 #define QUOTE 1500           /* of the message in a reply */
+#define KEPT 24              /* newest messages of a thread, from each of the two mailboxes */
+#define PART 65536           /* of each message of a thread; its text comes before its files */
 #define PEOPLE 900           /* all the addresses of To or Cc; a line of a mail has at most 998 */
 
 static unsigned uids[ROWS]; /* of the last list, so that `mail 3` is the third of what was shown */
@@ -24,6 +26,18 @@ struct row {
     unsigned uid;
     int here, unread;
     char day[8], from[28], subject[90];
+};
+
+struct piece { /* of a thread */
+    unsigned uid, when;
+    unsigned size : 30, sent : 1, unread : 1;
+};
+
+struct talk {
+    unsigned uid;            /* of the message it was asked with */
+    int n, more;             /* more: older ones were left out */
+    char gmail[24], sent[100], subject[90], refs[200], parent[200];
+    struct piece list[2 * KEPT];
 };
 
 static struct mail {
@@ -36,6 +50,7 @@ static struct mail {
     long left;               /* bytes of a literal still to come; -1: not in one */
     const char *why;
     char said[160];          /* what the server answered to an error */
+    int brief;               /* a message of a thread: sender and date are its only headers */
 
     /* the message */
     char head[900];          /* one header, its lines joined */
@@ -48,7 +63,10 @@ static struct mail {
     char bound[DEPTH][72];
     char from[256], reply_to[256], to[256], cc[256], subject[256], date[48], id[200], type[200], encoding[24],
         disposition[24];
-    struct row rows[ROWS];
+    union {
+        struct row rows[ROWS];
+        struct talk talk;
+    };
 } *open_m;
 #define m (*open_m)
 _Static_assert(LENT_MAIL + sizeof m <= LENT_ASK, "ask stands above mail in the lent RAM");
@@ -282,11 +300,12 @@ static void header_done(void)
     static const struct {
         const char *name;
         size_t at, size;
-        int part; /* every part has its own; the others belong to the message */
+        int part; /* 1: every part has its own; 0: the message's; 2: the same, and only a thread needs it */
     } known[] = {
 #define FIELD(name, field, part) { name, offsetof(struct mail, field), sizeof m.field, part }
         FIELD("from:", from, 0), FIELD("reply-to:", reply_to, 0), FIELD("to:", to, 0), FIELD("cc:", cc, 0),
         FIELD("subject:", subject, 0), FIELD("date:", date, 0), FIELD("message-id:", id, 0),
+        FIELD("references:", talk.refs, 2), FIELD("in-reply-to:", talk.parent, 2),
         FIELD("content-type:", type, 1), FIELD("content-transfer-encoding:", encoding, 1),
         FIELD("content-disposition:", disposition, 1),
 #undef FIELD
@@ -296,7 +315,7 @@ static void header_done(void)
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
         size_t len = strlen(known[i].name);
         char *to = (char *)open_m + known[i].at;
-        if (http_begins(m.head, known[i].name) && (known[i].part || !m.depth) && !*to)
+        if (http_begins(m.head, known[i].name) && (known[i].part == 2 ? m.brief : known[i].part || !m.depth) && !*to)
             snprintf(to, known[i].size, "%s", m.head + len + strspn(m.head + len, " \t"));
     }
 }
@@ -325,11 +344,14 @@ static void part_starts(void) /* its headers are over */
     if (!m.found && !m.depth) { /* found is 0 only here: the message's own headers come first */
         m.found = 1;
         web_text_kind(0);
-        show_header("From: ", m.from);
-        show_header("To: ", m.to);
-        show_header("Cc: ", m.cc);
-        show_header("Date: ", m.date);
-        show_header("Subject: ", m.subject);
+        show_header(m.brief ? "---- " : "From: ", m.from[0] || !m.brief ? m.from : "?");
+        if (!m.brief) {
+            show_header("To: ", m.to);
+            show_header("Cc: ", m.cc);
+        }
+        show_header(m.brief ? "" : "Date: ", m.date);
+        if (!m.brief)
+            show_header("Subject: ", m.subject);
         web_text_byte('\n');
     }
     int html = http_begins(m.type, "text/html");
@@ -616,40 +638,42 @@ APART static const char *list(void)
         term_putc('\n');
     }
     if (!term_captured())
-        say("mail N opens one, mail reply N answers it");
+        say("mail N opens one, also: mail thread N, mail reply N");
     return NULL;
 }
 
 /* ---- one message ---- */
 
 /* Brings message number n of the list into the page of the text web. */
-APART static const char *fetch(int n)
+/* Asks for WHAT of message n of the list. */
+static const char *ask_for(int n, unsigned total, const char *what)
 {
-    unsigned total = 0;
-    const char *why = sign_in(&total);
-    if (why)
-        return why;
-    char *text = m.head;
     if (n <= listed && uids[n - 1])
-        snprintf(text, sizeof m.head, "UID FETCH %u (BODY[])", uids[n - 1]);
+        snprintf(m.head, sizeof m.head, "UID FETCH %u (%s)", uids[n - 1], what);
     else if ((unsigned)n <= total)
-        snprintf(text, sizeof m.head, "FETCH %u (BODY[])", total - (unsigned)n + 1);
+        snprintf(m.head, sizeof m.head, "FETCH %u (%s)", total - (unsigned)n + 1, what);
     else
         return "there is no message with that number";
-    if ((why = command(text)))
-        return why;
-    web_text_new();
+    return command(m.head);
+}
+
+static const char gone[] = "that message is gone (mail: a new list)";
+
+/* The message that was asked for goes to the page. more: other commands follow, so the rest of it is read too. */
+static const char *receive(int more)
+{
     message_begins();
-    int came = 0, done = 0;
+    int came = 0, done = 0, cut = 0;
     while (!done && answer()) {
         came |= m.left >= 0;
+        cut |= more && m.left == PART;
         while (!done && literal_line())
             done = message_line();
     }
     if (m.why)
         return m.why;
     if (!came)
-        return "that message is gone (mail: a new list)";
+        return gone;
     if (!done && !part_ends() && m.found < 2) {
         if (m.in_head) { /* not even an empty line after its headers */
             header_done();
@@ -659,6 +683,427 @@ APART static const char *fetch(int n)
         web_text_kind(0);
         for (const char *p = "(no text in this message)"; *p; p++)
             web_text_byte((unsigned char)*p);
+    } else if (!done && cut) {
+        for (const char *p = "\n(cut here)"; *p; p++)
+            web_text_byte((unsigned char)*p);
+    }
+    if (done && more) {
+        while (literal_line())
+            ;
+        return m.why ? m.why : finish();
+    }
+    return NULL;
+}
+
+APART static const char *fetch(int n)
+{
+    unsigned total = 0;
+    const char *why = sign_in(&total);
+    if (why || (why = ask_for(n, total, "BODY[]")))
+        return why;
+    web_text_new();
+    return receive(0);
+}
+
+/* ---- a thread ---- */
+
+static size_t next_line(const char *page, size_t at, size_t end)
+{
+    while (at < end && page[at++] != '\n')
+        ;
+    return at;
+}
+
+static size_t line_above(const char *page, size_t at, size_t from) /* at > from */
+{
+    for (at--; at > from && page[at - 1] != '\n'; at--)
+        ;
+    return at;
+}
+
+static int blank(const char *page, size_t at, size_t end)
+{
+    while (at < end && page[at] == ' ')
+        at++;
+    return at == end || page[at] == '\n';
+}
+
+static int starts(const char *page, size_t at, size_t end, const char *words) /* one of "a|b|c" */
+{
+    for (size_t n; *words; words += n + (words[n] == '|')) {
+        n = strcspn(words, "|");
+        if (end - at >= n && !memcmp(page + at, words, n))
+            return 1;
+    }
+    return 0;
+}
+
+/* Where the copy of older messages starts that mail programs put under an answer, or `end`. Only what is surely one:
+ * lines with > that end the text, Outlook's block of headers, and in HTML, which has no >, "On ... wrote:". */
+static size_t copy_starts(const char *page, size_t from, size_t end)
+{
+    int html = http_begins(m.type, "text/html");
+    int forward = http_begins(m.subject, "fw") || http_begins(m.subject, "rv:"); /* there the block is the news */
+    size_t above = from;
+    for (size_t at = from, next; at < end && !forward; above = blank(page, at, end) ? above : at, at = next) {
+        next = next_line(page, at, end);
+        if (starts(page, at, end, "-----") && end - at > 5 && (page[at + 5] | 32) >= 'a' && (page[at + 5] | 32) <= 'z')
+            return at;
+        if (starts(page, at, end, "From: |De: ") && starts(page, next, end, "Sent: |Date: |Enviado: |Enviado el: |Fecha: ") &&
+            page[above] != '-')
+            return page[above] == '_' ? above : at;
+        if (html && starts(page, at, end, "On |El ")) {
+            size_t stop = at;
+            for (int i = 0; i < 3 && stop < end && !blank(page, stop, end); i++) {
+                size_t line = stop, last = stop = next_line(page, stop, end);
+                while (last > line && (page[last - 1] == '\n' || page[last - 1] == ' '))
+                    last--;
+                if (last - at > 6 && page[last - 1] == ':')
+                    for (size_t k = last - at > 12 ? last - 12 : at; k < last; k++)
+                        if (starts(page, k, last, "wrote:|escribi"))
+                            return at;
+            }
+        }
+    }
+    size_t copy = end;
+    for (size_t at = end; at > from;) {
+        at = line_above(page, at, from);
+        if (page[at] == '>')
+            copy = at;
+        else if (!blank(page, at, end))
+            break;
+    }
+    if (copy == end)
+        return end;
+    size_t at = copy; /* "On ... Ana wrote:" above it, up to 3 lines, with a date or an address */
+    while (at > from && blank(page, line_above(page, at, from), end))
+        at = line_above(page, at, from);
+    size_t last = at;
+    while (last > from && (page[last - 1] == '\n' || page[last - 1] == ' '))
+        last--;
+    if (last == from || page[last - 1] != ':')
+        return copy;
+    size_t first = last;
+    for (int i = 0; i < 4 && first > from; i++) {
+        size_t line = line_above(page, first, from);
+        if (blank(page, line, end))
+            break;
+        if (i == 3)
+            return copy;
+        first = line;
+    }
+    for (size_t k = first; k < last; k++)
+        if (page[k] == '@' || (page[k] >= '0' && page[k] <= '9'))
+            return first;
+    return copy;
+}
+
+static void turn_round(char *s, size_t n)
+{
+    for (size_t i = 0; i < n / 2; i++) {
+        char c = s[i];
+        s[i] = s[n - 1 - i];
+        s[n - 1 - i] = c;
+    }
+}
+
+/* "17-Jul-2026 02:44:25 -0700" in seconds since 1970 */
+static unsigned when_of(const char *s)
+{
+    static const char names[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char *p;
+    long day = strtol(s, &p, 10), month = 0;
+    if (strlen(p) < 23)
+        return 0;
+    while (month < 11 && strncmp(p + 1, names + month * 3, 3))
+        month++;
+    long year = strtol(p + 5, &p, 10), hour = strtol(p, &p, 10), minute = *p ? strtol(p + 1, &p, 10) : 0,
+         second = *p ? strtol(p + 1, &p, 10) : 0, zone = strtol(p, NULL, 10);
+    month -= 2; /* the year starts in March */
+    if (month < 0)
+        month += 12, year--;
+    long days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 1 - 719468;
+    return (unsigned)days * 86400u + (unsigned)(hour * 3600 + minute * 60 + second - (zone / 100 * 60 + zone % 100) * 60);
+}
+
+/* Finds the messages in the open mailbox. The answer can be longer than m.line; of a long one the last uids, the newest. */
+static const char *search(int sent)
+{
+    struct talk *t = &m.talk;
+    int first = t->n, begins = 1, ours = 0;
+    unsigned uid = 0;
+    const char *why = command(m.head);
+    while (!why) {
+        if (!line())
+            return m.why;
+        const char *p = m.line;
+        if (begins && !strncmp(p, "a ", 2)) {
+            if (strncmp(p, "a OK", 4))
+                return refused(p + 2);
+            break;
+        }
+        if (begins) {
+            ours = !strncmp(p, "* SEARCH", 8);
+            p += ours ? 8 : 0;
+        }
+        for (begins = m.eol; ours; p++) {
+            if (*p >= '0' && *p <= '9') {
+                uid = uid * 10 + (unsigned)(*p - '0');
+                continue;
+            }
+            if (!*p && !m.eol)
+                break; /* the number may go on */
+            if (uid && t->n - first == KEPT) {
+                memmove(&t->list[first], &t->list[first + 1], (KEPT - 1) * sizeof t->list[0]);
+                t->n--;
+                t->more = 1;
+            }
+            if (uid)
+                t->list[t->n++] = (struct piece){ .uid = uid, .sent = sent & 1 };
+            uid = 0;
+            if (!*p)
+                break;
+        }
+    }
+    return why;
+}
+
+/* Puts "WORDS 1,2,3" of the mailbox in m.head. 0: none. unread: only those. */
+static size_t uid_list(const char *words_, int sent, int unread)
+{
+    size_t start = (size_t)snprintf(m.head, sizeof m.head, "%s ", words_), n = start;
+    for (int i = 0; i < m.talk.n; i++)
+        if (m.talk.list[i].sent == (unsigned)sent && (!unread || m.talk.list[i].unread))
+            n += (size_t)snprintf(m.head + n, sizeof m.head - n, "%s%u", n > start ? "," : "", m.talk.list[i].uid);
+    return n > start ? n : 0;
+}
+_Static_assert(KEPT * 11 + 80 < sizeof m.head, "a list of uids fits in m.head");
+
+static const char *dates(int sent)
+{
+    size_t n = uid_list("UID FETCH", sent, 0);
+    if (!n)
+        return NULL;
+    snprintf(m.head + n, sizeof m.head - n, " (UID FLAGS INTERNALDATE RFC822.SIZE)");
+    const char *why = command(m.head);
+    if (why)
+        return why;
+    while (answer()) {
+        unsigned uid = number_after("UID ");
+        const char *when = strstr(m.line, "INTERNALDATE \"");
+        for (int i = 0; when && i < m.talk.n; i++) {
+            struct piece *p = &m.talk.list[i];
+            if ((int)p->sent != sent || p->uid != uid)
+                continue;
+            p->when = when_of(when + 14);
+            p->size = number_after("RFC822.SIZE ") & 0x3FFFFFFF;
+            p->unread = !strstr(m.line, "\\Seen");
+        }
+    }
+    return m.why;
+}
+
+/* Which mailbox holds what was sent: the one the server marks so, else one with that name. */
+static const char *find_sent(void)
+{
+    int marked = 0;
+    const char *why = command("LIST \"\" \"*\"");
+    if (why)
+        return why;
+    while (answer()) {
+        const char *flag = strstr(m.line, "\\Sent"), *p = strstr(m.line, ") ");
+        if (marked || strncmp(m.line, "* LIST (", 8) || !p || m.left >= 0)
+            continue;
+        flag = flag && flag < p ? flag : NULL;
+        p = strchr(p + 2, ' '); /* after the sign between folders */
+        if (!p || strlen(p + 1) >= sizeof m.talk.sent || (!flag && (m.talk.sent[0] || !strstr(p, "Sent"))))
+            continue;
+        marked = flag != NULL;
+        snprintf(m.talk.sent, sizeof m.talk.sent, "%s", p + 1); /* as it came, with its quotes */
+    }
+    return m.why;
+}
+
+static const char *open_box(int sent)
+{
+    snprintf(m.head, sizeof m.head, sent ? "EXAMINE %s" : "SELECT INBOX", m.talk.sent);
+    const char *why = command(m.head);
+    return why ? why : finish();
+}
+
+/* What to look for: Gmail numbers its threads; elsewhere every answer names the first message. 0: nothing to go by. */
+static int search_words(void)
+{
+    if (m.talk.gmail[0]) {
+        snprintf(m.head, sizeof m.head, "UID SEARCH X-GM-THRID %s", m.talk.gmail);
+        return 1;
+    }
+    const char *first = strchr(m.talk.refs[0] ? m.talk.refs : m.talk.parent[0] ? m.talk.parent : m.id, '<');
+    size_t n = first ? strcspn(first, "> \t\"\\") : 0;
+    if (!n || first[n] != '>')
+        return 0;
+    int len = (int)n + 1;
+    snprintf(m.head, sizeof m.head,
+             "UID SEARCH OR HEADER MESSAGE-ID \"%.*s\" OR HEADER REFERENCES \"%.*s\" HEADER IN-REPLY-TO \"%.*s\"", len, first,
+             len, first, len, first);
+    return 1;
+}
+
+/* Fills m.talk.list, the newest first. The inbox or the one of sent mail stays open: *open. */
+APART static const char *find_thread(int n, int *open)
+{
+    struct talk *t = &m.talk;
+    unsigned total = 0;
+    int gmail = 0;
+    const char *why = sign_in(&total);
+    if (why || (why = command("CAPABILITY")))
+        return why;
+    while (answer())
+        gmail |= strstr(m.line, " X-GM-EXT-1") != NULL;
+    if (m.why)
+        return m.why;
+    why = ask_for(n, total, gmail ? "UID X-GM-THRID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO SUBJECT)]"
+                                  : "UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID REFERENCES IN-REPLY-TO SUBJECT)]");
+    if (why)
+        return why;
+    message_begins();
+    m.brief = 1;
+    while (answer()) {
+        const char *id = strstr(m.line, "X-GM-THRID ");
+        if (id)
+            snprintf(t->gmail, sizeof t->gmail, "%.*s", (int)strspn(id + 11, "0123456789"), id + 11);
+        if (!t->uid)
+            t->uid = number_after("UID ");
+        while (literal_line())
+            if (m.in_head && m.n)
+                header_line(m.bol), m.bol = m.eol;
+    }
+    if (m.why)
+        return m.why;
+    header_done();
+    if (!t->uid)
+        return gone;
+    words_to(m.subject[0] ? m.subject : "(no subject)", t->subject, sizeof t->subject);
+    int known = search_words();
+    if (known && (why = search(0)))
+        return why;
+    int here = 0;
+    for (int i = 0; i < t->n; i++)
+        here |= t->list[i].uid == t->uid;
+    if (!here) /* a search that misses it still shows it */
+        t->list[t->n < KEPT ? t->n++ : 0] = (struct piece){ .uid = t->uid };
+    if ((why = dates(0)))
+        return why;
+    if (known && !(why = find_sent()) && t->sent[0]) {
+        *open = 1;
+        if ((why = open_box(1)))
+            return why;
+        search_words();
+        if (!(why = search(1)))
+            why = dates(1);
+    }
+    if (why)
+        return why;
+    for (int i = 1; i < t->n; i++)
+        for (int k = i; k && t->list[k].when > t->list[k - 1].when; k--) {
+            struct piece p = t->list[k];
+            t->list[k] = t->list[k - 1];
+            t->list[k - 1] = p;
+        }
+    int kept = 1;
+    for (int i = 1; i < t->n; i++) { /* a mail to oneself stands in both */
+        struct piece *a = &t->list[kept - 1], *b = &t->list[i];
+        if (a->when != b->when || a->size != b->size || a->sent == b->sent)
+            t->list[kept++] = *b;
+    }
+    t->n = kept;
+    return NULL;
+}
+
+/* The message on the page from `begin` on loses its copy of older ones. 0: it does not fit. */
+static int trim_piece(size_t begin)
+{
+    size_t end;
+    char *page = web_text(&end);
+    size_t copy = m.found == 2 ? copy_starts(page, m.mark, end) : end;
+    int hidden = copy < end, full = m.full && !hidden;
+    if (full)
+        return 0;
+    while (copy > begin && (page[copy - 1] == '\n' || page[copy - 1] == ' '))
+        copy--;
+    web_text_cut(copy);
+    web_text_kind(0);
+    int fits = 1;
+    for (const char *p = hidden ? "\n[older text hidden]\n\n" : "\n\n"; *p; p++)
+        fits = web_text_byte((unsigned char)*p);
+    return fits;
+}
+
+/* The thread of message n on the page, oldest first. Read from the newest on, so that what does not fit is the oldest. */
+APART static const char *thread(int n)
+{
+    static const char all[] = "oldest message first", some[] = "older ones not shown";
+    _Static_assert(sizeof all == sizeof some, "one is written over the other");
+    struct talk *t = &m.talk;
+    int open = 0, shown = 0;
+    web_text_new();
+    const char *why = find_thread(n, &open);
+    if (why)
+        return why;
+    web_text_new();
+    web_text_kind(0);
+    show_header("Subject: ", t->subject);
+    size_t note, top, end;
+    web_text(&note);
+    show_header("", all);
+    web_text_byte('\n');
+    web_text(&top);
+    for (int i = 0; i < t->n; i++) {
+        struct piece *p = &t->list[i];
+        size_t begin;
+        web_text(&begin);
+        if ((int)p->sent != open && (why = open_box(p->sent)))
+            return why;
+        open = p->sent;
+        snprintf(m.head, sizeof m.head, "UID FETCH %u (BODY.PEEK[]<0.%d>)", p->uid, PART);
+        if ((why = command(m.head)))
+            return why;
+        why = receive(1);
+        if (why == gone)
+            continue;
+        if (why)
+            return why;
+        int fits = trim_piece(begin);
+        if (!fits && shown) {
+            web_text_cut(begin);
+            t->more = 1;
+            break;
+        }
+        web_text(&end);
+        t->list[shown] = *p;
+        t->list[shown++].size = (unsigned)(end - begin) & 0x3FFFFFFF;
+        if (!fits) {
+            t->more |= i + 1 < t->n;
+            break;
+        }
+    }
+    if (!shown)
+        return gone;
+    t->n = shown;
+    size_t len = uid_list("UID STORE", 0, 1);
+    if (len && (open == 0 || !open_box(0))) { /* what is on the page counts as read; no harm if that fails */
+        len = uid_list("UID STORE", 0, 1);
+        snprintf(m.head + len, sizeof m.head - len, " +FLAGS.SILENT (\\Seen)");
+        if (!command(m.head))
+            finish();
+    }
+    char *page = web_text(&end);
+    if (t->more)
+        memcpy(page + note, some, sizeof some - 1);
+    turn_round(page + top, end - top); /* the messages change places, each keeps its own order */
+    while (shown--) {
+        turn_round(page + top, t->list[shown].size);
+        top += t->list[shown].size;
     }
     return NULL;
 }
@@ -1222,7 +1667,7 @@ static int number(const char *s) /* 1.., or 0 */
 
 int mail_reads(int argc, char **argv)
 {
-    return argc == 1 || (argc == 2 && number(argv[1]));
+    return argc == 1 || (argc == 2 && number(argv[1])) || (argc == 3 && !strcmp(argv[1], "thread") && number(argv[2]));
 }
 
 void mail_cmd(int argc, char **argv)
@@ -1241,9 +1686,9 @@ void mail_cmd(int argc, char **argv)
     } else if (argc == 1) {
         http_net_wait();
         why = list();
-    } else if (argc == 2 && n) {
+    } else if (n && (argc == 2 || (argc == 3 && !strcmp(what, "thread")))) {
         http_net_wait();
-        why = fetch(n);
+        why = argc == 2 ? fetch(n) : thread(n);
         link_close();
         if (!why) {
             memset(m.pass, 0, sizeof m.pass);
@@ -1258,7 +1703,7 @@ void mail_cmd(int argc, char **argv)
     } else if (argc == 2 && !strcmp(what, "send")) {
         why = offer();
     } else {
-        why = "mail, mail N, mail reply N, mail new [ADDRESS], mail send or mail login";
+        why = "mail, mail N, mail thread N, mail reply N, mail new [ADDRESS], mail send or mail login";
     }
     if (why == written)
         why = offer();

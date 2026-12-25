@@ -331,6 +331,7 @@ const char shell_help[] =
     "search WORDS         search the web\n"
     "get ADDRESS [FILE]   download a file\n"
     "mail [N]             newest mail, or read number N\n"
+    "mail thread N        all of its thread\n"
     "mail new|reply N|send|login\n"
     "find WORDS           search your files\n"
     "run FILE             run a program (^C stops)\n"

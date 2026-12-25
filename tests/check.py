@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import base64, email, email.policy, fcntl, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
+import base64, email, email.policy, email.utils, fcntl, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
 
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
@@ -556,7 +556,9 @@ CERT = []  # of the pretend mail server: certificate and key, made at the start
 class mailbox:
     """A pretend IMAP and SMTP server with these messages, oldest first. box.said: what came; box.sent: what was sent.
     (Sign-in: only the password "good pass".) Its account is written to /.mail."""
-    def __init__(self, root, *messages, host="127.0.0.1", starttls=False, refuse=None):
+    def __init__(self, root, *messages, host="127.0.0.1", starttls=False, refuse=None, sent=(), gmail=False,
+                 folders=(b'(\\Sent) "/" "Env iados"',)):
+        self.outbox, self.gmail, self.folders = sent, gmail, folders
         self.messages, self.said, self.sent, self.refuse = messages, [], [], refuse
         self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.tls.load_cert_chain(*CERT)
@@ -605,8 +607,33 @@ class mailbox:
             if word == "LOGIN" and not line.endswith('"good pass"'):
                 c.sendall(b"a NO wrong password\r\n")
                 continue
-            if word == "SELECT":
-                c.sendall(b"* FLAGS (\\Seen)\r\n* %d EXISTS\r\n" % len(self.messages))
+            if word in ("SELECT", "EXAMINE"):
+                box, first = (self.messages, 101) if word == "SELECT" else (self.outbox, 201)
+                c.sendall(b"* FLAGS (\\Seen)\r\n* %d EXISTS\r\n" % len(box))
+            if word == "CAPABILITY":
+                c.sendall(b"* CAPABILITY IMAP4rev1%s\r\n" % (b" X-GM-EXT-1" if self.gmail else b""))
+            if word == "LIST":
+                c.sendall(b"".join(b"* LIST %s\r\n" % f for f in (b'() "/" "INBOX"', *self.folders)))
+            if " SEARCH " in line:  # by the first message's id, or (gmail) all of them
+                name = re.findall(r'"(.*?)"', line)
+                c.sendall(b"* SEARCH%s\r\n" % b"".join(b" %d" % (first + i) for i, text in enumerate(box)
+                                                       if self.gmail or name[0].encode() in text))
+            if "INTERNALDATE" in line:
+                for uid in map(int, line.split()[3].split(",")):
+                    text = box[uid - first]
+                    at = email.utils.parsedate_to_datetime(re.search(rb"Date: (.*?)\r", text)[1].decode())
+                    c.sendall(b'* 1 FETCH (UID %d FLAGS () INTERNALDATE "%s" RFC822.SIZE %d)\r\n'
+                              % (uid, at.strftime("%e-%b-%Y %H:%M:%S %z").encode(), len(text)))
+            if "(MESSAGE-ID" in line:
+                n = int(line.split()[3]) - 101 if word == "UID" else int(line.split()[2]) - 1
+                head = box[n].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+                c.sendall(b"* %d FETCH (UID %d %sBODY[HEADER.FIELDS (X)] {%d}\r\n%s)\r\n"
+                          % (n + 1, n + 101, b"X-GM-THRID 77 " if self.gmail else b"", len(head), head))
+                c.sendall(b"a OK done\r\n")
+                continue
+            if "BODY.PEEK[]<0." in line:
+                text = box[int(line.split()[3]) - first][:int(re.search(r"<0\.(\d+)>", line)[1])]
+                c.sendall(b"* 1 FETCH (UID 1 BODY[]<0> {%d}\r\n%s)\r\n" % (len(text), text))
             if "HEADER.FIELDS" in line:
                 low, high = map(int, line.split()[2].split(":"))
                 for n in range(low, high + 1):
@@ -749,6 +776,106 @@ def mail_test_no_escape_codes(sh, root, out):
         assert "\x1b]0" not in sh.cmd("mail")
         assert "\x1b[2Jb" not in sh.keys("mail 1" + EOL, re.compile(rb"mail reply 1"))
         sh.keys("q", PROMPT)
+
+
+def said(n, body, sender="Ana P <ana@y.org>", headers="", subject="Re: Hi", day=3):
+    """Message n of a thread, sent n minutes after ten; every one but the first names the first."""
+    text = letter(body, headers + ("References: <1@y.org>\n" if n > 1 else ""), sender, subject)
+    return text.replace(b"<1@y.org>", b"<%d@y.org>" % n, 1).replace(b"3 Dec 2026 10:00", b"%d Dec 2026 10:%02d" % (day, n))
+
+
+def thread(sh, root, *messages, n=1, **more):
+    with mailbox(root, *messages, **more) as box:
+        return sh.cmd("mail thread %d | grep -v zzz" % n), box
+
+
+def mail_test_thread_oldest_first_with_mine(sh, root, out):
+    """What I sent stands between the two it was written between; another thread stays out."""
+    other = letter("not this").replace(b"<1@y.org>", b"<9@y.org>")
+    shown, box = thread(sh, root, said(1, "first"), other, said(3, "third"), sent=(said(2, "second", "me@x.org"),))
+    assert re.search(r"oldest message first.*Ana P.*first.*me@x.org.*second.*Ana P.*third", shown, re.S), shown
+    assert "not this" not in shown and 'a EXAMINE "Env iados"' in box.said, (shown, box.said)
+
+
+def mail_test_thread_gmail_goes_by_its_number(sh, root, out):
+    shown, box = thread(sh, root, said(1, "first"), said(2, "second"), gmail=True)
+    assert "a UID SEARCH X-GM-THRID 77" in box.said and "first" in shown and "second" in shown, (shown, box.said)
+
+
+def mail_test_thread_sent_folder_by_name(sh, root, out):
+    folders = (b'() "/" "Notes"', b'() "/" "Sent Messages"')
+    assert "second" in thread(sh, root, said(1, "first"), sent=(said(2, "second"),), folders=folders)[0]
+
+
+def mail_test_thread_without_a_sent_folder(sh, root, out):
+    assert "first" in thread(sh, root, said(1, "first"), folders=())[0]
+
+
+def mail_test_thread_time_zones(sh, root, out):
+    early = said(2, "early").replace(b"+0000", b"+0200")
+    shown = thread(sh, root, said(1, "late"), early)[0]
+    assert shown.index("early") < shown.index("late"), shown
+
+
+def mail_test_thread_to_myself_once(sh, root, out):
+    assert thread(sh, root, said(1, "only"), sent=(said(1, "only"),))[0].count("only") == 1
+
+
+def hides(sh, root, body, headers="", subject="Re: Hi"):
+    shown = thread(sh, root, said(1, body, headers=headers, subject=subject))[0]
+    return "[older text hidden]" in shown and "OLD" not in shown and "new" in shown, shown
+
+
+def mail_test_thread_hides_the_quote(sh, root, out):
+    ok, shown = hides(sh, root, "new\n\nOn Thu, 3 Dec 2026 at 10:00, Ana\n<ana@y.org> wrote:\n\n> OLD\n>\n> OLD\n")
+    assert ok and "wrote" not in shown, shown
+
+
+def mail_test_thread_hides_outlook_block(sh, root, out):
+    ok, shown = hides(sh, root, "new\n\n________________________________\nFrom: Ana\nSent: Monday\nTo: me\n\nOLD\n")
+    assert ok and "____" not in shown, shown
+
+
+def mail_test_thread_hides_the_html_quote(sh, root, out):
+    body = "<p>new</p><div>On Thu, 3 Dec 2026 Ana wrote:</div><blockquote>OLD</blockquote>"
+    ok, shown = hides(sh, root, body, "Content-Type: text/html\n")
+    assert ok, shown
+
+
+def mail_test_thread_keeps_answers_between_quotes(sh, root, out):
+    shown = thread(sh, root, said(1, "On 3 Dec Ana wrote:\n> one?\nyes\n> two?\nno\n"))[0]
+    assert "one?" in shown and "yes" in shown and "two?" in shown and "hidden" not in shown, shown
+
+
+def mail_test_thread_keeps_a_forward(sh, root, out):
+    shown = thread(sh, root, said(1, "look\n\nFrom: Bo\nSent: Monday\n\nthe news\n", subject="Fwd: Hi"))[0]
+    assert "the news" in shown and "hidden" not in shown, shown
+
+
+def mail_test_thread_too_long_drops_the_oldest(sh, root, out):
+    shown = thread(sh, root, *(said(n, "body%d " % n + "word " * 1800) for n in (1, 2, 3, 4)))[0]
+    assert "older ones not shown" in shown and "body4" in shown and "body3" in shown and "body1" not in shown, shown[:300]
+    assert shown.index("body3") < shown.index("body4")
+
+
+def mail_test_thread_goes_on_after_a_big_file(sh, root, out):
+    """Only the start of a message is asked for, and what is left of it is not taken for the next answer."""
+    parts = "--A\n\nbig one\n--A\nContent-Type: application/pdf\n\n" + "a OK x\n" * 20000 + "--A--\n"
+    shown = thread(sh, root, said(1, "first"), said(2, parts, headers="Content-Type: multipart/mixed; boundary=A\n"))[0]
+    assert "first" in shown and "big one" in shown and "a OK" not in shown, shown
+
+
+def mail_test_thread_counts_as_read(sh, root, out):
+    assert "a UID STORE 102,101 +FLAGS.SILENT (\\Seen)" in thread(sh, root, said(1, "a"), said(2, "b"))[1].said
+
+
+def mail_test_thread_of_a_message_without_an_id(sh, root, out):
+    alone = letter("alone").replace(b"Message-ID: <1@y.org>\r\n", b"")
+    assert "alone" in thread(sh, root, alone)[0]
+
+
+def mail_test_thread_no_such_message(sh, root, out):
+    assert "no message with that number" in thread(sh, root, said(1, "a"), n=7)[0]
 
 
 def mail_test_to_ask(sh, root, out):

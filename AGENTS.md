@@ -49,7 +49,10 @@ read a page and keep its talk; it is gone when `ask` ends. Certificates are chec
 `/.ask_url` name a pretend server for the tests.
 
 Mail (`mail.c`, IMAP and SMTP over TLS from the Pico): `mail` lists the newest 15, `mail N` opens one as plain text (no files, cut at 24 KB; it
-counts as read then), `mail reply N`, `mail new [ADDRESS]`, `mail login` once. `mail` and `mail N` work in pipes (`mail 3 | ask summarize`). A message is written in
+counts as read then), `mail reply N`, `mail new [ADDRESS]`, `mail login` once. `mail`, `mail N` and `mail thread N` work in pipes (`mail 3 | ask summarize`).
+`mail thread N` shows the whole talk of message N, oldest first, with your own answers: inbox and Sent, the newest 24 of each, read from the newest on, so
+what does not fit in 24 KB is the oldest (it says so). Gmail finds it by its thread number, other servers by the id of the first message. The copy of older
+text under an answer is hidden (`copy_starts()`: `>` lines at the end, Outlook's block, "On ... wrote:" in HTML); `mail N` still shows all of a message. A message is written in
 `/mail.txt` (To, Cc, Subject lines, an empty line, the text); after the editor, or with `mail send`, it is shown whole and goes only after `y`.
 `ask` can read mail (it asks y/n each time, and web pages ask again after it) but `shell_check()` refuses every form that sends or signs in, so it can only
 write `/mail.txt`. Account: `/.mail`, 4 lines (address, password, IMAP server, SMTP server), plain bytes, not encrypted; certificates are checked before the
