@@ -30,7 +30,7 @@ tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source
 the headphones. `may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Compiled, never run with a real radio yet; debug lines on USB start with `sound:`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
-other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt and editor (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
+other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt, the editor, the player's search box and the browser's address and find lines (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
 One character = one column in the prompt, editor, pager and `mail`
 (`term_next`, `term_back`, `term_columns` in `term.c`).
 
