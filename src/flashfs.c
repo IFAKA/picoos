@@ -87,6 +87,11 @@ void flashfs_mount(void)
     }
 }
 
+int flashfs_spare(void)
+{
+    return fsys.active == 0 ? 1 : 0;
+}
+
 /* ---- the current snapshot ---- */
 
 /* Walks the directory: start with *i = 0, *at = 0. */
@@ -173,7 +178,7 @@ static int parent_ok(const char *path)
 
 static void stream_begin(void)
 {
-    fsys.target = fsys.active == 0 ? 1 : 0;
+    fsys.target = flashfs_spare();
     fsys.pos = FFS_PAGE;
     fsys.crc = 0;
     fsys.err = flash_erase((uint32_t)fsys.target * FFS_SLOT) ? PLAT_EIO : PLAT_OK;

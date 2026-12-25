@@ -6,8 +6,8 @@ NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
 NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
-SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/plat_posix.c
-HDR = src/os.h src/plat.h src/keys.h src/glyphs.h $(NL)/src/nl.h src/link.h src/http.h src/tg_table.h
+SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/swap.c src/update.c src/plat_posix.c
+HDR = src/os.h src/swap.h src/update.h src/plat.h src/keys.h src/glyphs.h $(NL)/src/nl.h src/link.h src/http.h src/tg_table.h
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
@@ -44,7 +44,7 @@ run: picoos-mac
 	./picoos-mac
 
 # the real console, font and flash store over a fake screen and flash
-SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/console.c src/lcd.c src/flashfs.c src/core.c apps/hello/hello.c tests/sim.c
+SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/swap.c src/update.c src/console.c src/lcd.c src/flashfs.c src/core.c apps/hello/hello.c tests/sim.c
 build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
@@ -98,6 +98,10 @@ hello:
 	$(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -Os -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=512 \
 		-ffunction-sections -Isrc -nostartfiles --specs=nano.specs -T apps/app.ld -Wl,--gc-sections -o build/hello.elf apps/hello/hello.c
 	$(PICO_TC)/arm-none-eabi-size build/hello.elf
+
+# build/update/*.bin: what `update` on the Pico fetches
+update-files: pico
+	python3 pico/update_files.py build/update build/pico/picoos.elf $(YT)/build/ytplay.elf $(BROWSER)/build/pico/browser.elf
 
 # one file with everything, for people who do not build: build/picoos.uf2
 BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))

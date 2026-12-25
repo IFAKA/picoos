@@ -168,6 +168,28 @@ int plat_button(void) { return button_down(); }
 
 /* ---- plat.h ---- */
 
+const unsigned char *plat_flash(uint32_t off)
+{
+    return (const unsigned char *)(XIP_BASE + off);
+}
+
+int plat_flash_erase(uint32_t off)
+{
+    flash_op op = { off, NULL };
+    return flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK;
+}
+
+int plat_flash_program(uint32_t off, const uint8_t *page)
+{
+    flash_op op = { off, page };
+    return flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK;
+}
+
+uint32_t plat_flash_spare(void)
+{
+    return FS_OFFSET + (uint32_t)flashfs_spare() * FFS_SLOT;
+}
+
 int plat_init(const char *root)
 {
     (void)root;
@@ -789,7 +811,7 @@ static void jump_to(uint32_t program)
 
 /* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words ("" or only a mark: it asks for them). */
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
-static void restart(void)
+void plat_restart(void)
 {
     bt_bye();
     stdio_flush();
@@ -834,7 +856,7 @@ void plat_search(const char *query)
     if (put_note(note) != PLAT_OK)
         return;
     watchdog_hw->scratch[0] = PLAY_MAGIC;
-    restart();
+    plat_restart();
     for (;;)
         tight_loop_contents();
 }
@@ -858,7 +880,7 @@ int plat_video(const char *url)
     if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
         return PLAT_EIO;
     watchdog_hw->scratch[0] = PLAY_MAGIC;
-    restart();
+    plat_restart();
     for (;;)
         tight_loop_contents();
 }
@@ -939,7 +961,7 @@ int plat_app_run(int slot, const char *words)
         flash_safe_execute(run_flash_op, &put, 1000) != PICO_OK)
         return PLAT_EIO;
     watchdog_hw->scratch[0] = APP_JUMP;
-    restart();
+    plat_restart();
     for (;;)
         tight_loop_contents();
 }

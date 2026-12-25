@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "os.h"
+#include "update.h"
 
 int main(int argc, char **argv)
 {
@@ -19,6 +20,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "picoos: cannot open root %s: %s\n", root, fs_error(r));
         return 1;
     }
+    if (plat_flash(SWAP_REC)[0] != 0xFF) /* the pretend stage0 */
+        while (swap_boot(&update_flash))
+            ;
     net_boot();
     shell_run();
     plat_shutdown();

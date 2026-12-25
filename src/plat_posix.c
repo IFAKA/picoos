@@ -10,8 +10,10 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -564,4 +566,55 @@ void *plat_lent(void)
 {
     static _Alignas(16) char ram[PLAT_LENT];
     return ram;
+}
+
+/* A pretend 4 MB flash: the file /.flash when a test made one, else memory that is lost. Like the chip, erasing sets
+ * all bits and programming only clears them. */
+#define FLASH_SIZE 0x400000u
+static unsigned char *flash;
+
+static unsigned char *chip(void)
+{
+    static int real;
+    if (real)
+        return flash;
+    int fd = openat(root_fd, ".flash", O_RDWR | O_NOFOLLOW);
+    struct stat st;
+    void *m = MAP_FAILED;
+    if (fd >= 0 && !fstat(fd, &st) && st.st_size == FLASH_SIZE)
+        m = mmap(NULL, FLASH_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (fd >= 0)
+        close(fd);
+    if (m != MAP_FAILED) {
+        real = 1;
+        flash = m;
+    } else if (!flash) {
+        if ((m = mmap(NULL, FLASH_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)) == MAP_FAILED)
+            abort();
+        flash = memset(m, 0xFF, FLASH_SIZE);
+    }
+    return flash;
+}
+
+const unsigned char *plat_flash(uint32_t off) { return chip() + off; }
+
+int plat_flash_erase(uint32_t off)
+{
+    memset(chip() + off, 0xFF, 4096);
+    return 0;
+}
+
+int plat_flash_program(uint32_t off, const uint8_t *page)
+{
+    for (int i = 0; i < 256; i++)
+        chip()[off + i] &= page[i];
+    return 0;
+}
+
+uint32_t plat_flash_spare(void) { return 0x101000u; }
+
+void plat_restart(void)
+{
+    plat_shutdown();
+    exit(0);
 }

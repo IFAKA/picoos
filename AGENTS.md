@@ -84,6 +84,13 @@ checked on the Mac. If Telegram changes either, `tg` says so and the tables need
 sits in the lent RAM and is wiped at the end. Packed (gzip) answers go through `inflate.c`, own code, the only unpacker in picoos.
 Only in the asan build `/.tg_server` (a line per server: `HOST PORT DC KEY`) names other servers, for the pretend ones in `tests/check.py`; the sign-in was tested only with those.
 
+Update (`update.c`, `swap.c`, `pico/stage0.c`): `update [FILE]` installs a new picoos, player and browser with no computer. Flash: stage0 in the first 4 KB
+(an update never writes it), picoos from 0x1000, the record, marks and spare sector of a swap at 0x308000-0x30AFFF. picoos is staged in the file snapshot not in use;
+stage0 swaps it in, sector by sector, safe against a power cut; at the first start `y` keeps it, anything else (also a power cut) brings the old one back. No file
+is saved before the answer. Player and browser go straight into their slots, first sector last. Files: from the address in `/.update` (https), else the branch
+`builds` of this repo (`.github/workflows/build.yml`, never run yet; `make update-files` makes them). The Wi-Fi firmware is never updated: a build for another one is
+refused. On the Mac the flash is the file `/.flash`. Tests: `tests/swap.c` (power cuts), `update_test_*`. A board with the old layout needs one `picoos install`.
+
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
@@ -137,7 +144,7 @@ Standalone computer:
 - [ ] 4 cloud server
 - [x] 5 Bluetooth keyboard (`bt`: pairs, types and reconnects on the board)
 - [ ] 6 battery
-- [ ] 7 OS updates over Wi-Fi
+- [ ] 7 OS updates over Wi-Fi: `update` done and tested on the Mac, not on the board yet
 - [ ] 8 one week without the Mac
 
 ## Flash and speed

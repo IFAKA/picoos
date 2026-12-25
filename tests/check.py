@@ -2,6 +2,10 @@
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
 import base64, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico"))
+import update_files
+
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
 BS, SAVE, QUIT, EOL = "\x7f", "\x13", "\x11", "\r"
@@ -9,7 +13,7 @@ PROMPT = re.compile(rb"\$ \x1b\[K\r\x1b\[\d+C\Z")
 
 
 class OS:
-    def __init__(self, binary, root, fsize=None):
+    def __init__(self, binary, root, fsize=None, expect=PROMPT):
         def setup():
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             if fsize is not None:
@@ -23,7 +27,7 @@ class OS:
                 os._exit(127)
         os.set_blocking(self.fd, False)
         self.log = b""
-        self.wait(PROMPT)
+        self.wait(expect)
 
     def read(self, timeout):
         if not select.select([self.fd], [], [], timeout)[0]:
@@ -2435,6 +2439,163 @@ def check_ram(binary):
     assert abs(total - reported) <= 256, "mem is missing a static buffer"
 
 
+BINARY = []
+def chip(root, running=b"old picoos " * 900):
+    """The pretend flash: a picoos and the Wi-Fi firmware."""
+    flash = bytearray(b"\xff" * 0x400000)
+    flash[0x1000:0x1000 + len(running)] = running
+    flash[0xC0000:0xC0000 + len(FW)] = FW
+    put(root + "/.flash", bytes(flash))
+
+
+def flash_at(root, at, n):
+    return get(root + "/.flash")[at:at + n]
+
+
+def release(new=b"new picoos " * 1000, kind=0, fw=None, load=0x10001000):
+    return update_files.pack(kind, "2026-12-25 abc", new, fw or FW, load)
+
+
+def published(root, **files):
+    web = serve({"/u/%s.bin" % name: data for name, data in files.items()})
+    put(root + "/.update", web.url.encode() + b"/u/\n")
+    return web
+
+
+FW, NEW = b"radio " * 500, b"new picoos " * 1000
+INSTALL = re.compile(rb"install\? y/n ")
+
+
+def update(sh, root, answer="y"):
+    sh.keys("update" + EOL, INSTALL)
+    os.write(sh.fd, answer.encode())
+
+
+def gone(sh):
+    """picoos restarted: the program ended on its own. A new one takes its place."""
+    while sh.read(10):
+        pass
+    assert os.waitpid(sh.pid, 0)[1] == 0
+    os.close(sh.fd)
+
+
+def trial(sh, root):
+    """Installs NEW and starts again: -> the new start's screen, at the question."""
+    chip(root)
+    with published(root, picoos=release()):
+        update(sh, root)
+        gone(sh)
+    sh.__init__(BINARY[0], root, expect=re.compile(rb"n to go back"))
+
+
+def update_test_new_version_is_swapped_in_and_kept(sh, root, out):
+    trial(sh, root)
+    assert b"New version 2026-12-25 abc." in sh.log and flash_at(root, 0x1000, len(NEW)) == NEW
+    sh.keys("y", PROMPT)
+    sh.close()
+    sh.__init__(BINARY[0], root)
+    assert flash_at(root, 0x1000, len(NEW)) == NEW and b"New version" not in sh.log
+
+
+def update_test_n_brings_the_old_one_back(sh, root, out):
+    trial(sh, root)
+    os.write(sh.fd, b"n")
+    gone(sh)
+    sh.__init__(BINARY[0], root)
+    assert flash_at(root, 0x1000, 11) == b"old picoos " and b"did not work out" in sh.log
+
+
+def update_test_no_answer_brings_the_old_one_back(sh, root, out):
+    trial(sh, root)
+    os.kill(sh.pid, 9)  # our own child: the power is cut
+    os.waitpid(sh.pid, 0)
+    os.close(sh.fd)
+    sh.__init__(BINARY[0], root)
+    assert flash_at(root, 0x1000, 11) == b"old picoos " and b"did not work out" in sh.log
+
+
+def refused(sh, root, why, **files):
+    chip(root)
+    before = flash_at(root, 0, 0xC0000)
+    with published(root, **files):
+        assert why in sh.cmd("update")
+    assert flash_at(root, 0, 0xC0000) == before and flash_at(root, 0x308000, 4) == b"\xff" * 4
+
+
+def update_test_installed_version_is_nothing_new(sh, root, out):
+    refused(sh, root, "nothing new", picoos=release(b"old picoos " * 900))
+
+
+def update_test_other_wifi_firmware_is_refused(sh, root, out):
+    refused(sh, root, "from a computer", picoos=release(fw=b"other radio"))
+
+
+def update_test_damaged_header_is_refused(sh, root, out):
+    data = bytearray(release())
+    data[20] ^= 1
+    refused(sh, root, "not an update file", picoos=bytes(data))
+
+
+def update_test_web_error_changes_nothing(sh, root, out):
+    refused(sh, root, "not on the server")
+
+
+def broken(sh, root, data, why):
+    chip(root)
+    with published(root, picoos=data):
+        sh.keys("update" + EOL, INSTALL)
+        assert why in sh.keys("y", PROMPT)
+    assert flash_at(root, 0x308000, 4) == b"\xff" * 4 and flash_at(root, 0x1000, 11) == b"old picoos "
+
+
+def update_test_short_file_is_not_installed(sh, root, out):
+    broken(sh, root, release()[:-100], "the file is short")
+
+
+def update_test_damaged_program_is_not_installed(sh, root, out):
+    broken(sh, root, release()[:-1] + b"?", "the file is damaged")
+
+
+def update_test_n_to_install_writes_nothing(sh, root, out):
+    chip(root)
+    before = get(root + "/.flash")
+    with published(root, picoos=release()):
+        sh.keys("update" + EOL, INSTALL)
+        sh.keys("n", PROMPT)
+    assert get(root + "/.flash") == before
+
+
+def update_test_from_a_file(sh, root, out):
+    chip(root)
+    put(root + "/p.bin", release())
+    sh.keys("update p.bin" + EOL, INSTALL)
+    os.write(sh.fd, b"y")
+    gone(sh)
+    sh.__init__(BINARY[0], root, expect=re.compile(rb"n to go back"))
+    sh.keys("y", PROMPT)
+    assert flash_at(root, 0x1000, len(NEW)) == NEW
+
+
+PLAYER = dict(new=b"player " * 2000, kind=1, load=0x10310000)
+
+
+def update_test_player_goes_into_its_slot(sh, root, out):
+    chip(root)
+    with published(root, picoos=release(b"old picoos " * 900), player=release(**PLAYER)):
+        sh.keys("update" + EOL, INSTALL)
+        sh.keys("y", PROMPT)
+    assert flash_at(root, 0x310000, len(PLAYER["new"])) == PLAYER["new"]
+
+
+def update_test_broken_player_is_not_there(sh, root, out):
+    chip(root)
+    with published(root, picoos=release(), player=release(**PLAYER)[:-100]):
+        sh.keys("update" + EOL, INSTALL)
+        assert "run update again" in sh.keys("y", PROMPT)
+    assert flash_at(root, 0x310000, 4096) == b"\xff" * 4096
+    assert flash_at(root, 0x308000, 4) == b"\xff" * 4  # and picoos was not touched
+
+
 def main():
     failed = 0
     certs = tempfile.TemporaryDirectory()
@@ -2444,7 +2605,8 @@ def main():
                     "-keyout", CERT[1], "-out", CERT[0]], check=True, capture_output=True)
     for binary in sys.argv[1:]:
         binary = os.path.abspath(binary)
-        kinds = ("test_", "ask_test_", "mail_test_", "tg_test_", "share_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
+        BINARY[:] = [binary]
+        kinds = ("test_", "ask_test_", "mail_test_", "tg_test_", "share_test_", "update_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
         tests = [v for k, v in globals().items() if k.startswith(kinds)]
         for test in tests:
             out = tempfile.mkdtemp(prefix="picoos-")

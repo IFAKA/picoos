@@ -8,6 +8,7 @@
 #define PLAT_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Keys: 0..255 are raw bytes (including control codes); the rest are below. */
 enum {
@@ -140,5 +141,12 @@ void plat_search(const char *query);
  * so no command can show it. Saving 0 bytes forgets it. */
 int plat_net_save(const void *buf, size_t n);
 int plat_net_load(void *buf, size_t n); /* PLAT_OK only for a whole record of n bytes */
+
+/* The whole flash, by offset from its start, for update.c. On the Mac: the file /.flash, if there is one. */
+const unsigned char *plat_flash(uint32_t off);
+int plat_flash_erase(uint32_t off);                        /* one 4 KB sector; 0: done */
+int plat_flash_program(uint32_t off, const uint8_t *page); /* 256 bytes of erased flash; 0: done */
+uint32_t plat_flash_spare(void); /* the file snapshot not in use: the next save overwrites it */
+void plat_restart(void);         /* through stage0 */
 
 #endif

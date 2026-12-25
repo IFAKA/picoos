@@ -3,6 +3,7 @@
 #define RET_AT 0x302000u     /* "RET2", page digit, search words: the list the player returns to (it writes it; picoos only empties it) */
 #define QUE_AT 0x303000u     /* the player's queue: "QUE1" page, then the waiting rows */
 #define NET_AT_OFF 0x300000u /* written by picoos */
+/* 0x308000..0x30AFFF: the record, marks and spare sector of an update (swap.h); picoos itself starts at 0x1000, after stage0 */
 /* 0x30C000, 8 KB: the paired Bluetooth keyboard (BTstack writes it; address in pico/CMakeLists.txt) */
 /* 0x30F000: the last router, channel and address (wifi_fast.h, the same file in all three) */
 #define PLAYER_AT 0x310000u   /* this player; picoos jumps to it */

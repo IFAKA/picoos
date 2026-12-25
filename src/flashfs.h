@@ -30,5 +30,6 @@ int flash_erase(uint32_t off);   /* one sector; 0 on success */
 int flash_program(uint32_t off, const uint8_t *page); /* one page from RAM */
 
 void flashfs_mount(void);
+int flashfs_spare(void); /* the slot the next save writes */
 
 #endif

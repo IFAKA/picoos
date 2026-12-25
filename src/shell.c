@@ -5,6 +5,7 @@
 #include "nl.h"
 #include "http.h"
 #include "os.h"
+#include "update.h"
 
 #define ARGS_MAX 32
 #define HIST_MAX 16
@@ -341,6 +342,7 @@ const char shell_help[] =
     "search WORDS         search the web\n"
     "get ADDRESS [FILE]   download a file\n"
     "share [PATH]         files to and from a phone\n"
+    "update [FILE]        install a new picoos\n"
     "mail [N]             newest mail, or read number N\n"
     "mail thread N        all of its thread\n"
     "mail new|reply N|send|login\n"
@@ -982,6 +984,16 @@ static void cmd_share(void)
         share_cmd(sh.path, sh.argv[1]);
 }
 
+static void cmd_update(void)
+{
+    if (sh.argc > 2)
+        fail("update", NULL, "needs one FILE or none");
+    else if (sh.argc == 1)
+        update_cmd(NULL, NULL);
+    else if (resolve("update", sh.argv[1], sh.path))
+        update_cmd(sh.path, sh.argv[1]);
+}
+
 static void cmd_mail(void)
 {
     mail_cmd(sh.argc, sh.argv);
@@ -1062,7 +1074,7 @@ static const struct {
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
-    { "mail", cmd_mail, ' ' }, { "share", cmd_share, '!' },
+    { "mail", cmd_mail, ' ' }, { "share", cmd_share, '!' }, { "update", cmd_update, '!' },
     { "calc", cmd_calc, '-' }, { "run", cmd_script, ' ' },
 };
 enum { COMMANDS = sizeof commands / sizeof commands[0] };
@@ -1215,6 +1227,7 @@ void shell_run(void)
     strcpy(sh.cwd, "/");
     sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
+    update_boot(); /* before anything that may save a file */
     clock_load();
     net_bt_alone();
     while (!sh.quit && read_line())

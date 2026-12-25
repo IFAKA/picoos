@@ -77,6 +77,19 @@ void lcd_io_cmd(uint8_t cmd, const uint8_t *d, size_t n)
 
 const uint8_t *flash_base(void) { return flash; }
 
+/* the whole chip, as update.c sees it: empty, and the sim updates nothing */
+const unsigned char *plat_flash(uint32_t off)
+{
+    static uint8_t chip[0x400000];
+    if (!chip[0])
+        memset(chip, 0xFF, sizeof chip);
+    return chip + off;
+}
+int plat_flash_erase(uint32_t off) { (void)off; return -1; }
+int plat_flash_program(uint32_t off, const uint8_t *page) { (void)off, (void)page; return -1; }
+uint32_t plat_flash_spare(void) { return 0x101000u; }
+void plat_restart(void) { exit(0); }
+
 /* NOR rules: erase sets a sector to 0xFF, program can only clear bits. */
 static void operation(uint32_t off, const uint8_t *page)
 {
