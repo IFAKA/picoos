@@ -104,7 +104,7 @@ BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))
 release: pico
 	mkdir -p $(BROWSER)/build
 	$(MAKE) -C $(BROWSER) pico PICO_TC=$(PICO_TC) OS=$(CURDIR)
-	python3 pico/release.py build/picoos.uf2 build/pico/picoos.uf2 $(YT)/build/ytplay.uf2 $(BROWSER)/build/pico/browser.uf2
+	python3 pico/release.py build/picoos.uf2 build/pico/stage0.uf2 build/pico/picoos.uf2 $(YT)/build/ytplay.uf2 $(BROWSER)/build/pico/browser.uf2
 
 clean:
 	rm -rf build picoos-mac

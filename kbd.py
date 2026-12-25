@@ -233,6 +233,9 @@ def install():
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
+    # no half-done update (src/swap.h) may go on over what is loaded here
+    subprocess.run(["picotool", "erase", "-r", "0x10308000", "0x10309000"], check=True)
+    subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/pico/stage0.uf2")], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", "-x", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     if not os.environ.get("YT_ELF"):  # remember what is on the board now
         save_state(installed=heads())

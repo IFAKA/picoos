@@ -9,7 +9,7 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c)
 # the parts of mbedTLS that ssh and web need (their warnings are not ours)
 set(TLS $ENV{PICO_MBEDTLS_PATH}/library)
 set(THEIRS ${TLS}/aes.c ${TLS}/bignum.c ${TLS}/bignum_core.c ${TLS}/constant_time.c ${TLS}/ecp.c ${TLS}/ecp_curves.c
@@ -52,3 +52,21 @@ target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog 
 pico_enable_stdio_usb(picoos 1)
 pico_enable_stdio_uart(picoos 0)
 pico_add_extra_outputs(picoos)
+
+# stage0 (stage0.c) has the first 4 KB of flash and picoos starts right behind it (src/swap.h)
+file(WRITE ${CMAKE_BINARY_DIR}/pico_flash_region.ld "FLASH(rx) : ORIGIN = 0x10001000, LENGTH = 4092k\n")
+file(READ $ENV{PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_copy_to_ram.ld LD)
+string(REPLACE "INCLUDE \"pico_flash_region.ld\"" "FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 4k" LD "${LD}")
+file(WRITE ${CMAKE_BINARY_DIR}/stage0.ld "${LD}")
+add_executable(stage0 stage0.c ${SRC}/swap.c)
+target_include_directories(stage0 PRIVATE ${SRC})
+target_compile_options(stage0 PRIVATE -Os -Wall -Wextra -Werror)
+pico_set_binary_type(stage0 copy_to_ram)
+pico_set_linker_script(stage0 ${CMAKE_BINARY_DIR}/stage0.ld)
+pico_minimize_runtime(stage0)
+# no clock setup: the chip goes on to picoos as the boot ROM left it, and 4 KB is not much
+target_compile_definitions(stage0 PRIVATE PICO_RUNTIME_SKIP_INIT_CLOCKS=1 PICO_HEAP_SIZE=0 PICO_NO_BINARY_INFO=1)
+target_link_libraries(stage0 pico_stdlib hardware_flash)
+pico_enable_stdio_usb(stage0 0)
+pico_enable_stdio_uart(stage0 0)
+pico_add_extra_outputs(stage0)

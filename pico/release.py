@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Joins the UF2 files of picoos, the player and the browser into one to drag onto the board.
-Usage: release.py OUT.uf2 picoos.uf2 player.uf2 browser.uf2"""
+"""Joins the UF2 files of stage0, picoos, the player and the browser into one to drag onto the board.
+It also empties the update record, so that nothing from before is swapped into the new programs.
+Usage: release.py OUT.uf2 stage0.uf2 picoos.uf2 player.uf2 browser.uf2"""
 import struct, sys
 
 ABSOLUTE = 0xE48BFF57  # the one block the SDK adds for the RP2350-E10 erratum: kept once, from the first file
@@ -15,6 +16,9 @@ for n, name in enumerate(sys.argv[2:]):
                 head.append(block)
         elif blocks.setdefault(addr, block)[32:288] != block[32:288]:
             sys.exit("%s: two programs want address %#x" % (name, addr))
+some = next(iter(blocks.values()))
+for addr in range(0x10308000, 0x10309000, 256):  # SWAP_REC in src/swap.h
+    blocks[addr] = some[:12] + struct.pack("<II", addr, 256) + some[20:32] + b"\xff" * 256 + bytes(220) + some[508:]
 with open(sys.argv[1], "wb") as out:
     out.write(b"".join(head))
     for i, addr in enumerate(sorted(blocks)):
