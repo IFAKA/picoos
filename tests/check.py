@@ -30,23 +30,23 @@ class OS:
         self.wait(expect)
 
     def read(self, timeout):
+        """What comes next, already added to the log, so no caller can lose any of it."""
         if not select.select([self.fd], [], [], timeout)[0]:
             return b""
         try:
-            return os.read(self.fd, 65536)
+            data = os.read(self.fd, 65536)
         except OSError:
             return None
+        self.log += data
+        return data
 
     def wait(self, pattern, start=0, timeout=10):
         end = time.time() + timeout
         while not pattern.search(self.log, start):
-            data = self.read(max(0, end - time.time()))
-            if not data:
+            if not self.read(max(0, end - time.time())):
                 raise AssertionError("waiting for %r, got: %r" % (pattern.pattern, self.log[-1500:]))
             for _ in range(64):  # all that is coming, then one look: each look reads the log again from `start`
-                self.log += data
-                data = self.read(0.002)
-                if not data:
+                if not self.read(0.002):
                     break
 
     def keys(self, text, expect):
@@ -56,10 +56,8 @@ class OS:
         while data:  # read while writing, or both sides can block on a full pty
             r, w, _ = select.select([self.fd], [self.fd], [], max(0, end - time.time()))
             if r:
-                got = self.read(0)
-                if got is None:
+                if self.read(0) is None:
                     break
-                self.log += got
             elif w:
                 data = data[os.write(self.fd, data[:64]):]
             else:
@@ -85,11 +83,8 @@ class OS:
         if self.log.endswith(b"ask> \x1b[K") or self.log.endswith(b"ask> "):
             self.keys(EOL, PROMPT)
         os.write(self.fd, ("exit" + EOL).encode())
-        while True:
-            data = self.read(10)
-            if not data:
-                break
-            self.log += data
+        while self.read(10):
+            pass
         end, done = time.time() + 5, 0
         while not done:
             done, status = os.waitpid(self.pid, os.WNOHANG)
@@ -331,8 +326,7 @@ def test_clock_and_alerts(sh, root, out):
     assert "December 2026" in month and "22*" in month and "dinner" in month
     sh.cmd("alarm rm 2")
     assert "dinner" not in sh.cmd("alarm") and b"wake" in get(root + "/.alarms")
-    sh.cmd("timer 1s tea")
-    sh.wait(re.compile(rb"timer: tea - press a key"), timeout=5)
+    sh.keys("timer 1s tea" + EOL, re.compile(rb"timer: tea - press a key"))  # whole seconds: it can ring at once
     sh.keys("x", re.compile(rb""))  # closes the banner and is not typed
     assert sh.cmd("echo ok") == "ok"
     sh.cmd("note buy milk")
