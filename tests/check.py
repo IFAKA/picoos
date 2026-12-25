@@ -1242,6 +1242,7 @@ class telegram:
         self.known, self.signed, self.session, self.shift = {}, set(), None, {"ahead": 7200, "behind": -7200}.get(spoil, 0)
         self.unsaid, self.connections, self.stop = set(), 0, socket.socketpair()
         self.talks, self.people, self.found, self.limits, self.odd, self.drop = [], [], ([], []), [], b"", False  # people: senders in groups
+        self.read_marks, self.push, self.push_after = [], None, "4423e6c5"  # read_marks: (chat, id); push: what comes unasked, set by a test
         self.outbox, self.refuse_send, self.lose_answer = {}, "", 0  # outbox: random id -> text
         self.prime = int.from_bytes(bytes(int(b, 16) for b in re.findall(
             r"0x(\w\w)", re.search(r"dh_prime\[256\] = \{(.*?)\}", open("src/tg.c").read(), re.S)[1])), "big")
@@ -1469,6 +1470,10 @@ class telegram:
                 self.send(one)
         else:
             self.send(*both, session=bytes(8) if self.spoil == "session" else None, spoil=self.spoil)
+        if self.push and self.asked[-1] == self.push_after:  # by itself after a chat was loaded: something happens, and Telegram says so
+            happen, self.push = self.push, None
+            happen()
+            self.send((ints(0xe317af7e), 1))  # updatesTooLong
 
     def question(self, r):
         assert r.take(len(WHO)) == WHO
@@ -1583,6 +1588,21 @@ class telegram:
         first = sum(1 for m in every if offset and m[0] >= offset) + add
         shown = [m for m in every[max(first, 0):max(first + limit, 0)] if m[0] > low]
         return ints(0x1d73e7ea) + vector([talk.message(m) for m in shown]) + vector([]) + cards([talk], self.people)
+
+    def on_0e306d3a(self, r):  # messages.readHistory
+        self.need_sign_in()
+        talk = self.peer_of(r)
+        self.read_marks.append((talk.id, r.int()))
+        return ints(0x84d19185, 1, 0)
+
+    def on_cc104937(self, r):  # channels.readHistory
+        self.need_sign_in()
+        assert r.int() == 0xf35aec28
+        number, key = r.long(), r.long()
+        talk, = [t for t in self.talks if t.id == number]
+        assert key == talk.hash
+        self.read_marks.append((number, r.int()))
+        return ints(0x997275b5)
 
     def on_545cd15a(self, r):  # messages.sendMessage
         self.need_sign_in()
@@ -1913,6 +1933,51 @@ def tg_test_chat_from_the_list_and_back(sh, root, out):
         rows = tg_keys(sh, "\x1b")
         tg_quit(sh)
     assert "on my way" in rows[0] and rows[-1].startswith("Telegram") and len(server.limits) == 2, rows
+
+
+def tg_test_chat_marks_read(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [family()[0], family()[2]]
+        for number in "12":
+            tg_chat(sh, "tg " + number + EOL)
+            tg_leave(sh)
+    assert server.read_marks == [(30, 2), (40, 1)], server.read_marks
+
+
+def tg_test_chat_new_message_shows_up(sh, root, out):
+    with telegram(root) as server:
+        talk = family()[0]
+        server.talks, server.push = [talk], lambda: talk.say("are you there?")
+        start = len(sh.log)
+        tg_chat(sh, "tg 1" + EOL)
+        sh.wait(re.compile(rb"are you there\?(.|\n)*> \Z"), start)
+        tg_leave(sh)
+    assert server.read_marks == [(30, 2), (30, 3)] and server.asked.count("4423e6c5") == 2, (server.read_marks, server.asked)
+
+
+def tg_test_chat_line_broke_while_idle(sh, root, out):
+    with telegram(root) as server:
+        talk = family()[0]
+        def hang_up():
+            talk.say("still there?")
+            server.unsaid.clear()  # what was said on this line cannot be confirmed any more
+            raise EOFError
+        server.talks, server.push, server.push_after = [talk], hang_up, "0e306d3a"
+        start = len(sh.log)
+        tg_chat(sh, "tg 1" + EOL)
+        sh.wait(re.compile(rb"still there\?(.|\n)*> \Z"), start)
+        tg_leave(sh)
+    assert server.connections == 2, server.connections
+
+
+def tg_test_list_new_message_shows_up(sh, root, out):
+    with telegram(root) as server:
+        talk = family()[0]
+        server.talks, server.push, server.push_after = [talk], lambda: talk.say("news for you"), "a0f4cb4f"
+        start = len(sh.log)
+        tg_list(sh)
+        sh.wait(re.compile(rb"news for you(.|\n)*q quit\x1b\[0m"), start)
+        tg_quit(sh)
 
 
 def tg_test_list_line_broke(sh, root, out):

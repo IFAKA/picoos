@@ -135,6 +135,8 @@ struct tg {
     size_t draft_len, top;       /* top: where the screen starts in the text */
     uint64_t random;             /* goes with the draft, so that it arrives once */
     int first, last, newest, dir, group, broadcast, full; /* first, last: the ids shown; newest: none are after */
+    int view, pushed, have, marked; /* view: which is open; pushed: Telegram has said something; have: bytes of the next packet read */
+    uint32_t since;                 /* when the view was loaded */
     unsigned char work[512], out[PACKET], in[6 * PACKET], plain[12 * PACKET];
 };
 #define t (*(struct tg *)((char *)plat_lent() + LENT_MAIL)) /* the text page of web.c stands below */
@@ -346,7 +348,7 @@ static int receive(unsigned char *p, size_t n, unsigned start)
         long got = plat_tcp_recv(p, n, 250);
         if (got < 0)
             return fail("Telegram closed the connection");
-        if (plat_poll_byte() == 3)
+        if (!t.view && plat_poll_byte() == 3) /* in a view the keys are its own */
             return fail("stopped");
         if (!got && plat_millis() - start > SLOW_MS)
             return fail("no answer");
@@ -360,7 +362,9 @@ static int receive(unsigned char *p, size_t n, unsigned start)
 static int receive_packet(void)
 {
     unsigned start = plat_millis();
-    if (!receive(t.in, 4, start))
+    int have = t.have;
+    t.have = 0;
+    if (!receive(t.in + have, 4 - (size_t)have, start))
         return 0;
     size_t n = (size_t)load(t.in, 4);
     if (n < 4 || n >= 1 << 24)
@@ -858,6 +862,8 @@ static uint32_t answers(void)
         }
         if (count & 1 && t.unsaid < ACKS)
             t.ack[t.unsaid++] = id;
+        t.pushed |= kind == 0x74ae4240 || kind == 0x725b04c3 || kind == 0x78d4dec1 || kind == 0x313bc7f8 || kind == 0x4d6deea5 ||
+                    kind == 0x9015e101 || kind == 0xe317af7e || (kind == 0x3072cfa1 && !inside); /* something new */
         if (kind == 0x9ec20908) { /* new_session_created */
             get(16);
             memcpy(t.salt, get(8), 8);
@@ -1838,6 +1844,8 @@ static int row_of_dialog(int i)
 static int load_list(void)
 {
     int limit = page_size(), rows = 0;
+    t.since = plat_millis();
+    t.pushed = 0;
     uint32_t kind = fetch(t.found ? ask_found : ask_dialogs, limit);
     if (!kind)
         return 0;
@@ -1957,6 +1965,21 @@ static void ask_history(int limit)
     put64(0);
 }
 
+static void ask_read(int limit)
+{
+    (void)limit;
+    if (t.chat.kind == CHANNEL) {
+        begin(0xcc104937); /* channels.readHistory */
+        put32(0xf35aec28); /* inputChannel */
+        put64(t.chat.id);
+        put64(t.chat.hash);
+    } else {
+        begin(0x0e306d3a); /* messages.readHistory */
+        put_peer(&t.chat);
+    }
+    put32((uint32_t)t.last);
+}
+
 static void say_text(const char *s)
 {
     while (*s)
@@ -2057,6 +2080,8 @@ static void page_of(void)
 static int load_history(int dir)
 {
     t.dir = dir;
+    t.since = plat_millis();
+    t.pushed = 0;
     uint32_t kind = fetch(ask_history, 30);
     if (!kind)
         return 0;
@@ -2093,6 +2118,18 @@ static int load_history(int dir)
         return fail("strange answer");
     t.newest = dir == LATEST || (dir == NEWER && t.messages.n < 2);
     return 1;
+}
+
+/* Tells Telegram that the newest message shown has been read. If that fails, nothing is lost */
+static void mark_read(void)
+{
+    if (!t.newest || t.last <= t.marked)
+        return;
+    t.marked = t.last;
+    if (!fetch(ask_read, 1)) {
+        t.why = NULL;
+        t.error[0] = '\0';
+    }
 }
 
 /* The line being typed as it is drawn, "> " first. Returns the rows it takes and where its last one starts */
@@ -2179,6 +2216,29 @@ static void erase(int word_too)
     t.random = 0;
 }
 
+/* Something from Telegram while no key is pressed? 1: the view is to be loaded again. Telegram pushes what is new,
+ * and that is only taken as a hint to ask; with no hint it is asked now and then all the same */
+static int news(void)
+{
+    if (t.open) {
+        long got = plat_tcp_recv(t.in, 1, 0);
+        t.have = got > 0;
+        if (got < 0 || (got > 0 && (!receive_secret() || (answers(), t.why != NULL)))) {
+            hang_up(); /* the next question opens another line */
+            t.why = NULL;
+            t.pushed = 1;
+        }
+    }
+    if (t.view == 2) { /* a chat that is scrolled up stays as it is */
+        int rows, cols;
+        plat_screen_size(&rows, &cols);
+        if (!t.newest || t.top < end_top(text_rows(), cols))
+            return 0;
+    }
+    uint32_t ago = plat_millis() - t.since;
+    return ago >= (t.pushed ? t.view == 2 ? 2000u : 5000u : t.view == 2 ? 30000u : 60000u);
+}
+
 /* The chat with p, until Esc. 0: it could not be read; t.why or t.error says why */
 static int open_chat(const struct peer *p)
 {
@@ -2186,20 +2246,25 @@ static int open_chat(const struct peer *p)
     t.draft_len = 0;
     t.random = 0;
     t.note[0] = '\0';
+    t.marked = 0;
     if (load_history(LATEST) <= 0)
         return 0;
     int rows, cols;
     plat_screen_size(&rows, &cols);
     t.top = end_top(text_rows(), cols);
+    mark_read();
+    t.view = 2;
     for (;;) {
         show_chat();
         t.note[0] = '\0';
-        int k = term_key(), ok = 1, dir = -1, height = text_rows();
+        int k = term_key_or(news), ok = 1, dir = -1, height = text_rows();
         size_t len, end = end_top(height, cols), next;
         web_text(&len);
         if (k == 27 || k == 3 || k == KEY_EOF)
             break;
-        if (k == KEY_UP) {
+        if (k == KEY_NONE && plat_millis() - t.since >= 2000)
+            dir = LATEST; /* news() said so; an unknown key is KEY_NONE too, but not this late after a load */
+        else if (k == KEY_UP) {
             if (t.top)
                 t.top = web_line_before(t.top, cols);
             else
@@ -2235,8 +2300,10 @@ static int open_chat(const struct peer *p)
         if (dir >= 0) {
             int got = load_history(dir);
             ok = got != 0;
-            if (got > 0)
+            if (got > 0) {
                 t.top = dir == NEWER ? 0 : end_top(text_rows(), cols);
+                mark_read();
+            }
             else if (got < 0) {
                 t.newest |= dir == NEWER;
                 snprintf(t.note, sizeof t.note, "no %s messages", dir == OLDER ? "older" : "newer");
@@ -2247,6 +2314,7 @@ static int open_chat(const struct peer *p)
         if (!ok)
             note_error();
     }
+    t.view = 1;
     return 1;
 }
 
@@ -2274,7 +2342,13 @@ static void chats(void)
     for (int number = 0;;) {
         show_list();
         t.note[0] = '\0';
-        int k = term_key(), ok = 1;
+        t.view = 1;
+        int k = term_key_or(news), ok = 1;
+        if (k == KEY_NONE && plat_millis() - t.since >= 5000) {
+            int was = t.sel;
+            ok = load_list();
+            t.sel = was < t.rows ? was : 0;
+        }
         if (k == 'q' || k == 3 || k == KEY_EOF || (k == 27 && !t.found))
             break;
         if (k >= '0' && k <= '9') {

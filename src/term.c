@@ -191,20 +191,28 @@ void term_text(const char *s)
         term_putc(*s == '\n' || *s == '\t' ? '?' : term_plain(*s));
 }
 
-int term_key(void)
+int term_key_or(int (*idle)(void))
 {
     term_flush();
     if (piped || base)
         return KEY_EOF; /* nobody sees the question */
     for (;;) {
         int ringing = alerts_tick();
-        if (!plat_key_ready(200))
+        if (!plat_key_ready(200)) {
+            if (idle && idle())
+                return KEY_NONE;
             continue;
+        }
         int k = plat_read_key();
         if (!ringing || k == KEY_EOF)
             return k;
         alerts_dismiss(); /* that key only closes the banner */
     }
+}
+
+int term_key(void)
+{
+    return term_key_or(NULL);
 }
 
 int term_line(const char *prompt, char *to, size_t size, int secret)
