@@ -28,6 +28,7 @@ struct http {
 
 const char *http_run(struct http *h); /* NULL, or what went wrong */
 int http_join(char *url, const char *link); /* follows a link of the page at url, in url; 0: cannot */
+const char *http_why(int r); /* the words for an error of link_open */
 int http_begins(const char *s, const char *prefix); /* ignores case */
 void http_net_wait(void); /* just booted: Wi-Fi gets up to 15 s to join */
 #endif

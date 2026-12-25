@@ -49,11 +49,22 @@ void ask_feed(const char *s, size_t n);
 void ask_piped(const char *question);    /* and this is asked about it */
 size_t ask_ram(void);                    /* borrowed, above what the web borrows */
 
+/* Who has which part of the lent RAM. `ask` runs `web` and `mail`, and `mail` uses the page of `web`, so these three do
+ * not overlap; the editor and the apps take all of it. */
+enum { LENT_MAIL = 40 * 1024, LENT_ASK = 48 * 1024 };
+
+/* mail.c: reads over IMAP, sends over SMTP */
+void mail_cmd(int argc, char **argv);
+int mail_reads(int argc, char **argv); /* 0: this one writes, sends or asks for a password */
+size_t mail_ram(void);                 /* static */
+size_t mail_lent(void);
+
 /* clock.c: date, alerts (timers, alarms, calendar) and the apps around them */
 void clock_load(void);
 int alerts_tick(void);    /* 1 while a banner is up */
 void alerts_dismiss(void);
 void clock_sync(const char *http_date); /* "Tue, 22 Dec 2026 10:00:00 GMT" */
+void clock_stamp(char *out, size_t n); /* the same way, with the hours from UTC; "" while the clock is not set */
 void clock_cmd(int argc, char **argv); /* date tz timer alarm cal stopwatch brightness */
 size_t clock_ram(void);
 
@@ -67,6 +78,13 @@ size_t lang_ram(void);
 /* web.c: a text browser. `web [ADDRESS]`, `search WORDS`, `date sync` */
 void web_cmd(int argc, char **argv);
 void web_get(const char *address, const char *path); /* path NULL: to the pipe */
+/* a text of another command (mail.c) in the same page, pager and pipe */
+void web_text_new(void);
+void web_text_kind(int is_html);        /* what the next bytes are; they are UTF-8 */
+int web_text_byte(unsigned char c);     /* 0: the page is full */
+char *web_text(size_t *len);
+void web_text_cut(size_t len);          /* forgets what is after it */
+void web_text_show(const char *note);
 int web_time(void); /* asks a server for the time; 1 on success */
 size_t web_ram(void);
 

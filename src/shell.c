@@ -330,6 +330,8 @@ const char shell_help[] =
     "web [ADDRESS]        read a page as text\n"
     "search WORDS         search the web\n"
     "get ADDRESS [FILE]   download a file\n"
+    "mail [N]             newest mail, or read number N\n"
+    "mail new|reply N|send|login\n"
     "find WORDS           search your files\n"
     "run FILE             run a program (^C stops)\n"
     "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
@@ -544,14 +546,14 @@ static void cmd_mem(void)
 {
     size_t shell = shell_ram() + pipe_ram(), edit = edit_ram(), term = term_ram(), net = net_ram() + link_ram(), ssh = ssh_ram();
     size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
-    char text[340];
+    char text[360];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  ask    %u\n",
+             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  mail   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  mail   %u\n  ask    %u\n",
              (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find,
-             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find), (unsigned)edit, (unsigned)web,
-             (unsigned)ask_ram());
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find, (unsigned)mail_ram(),
+             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find + mail_ram()), (unsigned)edit, (unsigned)web,
+             (unsigned)mail_lent(), (unsigned)ask_ram());
     term_puts(text);
 }
 
@@ -952,6 +954,11 @@ static void cmd_get(void)
     }
 }
 
+static void cmd_mail(void)
+{
+    mail_cmd(sh.argc, sh.argv);
+}
+
 static void cmd_exit(void)
 {
     sh.quit = 1;
@@ -1027,6 +1034,7 @@ static const struct {
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
+    { "mail", cmd_mail, ' ' },
     { "calc", cmd_calc, '-' }, { "run", cmd_script, ' ' },
 };
 enum { COMMANDS = sizeof commands / sizeof commands[0] };
@@ -1073,7 +1081,8 @@ static void run_command(void)
     int app = i < 0 ? find_app(name, strlen(name)) : -1;
     if (i < 0 && app < 0)
         fail(name, NULL, "unknown command (try help)");
-    else if (term_captured() && (i < 0 || commands[i].how == '!' || (commands[i].run == cmd_note && sh.argc == 1)))
+    else if (term_captured() && (i < 0 || commands[i].how == '!' || (commands[i].run == cmd_note && sh.argc == 1) ||
+                                 (commands[i].run == cmd_mail && !mail_reads(sh.argc, sh.argv))))
         fail(name, NULL, "needs the screen, so it cannot stand here");
     else if (i >= 0)
         commands[i].run();
@@ -1159,8 +1168,8 @@ int shell_check(const char *line)
         int i = find_command(sh.argv[0], strlen(sh.argv[0]));
         if (i < 0)
             return SHELL_UNKNOWN;
-        if (commands[i].how == '!')
-            return SHELL_UNKNOWN;
+        if (commands[i].how == '!' || (commands[i].run == cmd_mail && !mail_reads(sh.argc, sh.argv)))
+            return SHELL_UNKNOWN; /* `ask` can read mail when the user says yes; it can never send one */
         if (commands[i].how != '-' && (commands[i].how != '1' || sh.argc != 1))
             safe = 0;
     }

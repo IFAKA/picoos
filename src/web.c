@@ -22,7 +22,7 @@ static struct web {
     char next[URL];
 
     char text[PAGE];
-    size_t len;
+    size_t len, keep; /* keep: a mail's headers, not part of its page */
     int full;
     char urls[URLS];
     size_t url_used, link_at[LINKS];
@@ -41,7 +41,7 @@ static struct web {
     int utf_more;
 } *open_wb;
 #define wb (*open_wb)
-_Static_assert(sizeof wb <= PLAT_LENT, "the web must fit in the lent RAM");
+_Static_assert(sizeof wb <= LENT_MAIL, "mail and ask stand above the web in the lent RAM");
 
 static void borrow(void)
 {
@@ -225,7 +225,8 @@ static void tag_done(void)
     if (wb.skip)
         return;
     if (!closing && (!strcmp(name, "main") || strstr(wb.tag, "id=\"mw-content-text\""))) { /* Wikipedia: the article */ /* the page says where it starts: drop the menus above */
-        wb.len = wb.url_used = 0;
+        wb.len = wb.keep;
+        wb.url_used = 0;
         wb.links = wb.link_open = wb.full = wb.newlines = wb.space = 0;
         return;
     }
@@ -363,11 +364,48 @@ static void unwrap(void)
 
 static void reset_page(void)
 {
-    wb.len = 0;
+    wb.len = wb.keep = 0;
     wb.full = 0;
     wb.links = 0;
     wb.url_used = 0;
     wb.state = wb.skip = wb.pre = wb.space = wb.newlines = wb.link_open = wb.utf_more = 0;
+}
+
+/* ---- a text that mail.c brings, read and shown like a page ---- */
+
+void web_text_new(void)
+{
+    borrow();
+}
+
+void web_text_kind(int is_html)
+{
+    close_link();
+    wb.keep = wb.len;
+    wb.plain = wb.pre = !is_html;
+    wb.newlines = wb.len ? 2 : 0;
+    wb.state = wb.skip = wb.space = wb.utf_more = 0;
+}
+
+int web_text_byte(unsigned char c)
+{
+    if (!wb.plain)
+        html(c);
+    else if (c != '\r')
+        utf8(c);
+    return !wb.full;
+}
+
+char *web_text(size_t *len)
+{
+    *len = wb.len;
+    return wb.text;
+}
+
+void web_text_cut(size_t len)
+{
+    wb.len = len;
+    wb.full = 0;
 }
 
 static int page_start(struct http *h)
@@ -381,12 +419,8 @@ static int page_start(struct http *h)
 static int page_data(struct http *h, const char *s, size_t n)
 {
     (void)h;
-    for (size_t i = 0; i < n && !wb.full; i++) {
-        if (!wb.plain)
-            html((unsigned char)s[i]);
-        else if (s[i] != '\r')
-            utf8((unsigned char)s[i]);
-    }
+    while (n-- && web_text_byte((unsigned char)*s++))
+        ;
     return !wb.full;
 }
 
@@ -529,13 +563,8 @@ static void remember(const char *url)
 }
 
 /* For | and >, and for `ask`: the whole text, then where its links go. */
-static void print_page(const char *cmd)
+static void print_page(void)
 {
-    const char *why = fetch();
-    if (why) {
-        failed(cmd, why);
-        return;
-    }
     term_data(wb.text, wb.len);
     term_putc('\n');
     memcpy(wb.shown, wb.http.url, URL);
@@ -551,17 +580,17 @@ static void print_page(const char *cmd)
     }
 }
 
-static void browse(void)
+/* loaded: the text is there already (a mail, which has no address) */
+static void browse(int loaded)
 {
     char *shown = wb.shown, *input = wb.input, *note = wb.note;
     size_t top = 0;
     int number = 0, rows, cols;
     plat_screen_size(&rows, &cols);
     term_puts("\x1b[?1049h");
-    int load = 1;
+    int load = !loaded;
     shown[0] = '\0';
     wb.backs = 0;
-    note[0] = '\0';
     for (;;) {
         if (load) {
             load = 0;
@@ -618,6 +647,8 @@ static void browse(void)
             for (int r = 0; r < rows - 2; r++)
                 top = line_before(top, cols);
         } else if (k == 'b' && wb.backs) {
+            if (!wb.back[wb.backs - 1][0])
+                break; /* back to the mail, which is gone from the page */
             memmove(wb.http.url, wb.back[--wb.backs], URL); /* same struct: snprintf may not */
             load = 1;
         } else if (k == 'g' || k == '/') {
@@ -675,10 +706,26 @@ void web_cmd(int argc, char **argv)
         search_url(words);
     else
         typed(words);
-    if (term_captured())
-        print_page(argv[0]);
+    if (!term_captured()) {
+        browse(0);
+        return;
+    }
+    const char *why = fetch();
+    if (why)
+        failed(argv[0], why);
     else
-        browse();
+        print_page();
+}
+
+void web_text_show(const char *note)
+{
+    close_link();
+    if (term_captured()) {
+        print_page();
+        return;
+    }
+    snprintf(wb.note, sizeof wb.note, "%s", wb.full ? "text cut at 24 KB" : note);
+    browse(1);
 }
 
 /* ---- get ---- */

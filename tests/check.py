@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import fcntl, http.server, json, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, threading, time
+import base64, email, email.policy, fcntl, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
 
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
@@ -535,6 +535,381 @@ def ask_test_broken_answers(sh, root, out):
             sh.keys(EOL, PROMPT)
 
 
+CERT = []  # of the pretend mail server: certificate and key, made at the start
+
+
+class mailbox:
+    """A pretend IMAP and SMTP server with these messages, oldest first. box.said: what came; box.sent: what was sent.
+    (Sign-in: only the password "good pass".) Its account is written to /.mail."""
+    def __init__(self, root, *messages, host="127.0.0.1", starttls=False, refuse=None):
+        self.messages, self.said, self.sent, self.refuse = messages, [], [], refuse
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(*CERT)
+        self.starttls, self.sockets = starttls, []
+        self.imap, self.smtp = self.listen(self.imap_talk, True), self.listen(self.smtp_talk, not starttls)
+        self.account = "me@x.org\ngood pass\n%s:%d\n%s:%d\n" % (host, self.imap, host, self.smtp)
+        put(root + "/.mail", self.account.encode())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        for s in self.sockets:
+            s.close()
+
+    def listen(self, talk, secure):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.sockets.append(server)
+
+        def client(c):
+            try:
+                c.settimeout(10)
+                talk(self.tls.wrap_socket(c, server_side=True) if secure else c)
+            except OSError:
+                pass  # it left, or did not trust the certificate
+            finally:
+                c.close()
+
+        def accept():
+            while True:
+                try:
+                    c = server.accept()[0]
+                except OSError:
+                    return
+                threading.Thread(target=client, args=(c,), daemon=True).start()
+        threading.Thread(target=accept, daemon=True).start()
+        return server.getsockname()[1]
+
+    def imap_talk(self, c):
+        f = c.makefile("rb")
+        c.sendall(b"* OK ready\r\n")
+        for line in f:
+            line = line.decode().strip()
+            self.said.append(line)
+            word = line.split()[1]
+            if word == "LOGIN" and not line.endswith('"good pass"'):
+                c.sendall(b"a NO wrong password\r\n")
+                continue
+            if word == "SELECT":
+                c.sendall(b"* FLAGS (\\Seen)\r\n* %d EXISTS\r\n" % len(self.messages))
+            if "HEADER.FIELDS" in line:
+                low, high = map(int, line.split()[2].split(":"))
+                for n in range(low, high + 1):
+                    head = self.messages[n - 1].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+                    c.sendall(b"* %d FETCH (UID %d FLAGS (%s) BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {%d}\r\n%s)\r\n"
+                              % (n, n + 100, b"" if n % 2 else b"\\Seen", len(head), head))
+            elif "BODY[]" in line:
+                n = int(line.split()[3]) - 100 if word == "UID" else int(line.split()[2])
+                body = self.messages[n - 1]
+                c.sendall(b"* %d FETCH (UID %d BODY[] {%d}\r\n%s)\r\n" % (n, n + 100, len(body), body))
+            c.sendall(b"a OK done\r\n")
+
+    def smtp_talk(self, c):
+        f, secure = c.makefile("rb"), not self.starttls
+        c.sendall(b"220 ready\r\n")
+        while line := f.readline():
+            line = line.decode().strip()
+            self.said.append(("" if secure else "plain ") + line)
+            word = line.split()[0]
+            if word == self.refuse:
+                c.sendall(b"550 not this one\r\n")
+            elif word == "EHLO":
+                c.sendall(b"250-hello\r\n250 AUTH PLAIN\r\n")
+            elif word == "STARTTLS":
+                c.sendall(b"220 go\r\n")
+                c = self.tls.wrap_socket(c, server_side=True)
+                f, secure = c.makefile("rb"), True
+            elif word == "AUTH":
+                good = base64.b64encode(b"\0me@x.org\0good pass").decode()
+                c.sendall(b"235 in\r\n" if line.endswith(" " + good) else b"535 wrong password\r\n")
+            elif word == "DATA":
+                c.sendall(b"354 go\r\n")
+                text = b""
+                while not text.endswith(b"\r\n.\r\n"):
+                    text += f.readline()
+                self.sent.append(text[:-3])
+                c.sendall(b"250 taken\r\n")
+            else:
+                c.sendall(b"250 ok\r\n")
+
+
+def letter(body, headers="", sender="Ana P <ana@y.org>", subject="Hi"):
+    head = "From: %s\nTo: me@x.org\nSubject: %s\nDate: Thu, 3 Dec 2026 10:00:00 +0000\nMessage-ID: <1@y.org>\n%s\n"
+    return (head % (sender, subject, headers) + body).replace("\n", "\r\n").encode()
+
+
+def draft(root, body="hello", to="ana@y.org", subject="Hi", more=""):
+    put(root + "/mail.txt", ("To: %s\nCc: \nSubject: %s\n%s\n%s" % (to, subject, more, body)).encode())
+
+
+SEND = re.compile(rb"send this to [^\n]*\? y yes, n no ")
+
+
+def sends(sh):
+    """`mail send` and y; what the screen says then."""
+    sh.keys("mail send" + EOL, SEND)
+    return sh.keys("y", PROMPT)
+
+
+def reads(sh, root, message):
+    with mailbox(root, message):
+        return sh.cmd("mail 1 | grep -v zzz")
+
+
+def mail_test_list(sh, root, out):
+    with mailbox(root, letter("a", subject="old"), letter("b", subject="new")):
+        shown = sh.cmd("mail").split("\n")
+    assert shown[:2] == [" 1   3 Dec Ana P          new", " 2*  3 Dec Ana P          old"], shown
+
+
+def mail_test_list_is_the_newest_15(sh, root, out):
+    with mailbox(root, *[letter("", subject="n%d" % i) for i in range(1, 21)]):
+        shown = sh.cmd("mail | grep Ana").split("\n")
+    assert len(shown) == 15 and shown[0].endswith("n20") and shown[-1].endswith("n6"), shown
+
+
+def mail_test_list_decodes_names(sh, root, out):
+    with mailbox(root, letter("", sender="=?utf-8?B?Sm9zw6k=?= <j@y.org>", subject="=?iso-8859-1?q?ma=F1ana?=\n =?utf-8?q?_s=C3=AD?=")):
+        assert "Jose           manana si" in sh.cmd("mail")  # the screen has only ASCII
+
+
+def mail_test_number_stays_on_its_message(sh, root, out):
+    """A mail that comes after the list does not move the numbers."""
+    with mailbox(root, letter("first"), letter("second")) as box:
+        sh.cmd("mail")
+        box.messages += (letter("third"),)
+        assert "second" in sh.cmd("mail 1 | grep d")
+
+
+def mail_test_opens_on_the_screen(sh, root, out):
+    with mailbox(root, letter("the body")):
+        shown = sh.keys("mail 1" + EOL, re.compile(rb"mail reply 1"))
+        assert "Subject: Hi" in shown and "the body" in shown
+        sh.keys("q", PROMPT)
+
+
+def mail_test_quoted_printable(sh, root, out):
+    shown = reads(sh, root, letter("ma=C3=B1=\nana =3D\n", "Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n"))
+    assert "manana =" in shown.replace("\u00f1", "n"), shown
+
+
+def mail_test_base64(sh, root, out):
+    body = base64.encodebytes(b"one line\nand another that is long enough to be cut in two lines of base64\n").decode()
+    shown = reads(sh, root, letter(body, "Content-Transfer-Encoding: base64\n"))
+    assert "one line\nand another that is long enough to be cut in two lines of base64" in shown, shown
+
+
+def mail_test_html(sh, root, out):
+    shown = reads(sh, root, letter("<style>p{}</style><main><p>Tom &amp; <a href='https://y.org/a'>link</a>", "Content-Type: text/html\n"))
+    assert "Subject: Hi" in shown and "Tom & " in shown and "https://y.org/a" in shown and "p{}" not in shown, shown
+
+
+def mail_test_parts(sh, root, out):
+    """The plain text inside two levels of parts, and nothing of the file after it."""
+    parts = ("--A\nContent-Type: multipart/alternative; boundary=\"B b\"\n\n--B b\nContent-Type: text/plain\n\nplain one\n"
+             "--B b\nContent-Type: text/html\n\n<b>html one</b>\n--B b--\n--A\nContent-Type: application/pdf\n\nFILE\n--A--\n")
+    shown = reads(sh, root, letter(parts, "Content-Type: multipart/mixed;\n boundary=A\n"))
+    assert "plain one" in shown and "html one" not in shown and "FILE" not in shown and "--" not in shown, shown
+
+
+def mail_test_empty_plain_part_gives_the_html(sh, root, out):
+    parts = "--A\n\n \n--A\nContent-Type: text/html\n\n<b>html one</b>\n--A--\n"
+    assert "html one" in reads(sh, root, letter(parts, "Content-Type: multipart/alternative; boundary=A\n"))
+
+
+def mail_test_only_a_file(sh, root, out):
+    shown = reads(sh, root, letter("FILE", "Content-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n"))
+    assert "(no text in this message)" in shown and "FILE" not in shown
+
+
+def mail_test_long_message_is_cut(sh, root, out):
+    with mailbox(root, letter("x" * 3000 + "\n" + "word word\n" * 9000)):
+        sh.cmd("mail 1 > x")
+    text = get(root + "/x")
+    assert b"x" * 3000 in text and 24000 < len(text) < 25000, len(text)
+
+
+def mail_test_no_escape_codes(sh, root, out):
+    with mailbox(root, letter("a\x1b[2Jb", subject="=?utf-8?b?" + base64.b64encode(b"s\x1b]0;x").decode() + "?=")):
+        assert "\x1b]0" not in sh.cmd("mail")
+        assert "\x1b[2Jb" not in sh.keys("mail 1" + EOL, re.compile(rb"mail reply 1"))
+        sh.keys("q", PROMPT)
+
+
+def mail_test_to_ask(sh, root, out):
+    with mailbox(root, letter("the body")), claude(root, says("short")) as web:
+        sh.keys("mail 1 | ask summarize" + EOL, ASK)
+    assert "the body" in json.dumps(web.asked[0]["messages"]) and "summarize" in json.dumps(web.asked[0]["messages"])
+
+
+def mail_test_no_such_message(sh, root, out):
+    with mailbox(root, letter("")):
+        assert "no message with that number" in sh.cmd("mail 2")
+
+
+def mail_test_wrong_password(sh, root, out):
+    with mailbox(root, letter("")) as box:
+        put(root + "/.mail", box.account.replace("good", "bad").encode())
+        assert "wrong password" in sh.cmd("mail")
+
+
+def test_mail_unknown_certificate(sh, root, out):
+    """In both builds: the password does not go to a server that cannot prove its name."""
+    with mailbox(root, letter(""), host="localhost") as box:
+        assert "secure connection failed" in sh.cmd("mail") and box.said == []
+
+
+def test_mail_without_an_account(sh, root, out):
+    assert "mail login" in sh.cmd("mail")
+
+
+def test_mail_login_microsoft(sh, root, out):
+    assert "Microsoft takes no password" in sh.keys("mail login" + EOL + "me@hotmail.es" + EOL, PROMPT)
+
+
+def mail_login(sh, box, password):
+    imap, smtp = box.account.split("\n")[2:4]
+    return sh.keys(EOL.join(["mail login", "me@x.org", imap, smtp, password, ""]), PROMPT)
+
+
+def mail_test_login(sh, root, out):
+    with mailbox(root) as box:
+        os.remove(root + "/.mail")
+        shown = mail_login(sh, box, "good pass")
+    assert "signed in" in shown and "good pass" not in shown and get(root + "/.mail").decode() == box.account
+
+
+def mail_test_login_refused_is_not_saved(sh, root, out):
+    with mailbox(root) as box:
+        os.remove(root + "/.mail")
+        assert "wrong password" in mail_login(sh, box, "bad")
+    assert not os.path.exists(root + "/.mail")
+
+
+def mail_test_new(sh, root, out):
+    with mailbox(root) as box:
+        sh.keys("mail new ana@y.org" + EOL, re.compile(rb"subject: "))
+        sh.ed("Hi there" + EOL)
+        sh.ed("hello" + SAVE)
+        sh.keys(QUIT, SEND)
+        assert "sent" in sh.keys("y", PROMPT)
+    sent = email.message_from_bytes(box.sent[0])
+    assert (sent["From"], sent["To"], sent["Subject"]) == ("me@x.org", "ana@y.org", "Hi there")
+    assert sent.get_payload(decode=True).strip() == b"hello" and not os.path.exists(root + "/mail.txt")
+
+
+def mail_test_reply(sh, root, out):
+    with mailbox(root, letter("how are you?\nbye", "Reply-To: \"P, Ana\" <other@y.org>\n")) as box:
+        sh.keys("mail reply 1" + EOL, re.compile(rb"\x1b\[\?25h"))
+        sh.ed("fine" + SAVE)
+        sh.keys(QUIT, SEND)
+        sh.keys("y", PROMPT)
+    sent = email.message_from_bytes(box.sent[0])
+    assert (sent["To"], sent["Subject"], sent["In-Reply-To"]) == ("other@y.org", "Re: Hi", "<1@y.org>")
+    assert sent.get_payload(decode=True).split() == b"fine > how are you? > bye".split()
+
+
+def mail_test_shows_what_it_sends(sh, root, out):
+    with mailbox(root):
+        draft(root, "the body", "Ana <ana@y.org>, bo@y.org")
+        shown = sh.keys("mail send" + EOL, SEND)
+        sh.keys("n", PROMPT)
+    assert "To: ana@y.org, bo@y.org" in shown and "Subject: Hi" in shown and "the body" in shown
+    assert "send this to ana@y.org, bo@y.org?" in shown
+
+
+def mail_test_no_does_not_send(sh, root, out):
+    with mailbox(root) as box:
+        draft(root)
+        sh.keys("mail send" + EOL, SEND)
+        assert "not sent" in sh.keys("n", PROMPT)
+    assert box.said == [] and os.path.exists(root + "/mail.txt")
+
+
+def mail_test_goes_to_everybody(sh, root, out):
+    with mailbox(root) as box:
+        put(root + "/mail.txt", b"To: Ana <ana@y.org>, bo@y.org\nCc: cy@y.org\nSubject: s\n\nb")
+        sends(sh)
+    assert [w for w in box.said if w.startswith("RCPT")] == ["RCPT TO:<%s@y.org>" % n for n in ("ana", "bo", "cy")]
+
+
+def mail_test_text_arrives_as_written(sh, root, out):
+    body = ".\n..dots\n" + "\u00f1 = long " * 200 + "\nend \n"
+    subject = "ma\u00f1ana " * 12
+    with mailbox(root) as box:
+        draft(root, body, subject=subject)
+        sends(sh)
+    assert max(map(len, box.sent[0].split(b"\r\n"))) <= 78
+    sent = email.message_from_bytes(box.sent[0], policy=email.policy.default)
+    assert sent.get_content().replace("\r", "").rstrip("\n") == body.rstrip("\n") and sent["Subject"].strip() == subject.strip()
+
+
+def mail_test_starttls(sh, root, out):
+    """Port 587: nothing but the hello goes before TLS."""
+    with mailbox(root, starttls=True) as box:
+        put(root + "/.mail", (box.account.rstrip("\n") + "+\n").encode())
+        draft(root)
+        assert "sent" in sends(sh)
+    assert [w for w in box.said if w.startswith("plain")] == ["plain EHLO [127.0.0.1]", "plain STARTTLS"] and box.sent
+
+
+def mail_test_refused_keeps_the_text(sh, root, out):
+    with mailbox(root, refuse="RCPT") as box:
+        draft(root)
+        assert "550 not this one" in sends(sh)
+    assert not box.sent and os.path.exists(root + "/mail.txt")
+
+
+def mail_test_bad_address(sh, root, out):
+    with mailbox(root) as box:
+        draft(root, to="ana@y.org> SIZE=1")
+        assert "address in mail.txt is not right" in sh.cmd("mail send")
+    assert box.said == []
+
+
+def mail_test_new_asks_before_it_writes_over(sh, root, out):
+    with mailbox(root):
+        draft(root, "keep me")
+        sh.keys("mail new b@y.org" + EOL, re.compile(rb"Write over it\?"))
+        sh.keys("n", PROMPT)
+    assert b"keep me" in get(root + "/mail.txt")
+
+
+def test_mail_never_sends_in_a_pipe(sh, root, out):
+    put(root + "/.mail", b"me@x.org\np\n127.0.0.1:1\n127.0.0.1:1\n")
+    draft(root)
+    for line in ("mail send > x", "mail new a@y.org | grep a", "mail reply 1 | wc", "mail login > x"):
+        assert "needs the screen" in sh.cmd(line), line
+
+
+def mail_test_ask_cannot_send(sh, root, out):
+    """`ask` can run none of the forms that send, whatever the user would answer."""
+    for line in ("mail send", "mail  send", "mail new a@y.org", "mail reply 1", "mail login", "mail send | wc"):
+        with mailbox(root, letter("")) as box, claude(root, runs(line), says("done")) as web:
+            draft(root)
+            assert "run it?" not in sh.keys("ask x" + EOL, ASK), line
+            sh.keys(EOL, PROMPT)
+        assert "not a command that can run here" in result(web) and box.said == [], line
+
+
+def mail_test_ask_reads_after_a_yes(sh, root, out):
+    with mailbox(root, letter("the body")) as box, claude(root, runs("mail 1"), says("done")) as web:
+        sh.keys("ask read it" + EOL, SURE)
+        assert box.said == []
+        sh.keys("y", ASK)
+    assert "the body" in result(web)
+
+
+def mail_test_ask_web_pages_ask_again_after_a_mail(sh, root, out):
+    """The yes to all web pages ends when a mail is read: what it says could go out in an address."""
+    page = "web http://127.0.0.1:1/"
+    with mailbox(root, letter("the body")), claude(root, runs(page), runs("mail 1"), runs(page), says("done")):
+        sh.keys("ask x" + EOL, SURE)
+        sh.keys("a", SURE)
+        sh.keys("y", SURE)
+        sh.keys("n", ASK)
+
+
 def test_do_apps(sh, root, out):
     assert "timer 1 set" in sh.cmd("do set a timer for ten minutes")
     assert sh.cmd("do calculate 12 times 15").endswith("180")
@@ -588,7 +963,7 @@ def test_find(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "find", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "find", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:
@@ -602,9 +977,14 @@ def check_ram(binary):
 
 def main():
     failed = 0
+    certs = tempfile.TemporaryDirectory()
+    CERT[:] = certs.name + "/cert.pem", certs.name + "/key.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-days", "2",
+                    "-keyout", CERT[1], "-out", CERT[0]], check=True, capture_output=True)
     for binary in sys.argv[1:]:
         binary = os.path.abspath(binary)
-        kinds = ("test_", "ask_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude
+        kinds = ("test_", "ask_test_", "mail_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude or mail server
         tests = [v for k, v in globals().items() if k.startswith(kinds)]
         for test in tests:
             out = tempfile.mkdtemp(prefix="picoos-")

@@ -132,9 +132,23 @@ static void set_time(long long to)
     save();
 }
 
+static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+void clock_stamp(char *out, size_t n)
+{
+    static const char days[] = "ThuFriSatSunMonTueWed"; /* 1970 began on a Thursday */
+    long long t = plat_time();
+    int y, m, d, s = (int)(t % DAY);
+    out[0] = '\0';
+    if (t < SET_FROM)
+        return;
+    date_of(t / DAY, &y, &m, &d);
+    snprintf(out, n, "%.3s, %d %.3s %d %02d:%02d:%02d %c%02d00", days + t / DAY % 7 * 3, d, months + (m - 1) * 3, y,
+             s / 3600, s / 60 % 60, s % 60, ck.tz < 0 ? '-' : '+', ck.tz < 0 ? -ck.tz : ck.tz);
+}
+
 void clock_sync(const char *s)
 {
-    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     int d, y, h, mi, sec;
     char mon[4];
     if (plat_time() >= SET_FROM || sscanf(s, "%*3s, %d %3s %d %d:%d:%d", &d, mon, &y, &h, &mi, &sec) != 6)

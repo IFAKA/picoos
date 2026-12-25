@@ -42,8 +42,18 @@ One HTTP client (`http.c`) for `web`, `get ADDRESS [FILE]` (keeps every byte; a 
 Claude: `ask WORDS`, then more questions at `ask> ` (empty line or Esc leaves); `cat FILE | ask WORDS`. `ask.c` calls the Claude API directly; the shell is its
 only tool. Commands that only read run at once; web pages, and all that write, delete, connect or touch a dot file, ask y/n first (`shell_check()`); screen
 commands are refused. `ask key` saves the API key in `/.ask_key` (plain bytes, not encrypted). The talk is JSON in the lent RAM, 48 KB up, above the text `web`, so Claude can
-read a page and keep its talk; it is gone when `ask` ends. Certificates are checked (`ask_roots.h`). `-DASK_TEST` (only the asan build) lets
+read a page and keep its talk; it is gone when `ask` ends. Certificates are checked (`roots.c`: the first 3 are for `ask`, all 6 for `mail`). `-DASK_TEST` (only the asan build) lets
 `/.ask_url` name a pretend server for the tests.
+
+Mail (`mail.c`, IMAP and SMTP over TLS from the Pico): `mail` lists the newest 15, `mail N` opens one as plain text (no files, cut at 24 KB; it
+counts as read then), `mail reply N`, `mail new [ADDRESS]`, `mail login` once. `mail` and `mail N` work in pipes (`mail 3 | ask summarize`). A message is written in
+`/mail.txt` (To, Cc, Subject lines, an empty line, the text); after the editor, or with `mail send`, it is shown whole and goes only after `y`.
+`ask` can read mail (it asks y/n each time, and web pages ask again after it) but `shell_check()` refuses every form that sends or signs in, so it can only
+write `/mail.txt`. Account: `/.mail`, 4 lines (address, password, IMAP server, SMTP server), plain bytes, not encrypted; certificates are checked before the
+password goes out. Its data sits in the lent RAM above the text `web` (`LENT_MAIL`, 40 KB up) and below the talk of `ask` (`LENT_ASK`, 48 KB up).
+Sign-in (checked December 2026): Gmail, iCloud, Yahoo and Fastmail take an app password (made on their site; Gmail needs 2-Step Verification), not the
+normal one. Outlook.com, Hotmail and Live take only OAuth, a web sign-in, so they cannot work: `mail login` says so. Other providers: type the servers;
+the certificate must end in one of the roots in `roots.c`. SMTP port 587, or `+` after another port, = STARTTLS. Only in the asan build the certificate of 127.0.0.1 is not checked, for the tests.
 
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
@@ -80,6 +90,7 @@ stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers 
 ## Checklist
 - [x] 1 shell + files + editor (host)
 - [x] 2 own small Claude agent (`ask`; tested on the Mac with a pretend Claude, and up to "key not accepted" on the real one; not on the board yet)
+- [x] 2b `mail` (tested with a pretend server; the real servers only up to the certificate; not with a real account, not on the board yet)
 - [ ] 3 Telegram, then Teams
 - [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off

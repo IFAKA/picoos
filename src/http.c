@@ -48,7 +48,10 @@ int http_join(char *url, const char *link)
     } else if (strchr(link, ':') && strcspn(link, ":") < strcspn(link, "/?#")) {
         return 0; /* mailto: and friends */
     } else {
-        const char *after = strstr(url, "://") + 3;
+        const char *after = strstr(url, "://");
+        if (!after)
+            return 0; /* a mail has no address of its own */
+        after += 3;
         size_t host = (size_t)(after - url) + strcspn(after, "/?#");
         size_t keep = host;
         if (link[0] == '?') {
@@ -195,6 +198,14 @@ static const char *receive(struct http *h, int *moved)
     }
 }
 
+const char *http_why(int r)
+{
+    return r == PLAT_ENOENT      ? "no such server"
+           : r == PLAT_ENODEV    ? "no network (see wifi)"
+           : r == PLAT_ETIMEDOUT ? "no answer"
+                                 : "secure connection failed";
+}
+
 const char *http_run(struct http *h)
 {
     for (int hops = 0; hops < 6; hops++) {
@@ -206,11 +217,7 @@ const char *http_run(struct http *h)
         h->length = -1;
         h->type[0] = '\0';
         int r = link_open(h->host, port, secure, h->roots, h->nroots);
-        const char *why = r == PLAT_OK          ? send_request(h, path)
-                          : r == PLAT_ENOENT    ? "no such server"
-                          : r == PLAT_ENODEV    ? "no network (see wifi)"
-                          : r == PLAT_ETIMEDOUT ? "no answer"
-                                                : "secure connection failed";
+        const char *why = r == PLAT_OK ? send_request(h, path) : http_why(r);
         if (!why)
             why = receive(h, &moved);
         link_close();

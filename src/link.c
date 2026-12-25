@@ -76,16 +76,19 @@ int link_open(const char *host, int port, int secure, const struct root *roots, 
 {
     link_close();
     int r = plat_tcp_open(host, port);
-    if (r != PLAT_OK || !secure)
-        return r;
+    return r != PLAT_OK || !secure ? r : link_secure(host, roots, n);
+}
+
+int link_secure(const char *host, const struct root *roots, int n)
+{
     mbedtls_ssl_init(&ln.ssl);
     mbedtls_ssl_config_init(&ln.conf);
     ln.secure = 1;
     ln.wait = HANDSHAKE_MS;
     ln.roots = roots;
     ln.n = n;
-    r = mbedtls_ssl_config_defaults(&ln.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                    MBEDTLS_SSL_PRESET_DEFAULT);
+    int r = mbedtls_ssl_config_defaults(&ln.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                        MBEDTLS_SSL_PRESET_DEFAULT);
     mbedtls_ssl_conf_authmode(&ln.conf, roots ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
     if (roots)
         mbedtls_ssl_conf_ca_cb(&ln.conf, signer, NULL);
