@@ -520,8 +520,7 @@ void web_draw(size_t top, int rows, int cols, const char *note)
     snprintf(seq, sizeof seq, "\x1b[%d;1H", rows);
     term_puts(seq);
     snprintf(status, sizeof status, "%s", note[0] ? note : "N Enter link  b back  o go  / search  s save  q quit");
-    if ((int)strlen(status) >= cols)
-        status[term_bytes(status, strlen(status), (size_t)cols - 1)] = '\0';
+    term_cut(status, (size_t)cols - 1);
     term_puts("\x1b[7m");
     term_text(status);
     term_puts("\x1b[0m\x1b[?25h");

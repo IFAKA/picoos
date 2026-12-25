@@ -1804,6 +1804,13 @@ static void when(uint32_t date, char *to, size_t size)
         snprintf(to, size, "%02d:%02d", (int)(at % 86400 / 3600), (int)(at % 3600 / 60));
 }
 
+/* A row of the list. The name takes 16 characters, not bytes */
+static void put_row(int i, char mark, const char *time, const char *name, const char *from, const char *text)
+{
+    int n = (int)term_bytes(name, strlen(name), 16), pad = 16 - (int)term_columns(name, (size_t)n);
+    snprintf(t.row[i], ROW, "%2d%c %-6s %.*s%*s %s%s", i + 1, mark, time, n, name, pad, "", from, text);
+}
+
 /* One row from the dialog at t.p. 0: not a chat (the archive's folder) */
 static int row_of_dialog(int i)
 {
@@ -1836,7 +1843,7 @@ static int row_of_dialog(int i)
         break;
     }
     t.peers[i] = p;
-    snprintf(t.row[i], ROW, "%2d%c %-6s %-16.16s %s%s", i + 1, unread || flags & 8 ? '*' : ' ', time, name, from, text);
+    put_row(i, unread || flags & 8 ? '*' : ' ', time, name, from, text);
     return 1;
 }
 
@@ -1877,7 +1884,7 @@ static int load_list(void)
                 char name[40], at[40];
                 who(&p, name, sizeof name, at, sizeof at);
                 t.peers[rows] = p;
-                snprintf(t.row[rows], ROW, "%2d  %-6s %-16.16s %s", rows + 1, "", name, at);
+                put_row(rows, ' ', "", name, "", at);
                 rows++;
             }
     } else {
@@ -1908,8 +1915,7 @@ static void status(int row, int cols, const char *keys)
 {
     char line[128];
     snprintf(line, sizeof line, "%s", t.note[0] ? t.note : keys);
-    if ((int)strlen(line) >= cols)
-        line[cols - 1] = '\0';
+    term_cut(line, (size_t)cols - 1);
     go(row, 1);
     term_puts("\x1b[7m");
     term_text(line);
@@ -1924,8 +1930,7 @@ static void show_list(void)
     for (int i = 0; i < t.rows; i++) {
         char line[ROW];
         snprintf(line, sizeof line, "%s", t.row[i]);
-        if ((int)strlen(line) >= cols)
-            line[cols - 1] = '\0';
+        term_cut(line, (size_t)cols - 1);
         go(i + 1, 1);
         term_puts(i == t.sel ? "\x1b[7m" : "");
         term_text(line);
@@ -2137,7 +2142,7 @@ static int input_rows(char *to, size_t size, int cols)
 {
     snprintf(to, size, "> ");
     screen_text(to + 2, size - 2, (const unsigned char *)t.draft, t.draft_len, 0);
-    return (int)(strlen(to) / (size_t)cols) + 1;
+    return (int)(term_columns(to, strlen(to)) / (size_t)cols) + 1;
 }
 
 /* Where the last screen of the text starts, for so many rows */
@@ -2167,13 +2172,16 @@ static void show_chat(void)
     if (t.note[0])
         snprintf(status, sizeof status, "%s", t.note);
     else
-        snprintf(status, sizeof status, "%.24s  Enter send  Esc back", t.title);
+        snprintf(status, sizeof status, "%.*s  Enter send  Esc back", (int)term_bytes(t.title, strlen(t.title), 24), t.title);
     web_draw(t.top, height + 1, cols, status);
     const char *s = (const char *)t.out;
-    size_t n = strlen(s), at = n / (size_t)cols + 1 > 5 ? (n / (size_t)cols - 4) * (size_t)cols : 0;
-    for (int row = height + 2; row <= rows; row++, at += (size_t)cols) {
+    size_t n = strlen(s), lines = term_columns(s, n) / (size_t)cols + 1;
+    size_t at = lines > 5 ? term_bytes(s, n, (lines - 5) * (size_t)cols) : 0;
+    for (int row = height + 2; row <= rows; row++) {
+        size_t len = term_bytes(s + at, n - at, (size_t)cols);
         go(row, 1);
-        term_put(s + at, n - at < (size_t)cols ? n - at : (size_t)cols);
+        term_put(s + at, len);
+        at += len;
     }
     term_flush();
 }
@@ -2191,6 +2199,9 @@ static void ask_send(int limit)
 /* Sends the line. The number that goes with it stays until the line changes: Telegram takes it only once */
 static int send_line(void)
 {
+    t.draft[t.draft_len] = '\0';
+    term_cut(t.draft, sizeof t.draft); /* a letter that came in bytes may stand half at the limit */
+    t.draft_len = strlen(t.draft);
     if (!t.random && !randoms(&t.random, 8))
         return 0;
     if (!fetch(ask_send, 1) && strcmp(t.error, "RANDOM_ID_DUPLICATE"))
@@ -2289,9 +2300,12 @@ static int open_chat(const struct peer *p)
             t.random = 0;
         } else if (k == ('W' & 31))
             erase(1);
-        else if (k >= 32 && k < 256 && k != 127) {
-            if (t.draft_len < sizeof t.draft - 1) {
-                t.draft[t.draft_len++] = (char)k;
+        else {
+            char typed[3];
+            size_t n = term_typed(k, typed);
+            if (n && t.draft_len + n < sizeof t.draft) { /* all of the letter or none */
+                memcpy(t.draft + t.draft_len, typed, n);
+                t.draft_len += n;
                 t.random = 0;
             }
             if (t.top >= end) /* the text stays at its end while the line grows */

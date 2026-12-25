@@ -142,6 +142,15 @@ size_t term_bytes(const char *s, size_t n, size_t columns)
     return at;
 }
 
+void term_cut(char *s, size_t columns)
+{
+    size_t at = term_bytes(s, strlen(s), columns), last = at ? term_back(s, at) : 0;
+    unsigned char c = (unsigned char)s[last];
+    if (at - last < (c >= 0xF0 ? 4u : c >= 0xE0 ? 3u : c >= 0xC0 ? 2u : 1u)) /* its buffer ended inside a letter */
+        at = last;
+    s[at] = '\0';
+}
+
 size_t term_typed(int key, char *to)
 {
     if (key >= KEY_LETTER)

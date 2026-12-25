@@ -1798,7 +1798,7 @@ def tg_test_list_names_and_labels(sh, root, out):
         rows = tg_screen(shown)
         tg_quit(sh)
     names = [(r[11:27].rstrip(), r[28:]) for r in rows[:7]]
-    assert names == [("Saved messages", "note"), ("deleted account", "x"), ("Cafe ?]0;x?", "a?[2J b ?"), ("Own", "me: yes"),
+    assert names == [("Saved messages", "note"), ("deleted account", "x"), ("Caf\u00e9 ?]0;x?", "a?[2J b ?"), ("Own", "me: yes"),
                      ("Pic", "[photo] look"), ("Con", "[contact Eva Paz]"), ("Trip", "deleted account: pinned a message")], names
     assert "\x1b]" not in shown and "\x07" not in shown
 
@@ -1846,7 +1846,7 @@ def tg_test_chat_labels_and_control_bytes(sh, root, out):
         tg_leave(sh)
     text = "\n".join(rows)
     assert "Ana: [something this Pico cannot show]" in text and "pinned a message" in text, text
-    assert "\x1b" not in text and "\x07" not in text and "next e" in text and "31mb" in text, text
+    assert "\x1b" not in text and "\x07" not in text and "next \u00e9" in text and "31mb" in text, text
 
 
 def tg_test_chat_number_is_the_list_shown(sh, root, out):
@@ -1871,10 +1871,28 @@ def tg_test_chat_send(sh, root, out):
     with telegram(root) as server:
         server.talks = family()[:1]
         tg_chat(sh, "tg 1" + EOL)
-        tg_chat(sh, "adios \u00f1x\x7f", "adios n")
+        tg_chat(sh, "adios \u00f1x\x7f", "adios \u00f1")
         rows, _, _ = tg_chat(sh, "\r")
         tg_leave(sh)
-    assert list(server.outbox.values()) == ["adios \u00f1"] and rows[-1].endswith("me: adios n"), (server.outbox, rows)
+    assert list(server.outbox.values()) == ["adios \u00f1"] and rows[-1].endswith("me: adios \u00f1"), (server.outbox, rows)
+
+
+def tg_test_chat_alt_letter(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_chat(sh, "tg 1" + EOL)
+        _, _, typed = tg_chat(sh, "\x1bn", "\u00f1")
+        tg_leave(sh)
+    assert typed == ["> \u00f1"], typed
+
+
+def tg_test_chat_no_half_letter_at_the_limit(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "x" * 999 + "\u00f1\r")
+        tg_leave(sh)
+    assert list(server.outbox.values()) == ["x" * 999], server.outbox
 
 
 def tg_test_chat_send_refused(sh, root, out):

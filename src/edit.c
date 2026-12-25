@@ -109,11 +109,9 @@ static void draw(const char *name)
     }
 
     char status[160];
-    int n = snprintf(status, sizeof status, "%.40s%s  %u bytes  Ln %u  %s",
-                     name, ed.dirty ? " *" : "", (unsigned)ed.len,
-                     (unsigned)(line + 1), ed.msg[0] ? ed.msg : "^S save ^Q quit");
-    if (n >= (int)sizeof status) n = (int)sizeof status - 1;
-    if (n >= cols) status[term_bytes(status, (size_t)n, (size_t)cols - 1)] = '\0';
+    snprintf(status, sizeof status, "%.40s%s  %u bytes  Ln %u  %s", name, ed.dirty ? " *" : "", (unsigned)ed.len,
+             (unsigned)(line + 1), ed.msg[0] ? ed.msg : "^S save ^Q quit");
+    term_cut(status, (size_t)cols - 1);
     term_puts("\x1b[7m");
     term_text(status);
     term_puts("\x1b[K\x1b[0m");
@@ -168,15 +166,16 @@ static void save(const char *path)
     }
 }
 
-static void insert(char c)
+static void insert(const char *s, size_t n) /* all of it or none */
 {
-    if (ed.len >= EDIT_MAX) {
+    if (ed.len + n > EDIT_MAX) {
         snprintf(ed.msg, sizeof ed.msg, "file is full (%d bytes)", EDIT_MAX);
         return;
     }
-    memmove(ed.text + ed.cur + 1, ed.text + ed.cur, ed.len - ed.cur);
-    ed.text[ed.cur++] = c;
-    ed.len++;
+    memmove(ed.text + ed.cur + n, ed.text + ed.cur, ed.len - ed.cur);
+    memcpy(ed.text + ed.cur, s, n);
+    ed.cur += n;
+    ed.len += n;
     ed.dirty = 1;
 }
 
@@ -255,16 +254,14 @@ void edit_run(const char *path, const char *shown_name)
         } else if (k == KEY_DELETE) {
             if (ed.cur < ed.len) erase(ed.cur);
         } else if (k == KEY_ENTER) {
-            insert('\n');
+            insert("\n", 1);
         } else if (k == '\t') {
-            insert('\t');
+            insert("\t", 1);
         } else {
             char typed[3];
             size_t n = term_typed(k, typed);
-            if (ed.len + n > EDIT_MAX) /* all of the letter or none */
-                insert(typed[0]), n = 0; /* says that the file is full */
-            for (size_t i = 0; i < n; i++)
-                insert(typed[i]);
+            if (n)
+                insert(typed, n);
         }
         if (!vertical)
             ed.want = column_of(ed.cur);
