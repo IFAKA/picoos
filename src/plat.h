@@ -96,6 +96,7 @@ int plat_bt_now(void);       /* the same state, but never turns the radio on */
 int plat_bt_start(int pair); /* 1: look for a new keyboard, 0: connect to the saved one; does not wait */
 void plat_bt_stop(void);     /* gives up what plat_bt_start began */
 int plat_bt_forget(void);
+int plat_button(void); /* 1 while the board's white button (BOOTSEL) is held down */
 
 /* One TCP connection, for ssh and the web; share takes it from a listener. */
 int plat_tcp_open(const char *host, int port); /* PLAT_ENODEV without a network */

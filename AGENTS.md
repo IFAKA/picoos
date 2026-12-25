@@ -14,6 +14,9 @@ failed; it hides 3 s after all is connected.
 Bluetooth keyboard (Classic, one remembered, US layout): `bt` pairs or reconnects, `bt pair` another one, `bt off` forgets.
 `src/bt_pico.c` (BTstack; pairing is refused unless `bt` asked for it) and `src/hidkeys.c` (reports -> terminal bytes, tested
 on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). In picoos, the apps inside it (the browser too) and the player, which builds the same `bt_pico.c` and connects again at each start. The
+No other keyboard is needed: with none saved and nothing typed, picoos runs `bt pair` by itself at the start until one connects (a key over USB stops it
+and stays for the prompt). Holding the board's white button (BOOTSEL) 3 s, at the prompt or while `bt` waits, pairs a new one (the old one stays saved until
+then); a saved one that has not come 20 s after the start gets a line saying so. The button is read with the flash let go, from RAM (`plat_button()`). The
 Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in both `wifi_fw.h` (picoos, player), so install them together.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; mbedTLS primitives, `ssh_mbedtls.h`). Known

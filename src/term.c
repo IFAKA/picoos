@@ -208,7 +208,7 @@ int term_key_or(int (*idle)(void))
     for (;;) {
         int ringing = alerts_tick();
         if (!plat_key_ready(200)) {
-            if (idle && idle())
+            if (idle && !ringing && idle())
                 return KEY_NONE;
             continue;
         }

@@ -29,7 +29,7 @@ const char *term_cell(const char *s, size_t len);     /* what to print for one c
 char term_plain(char c);       /* '?' for a control byte; new line and tab stay */
 void term_data(const char *s, size_t n); /* a file's bytes: plain on the screen, untouched in a pipe */
 int term_key(void);            /* flushes, then waits for a key */
-int term_key_or(int (*idle)(void)); /* the same, but KEY_NONE when idle(), asked between the waits, says 1 */
+int term_key_or(int (*idle)(void)); /* the same; idle runs while no key comes and no alarm rings, 1 from it = KEY_NONE (it printed) */
 int term_line(const char *prompt, char *to, size_t size, int secret); /* its length, -1 on Esc or ^C, -2 a secret that is too long */
 void term_flush(void);
 /* All text of all commands passes here, so a pipe, a > or `ask` can take any command's. */
@@ -135,6 +135,9 @@ size_t edit_ram(void);
 void net_wifi(int argc, char **argv);
 void net_ping(int argc, char **argv);
 void net_bt(int argc, char **argv); /* the Bluetooth keyboard */
+void net_bt_alone(void); /* at the start: with no keyboard saved and nothing typed, pairs one by itself */
+int net_bt_idle(void);   /* for the prompt: the white button pairs a new keyboard; 1 = it printed */
+void net_bt_typed(void); /* a key has come: no more keyboard hint */
 void net_boot(void); /* joins the saved network, does not wait */
 void net_tick(void); /* call while idle: rejoins when the network is lost */
 size_t net_ram(void);

@@ -80,7 +80,9 @@ static int read_line(void)
     sh.line[0] = '\0';
     for (;;) {
         show_line(sh.line, len, cur);
-        int k = term_key();
+        int k = term_key_or(net_bt_idle);
+        if (k != KEY_NONE)
+            net_bt_typed();
         if (k == KEY_EOF || (k == CTRL('d') && len == 0))
             return 0;
         if (k == KEY_ENTER)
@@ -318,6 +320,7 @@ const char shell_help[] =
     "mem                  static RAM used by the OS\n"
     "wifi [NAME|off]      show, join or forget Wi-Fi\n"
     "bt [pair|off]        connect a Bluetooth keyboard\n"
+    "                     (or hold the white button 3 s)\n"
     "ping HOST            check the network\n"
     "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
     "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
@@ -1213,6 +1216,7 @@ void shell_run(void)
     sh.quit = 0; /* on the Pico, exit starts a new shell */
     term_puts("picoos - type help\n");
     clock_load();
+    net_bt_alone();
     while (!sh.quit && read_line())
         run_line();
     term_flush();

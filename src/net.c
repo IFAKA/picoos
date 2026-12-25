@@ -20,7 +20,8 @@ static struct {
     unsigned tried;           /* when the last join was started */
     char corner[16];          /* what the corner says, or said before it hid */
     unsigned shown;           /* when it began to say that */
-    int hidden;
+    char hidden, hinted;   /* hinted: the keyboard hint was said, or is not wanted */
+    unsigned looked, down; /* the white button: last looked at, held since */
 } net;
 
 size_t net_ram(void)
@@ -227,9 +228,35 @@ void net_ping(int argc, char **argv)
 
 #define BT_PAIR_MS 90000u
 #define BT_JOIN_MS 15000u
+#define BT_HOLD_MS 3000u  /* the white button held this long: a new keyboard */
+#define BT_HINT_MS 20000u /* a saved keyboard that is not there this long after the start: say what to do */
 
-/* Waits for the keyboard and says each step; Esc, q or ^C gives up. */
-static void bt_wait(unsigned max_ms)
+/* The white button, looked at 5 times a second at most: 1 once it was held long enough. */
+static int button(void)
+{
+    unsigned now = plat_millis();
+    if (now - net.looked < 200)
+        return 0;
+    if (now - net.looked > 1000 || !plat_button()) /* not looked at for a while: the hold starts over */
+        net.down = now;
+    net.looked = now;
+    if (now - net.down < BT_HOLD_MS)
+        return 0;
+    net.down = now;
+    return 1;
+}
+
+/* Gives up what is under way and looks for a new keyboard; the saved one stays until the new one is connected. */
+static int pair_again(void)
+{
+    if (plat_bt_now() > PLAT_BT_NONE)
+        plat_bt_stop();
+    return plat_bt_start(1) == PLAT_OK;
+}
+
+/* Waits for the keyboard and says each step. Esc, q or ^C gives up; alone (nobody asked for it) any key does, and
+ * the key stays for the prompt. 1 connected, 0 not, -1 given up. */
+static int bt_wait(int pair, int alone)
 {
     char name[32], text[120];
     unsigned long code;
@@ -248,27 +275,69 @@ static void bt_wait(unsigned max_ms)
         if (state == PLAT_BT_UP) {
             snprintf(text, sizeof text, "bt: %s connected\n", name);
             term_puts(text);
-            return;
+            return 1;
         }
         if (state == PLAT_BT_FAILED || state < 0) {
             plat_bt_stop();
             term_puts("bt: could not connect (bt tries again, bt pair starts over)\n");
-            return;
+            return 0;
         }
-        if (plat_millis() - from >= max_ms) {
+        if (alone && state == PLAT_BT_LOOKING)
+            from = plat_millis(); /* it looks until one shows up */
+        if (plat_millis() - from >= (pair ? BT_PAIR_MS : BT_JOIN_MS)) {
             plat_bt_stop();
             term_puts("bt: no answer from the keyboard\n");
-            return;
+            return 0;
+        }
+        if (!pair && button()) { /* the saved one does not come */
+            if (!pair_again())
+                return 0;
+            pair = 1;
+            from = plat_millis();
+            last = -1;
         }
         if (plat_key_ready(100)) {
-            int c = plat_read_key();
-            if (c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
+            int c = alone ? 0 : plat_read_key();
+            if (alone || c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
                 plat_bt_stop();
                 term_puts("bt: stopped\n");
-                return;
+                return -1;
             }
         }
     }
+}
+
+/* Nobody can type `bt` without a keyboard, so it looks by itself until one is there or a key comes over USB. */
+void net_bt_alone(void)
+{
+    if (plat_bt_now() != PLAT_BT_NONE || plat_key_ready(0))
+        return;
+    while (plat_bt_start(1) == PLAT_OK && bt_wait(1, 1) == 0)
+        if (plat_key_ready(1000))
+            break;
+}
+
+void net_bt_typed(void)
+{
+    net.hinted = 1;
+}
+
+int net_bt_idle(void)
+{
+    if (button() && pair_again()) {
+        term_putc('\n');
+        bt_wait(1, 0);
+        return 1;
+    }
+    int state = plat_bt_now();
+    if (state == PLAT_BT_UP)
+        net.hinted = 1;
+    int away = state == PLAT_BT_WAITING || state == PLAT_BT_JOINING || state == PLAT_BT_FAILED;
+    if (net.hinted || !away || plat_millis() < BT_HINT_MS)
+        return 0;
+    net.hinted = 1;
+    term_puts("\nno keyboard? hold the white button 3 s\n");
+    return 1;
 }
 
 void net_bt(int argc, char **argv)
@@ -290,6 +359,6 @@ void net_bt(int argc, char **argv)
         if ((pair || state != PLAT_BT_UP) && plat_bt_start(pair) != PLAT_OK)
             term_puts("bt: the radio did not start\n");
         else
-            bt_wait(pair ? BT_PAIR_MS : BT_JOIN_MS);
+            bt_wait(pair, 0);
     }
 }

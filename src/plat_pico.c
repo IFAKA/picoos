@@ -10,8 +10,11 @@
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
+#include "hardware/structs/ioqspi.h"
 #include "hardware/structs/nvic.h"
 #include "hardware/structs/scb.h"
+#include "hardware/structs/sio.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "tusb.h"
 #include "lwip/dns.h"
@@ -142,6 +145,25 @@ int flash_program(uint32_t off, const uint8_t *page)
     flash_op op = { FS_OFFSET + off, page };
     return flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK;
 }
+
+/* The white button pulls the flash's chip select low. To see it, that pin is let go for a moment: the flash cannot be
+ * read meanwhile, so this runs from RAM with interrupts off (Wi-Fi and Bluetooth wait those few microseconds; core 1
+ * is not used). As pico-examples picoboard/button does it. */
+static int __no_inline_not_in_flash_func(button_down)(void)
+{
+    uint32_t irq = save_and_disable_interrupts();
+    hw_write_masked(&ioqspi_hw->io[1].ctrl, GPIO_OVERRIDE_LOW << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
+                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
+    for (volatile int i = 0; i < 100; i++) /* the line settles */
+        ;
+    int down = !(sio_hw->gpio_hi_in & SIO_GPIO_HI_IN_QSPI_CSN_BITS);
+    hw_write_masked(&ioqspi_hw->io[1].ctrl, GPIO_OVERRIDE_NORMAL << IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_LSB,
+                    IO_QSPI_GPIO_QSPI_SS_CTRL_OEOVER_BITS);
+    restore_interrupts(irq);
+    return down;
+}
+
+int plat_button(void) { return button_down(); }
 
 /* ---- plat.h ---- */
 

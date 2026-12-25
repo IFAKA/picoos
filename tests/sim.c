@@ -2,6 +2,8 @@
  * the SPI screen and the NOR flash are faked. Keys are read from stdin.
  * The radio is faked: SIM_WIFI=name:password is the one network in range, from
  * SIM_WIFI_FROM ms on. Each key read while idle is one second.
+ * SIM_IDLE=[from:]ms: no key comes before then (from then on). SIM_BT=1: a keyboard answers. SIM_BT_SAVED=1: one is remembered.
+ * SIM_BUTTON=ms: the white button is held until then.
  * Usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]
  * --cut N: power fails during the Nth erase or program (half done), exit 9. */
 #include <fcntl.h>
@@ -115,6 +117,7 @@ void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
 
 /* SIM_BT=1: a keyboard answers; each look at the state moves one step on. */
 static int bt = PLAT_BT_NONE;
+static int bt_saved(void) { return getenv("SIM_BT_SAVED") ? PLAT_BT_WAITING : PLAT_BT_NONE; }
 int plat_bt_state(char *name, size_t n, unsigned long *code)
 {
     int is = bt;
@@ -126,7 +129,7 @@ int plat_bt_state(char *name, size_t n, unsigned long *code)
 }
 int plat_bt_now(void) { return bt; }
 int plat_bt_start(int pair) { bt = pair ? PLAT_BT_LOOKING : PLAT_BT_JOINING; return PLAT_OK; }
-void plat_bt_stop(void) { bt = PLAT_BT_NONE; }
+void plat_bt_stop(void) { bt = bt_saved(); }
 int plat_bt_forget(void) { bt = PLAT_BT_NONE; return PLAT_OK; }
 
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
@@ -209,7 +212,21 @@ static int read_byte(int timeout_ms)
     return -1;
 }
 
-int plat_key_ready(int ms) { (void)ms; return 1; }
+int plat_key_ready(int ms)
+{
+    const char *idle = getenv("SIM_IDLE");
+    const char *to = idle ? strchr(idle, ':') : NULL;
+    if (!idle || (to && now_ms < (unsigned)atol(idle)) || now_ms >= (unsigned)atol(to ? to + 1 : idle))
+        return 1;
+    now_ms += (unsigned)ms;
+    net_tick();
+    return 0;
+}
+int plat_button(void)
+{
+    const char *held = getenv("SIM_BUTTON");
+    return held && now_ms < (unsigned)atol(held);
+}
 static long long time_base;
 long long plat_time(void) { return time_base + now_ms / 1000; }
 void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
@@ -268,6 +285,7 @@ int main(int argc, char **argv)
         cut = atol(argv[4]);
     console_init();
     flashfs_mount();
+    bt = bt_saved();
     net_boot();
     shell_run();
     dump();

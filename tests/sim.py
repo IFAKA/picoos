@@ -92,6 +92,46 @@ def test_bt(flash):
     assert "bt: stopped" in out, out
 
 
+def test_bt_alone_pairs(flash):
+    out = run(flash, "ls\r", SIM_IDLE="5000", SIM_BT="1")[1]
+    assert "connected" in out, out
+
+
+def test_bt_alone_key_stops_and_stays(flash):
+    out = run(flash, "echo kept\r", SIM_IDLE="5000")[1]
+    assert "hold its pairing key" in out and "bt: stopped" in out and "\nkept" in out, out
+
+
+def test_bt_alone_not_with_a_saved_one(flash):
+    out = run(flash, "ls\r", SIM_IDLE="5000", SIM_BT="1", SIM_BT_SAVED="1")[1]
+    assert "bt:" not in out, out
+
+
+def test_bt_hint(flash):
+    out = run(flash, "ls\r", SIM_IDLE="25000", SIM_BT_SAVED="1")[1]
+    assert out.count("no keyboard? hold the white button 3 s") == 1, out
+
+
+def test_bt_hint_not_after_a_key(flash):
+    out = run(flash, "ls\r", SIM_IDLE="1000:25000", SIM_BT_SAVED="1")[1]
+    assert "no keyboard?" not in out, out
+
+
+def test_bt_button_pairs(flash):
+    out = run(flash, "ls\r", SIM_IDLE="10000", SIM_BUTTON="4000", SIM_BT="1", SIM_BT_SAVED="1")[1]
+    assert "found Fake Keyboard" in out and "connected" in out, out
+
+
+def test_bt_button_short(flash):
+    out = run(flash, "ls\r", SIM_IDLE="10000", SIM_BUTTON="2000", SIM_BT="1", SIM_BT_SAVED="1")[1]
+    assert "bt:" not in out, out
+
+
+def test_bt_button_while_waiting(flash):
+    out = run(flash, "bt\r\x1b", SIM_BT_SAVED="1", SIM_IDLE="3000:12000", SIM_BUTTON="100000")[1]
+    assert "connecting to" in out and "hold its pairing key" in out and "bt: stopped" in out, out
+
+
 def corner(ppm):
     """How many characters the status in the top right corner has."""
     w = int(ppm.split(b"\n", 3)[1].split()[0])
