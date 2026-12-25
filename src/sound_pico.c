@@ -213,23 +213,29 @@ void sound_start(void *mem, int size)
     }
     if (snd.state == SOUND_LOOKING || snd.state == SOUND_READY)
         return;
+    /* what is saved can be read as soon as the Wi-Fi chip is up: with no headphones, Bluetooth stays off */
+    if (pico_radio_on()) {
+        cyw43_arch_lwip_begin();
+        int saved = bt_sound_saved(snd.addr, snd.name);
+        cyw43_arch_lwip_end();
+        if (!saved) {
+            snd.state = SOUND_NONE;
+            return;
+        }
+    }
     if (!bt_on()) {
         snd.state = SOUND_GONE;
         printf("sound: the radio did not start\n");
         return;
     }
     cyw43_arch_lwip_begin();
-    if (!bt_sound_saved(snd.addr, snd.name)) {
-        snd.state = SOUND_NONE;
-    } else {
-        if (!snd.added)
-            add_service();
-        snd.state = SOUND_LOOKING;
-        snd.asked_stream = 0;
-        snd.since = now_ms();
-        printf("sound: calling %s\n", snd.name);
-        step();
-    }
+    if (!snd.added)
+        add_service();
+    snd.state = SOUND_LOOKING;
+    snd.asked_stream = 0;
+    snd.since = now_ms();
+    printf("sound: calling %s\n", snd.name);
+    step();
     cyw43_arch_lwip_end();
 }
 
