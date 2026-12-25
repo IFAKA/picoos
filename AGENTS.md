@@ -61,6 +61,11 @@ Sign-in (checked December 2026): Gmail, iCloud, Yahoo and Fastmail take an app p
 normal one. Outlook.com, Hotmail and Live take only OAuth, a web sign-in, so they cannot work: `mail login` says so. Other providers: type the servers;
 the certificate must end in one of the roots in `roots.c`. SMTP port 587, or `+` after another port, = STARTTLS. Only in the asan build the certificate of 127.0.0.1 is not checked, for the tests.
 
+Telegram (`tg.c`, MTProto 2.0 straight to Telegram's server 2, no TLS): so far `tg` only makes a new key, sends one encrypted ping and says how long it
+took; no sign-in, nothing is saved. The server proves itself with the RSA key in `tg.c`; the one prime it accepts was checked on the Mac. If Telegram changes either,
+`tg` says so and the tables need an update. Time comes from the server, so a wrong clock does not matter. All its data sits in the lent RAM and is wiped at the end.
+Only in the asan build `/.tg_server` (`HOST PORT DC KEY`) names another server, for the pretend one in `tests/check.py`.
+
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
@@ -97,7 +102,7 @@ stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers 
 - [x] 1 shell + files + editor (host)
 - [x] 2 own small Claude agent (`ask`; tested on the Mac with a pretend Claude, and up to "key not accepted" on the real one; not on the board yet)
 - [x] 2b `mail` (tested with a pretend server; the real servers only up to the certificate; not with a real account, not on the board yet)
-- [ ] 3 Telegram, then Teams
+- [ ] 3 Telegram (`tg`): connection done (Mac: pretend and real servers; not on the board yet); then sign in, read, write. After that Teams
 - [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off
 - [ ] keyboard plugged into the Pico
