@@ -24,7 +24,23 @@ target_include_directories(picoos PRIVATE ${SRC} ${NL}/src $ENV{PICO_MBEDTLS_PAT
 target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h" CYW43_CHIPSET_FIRMWARE_INCLUDE_FILE="wifi_fw.h")
 target_link_options(picoos PRIVATE -Wl,--section-start=.wifi_fw=0x100C0000) # one copy for all programs, wifi_fw.h
 set_source_files_properties(${OURS} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror;-Wframe-larger-than=1024;-Wno-format-truncation")
-set_property(SOURCE ${SRC}/share.c APPEND PROPERTY COMPILE_OPTIONS -Os) # nothing in it is hot: half the flash
+# small for every file, the SDK's too; fast only for those hot.txt names (a source's own option comes last, so it wins)
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/hot.txt HOT REGEX "^[^#]")
+foreach(line ${HOT})
+    separate_arguments(line UNIX_COMMAND "${line}")
+    list(GET line 0 name)
+    list(GET line 1 level)
+    if(name STREQUAL "*")
+        target_compile_options(picoos PRIVATE ${level})
+    else()
+        set(files ${OURS} ${THEIRS})
+        list(FILTER files INCLUDE REGEX "/${name}$")
+        if(NOT files)
+            message(FATAL_ERROR "hot.txt: no source file ${name}")
+        endif()
+        set_property(SOURCE ${files} APPEND PROPERTY COMPILE_OPTIONS ${level})
+    endif()
+endforeach()
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR} $ENV{PICO_SDK_PATH}/lib/cyw43-driver/firmware) # lwipopts.h, wifi_fw.h
 target_compile_definitions(picoos PRIVATE
     PICO_FLASH_BANK_STORAGE_OFFSET=0x30C000 # the paired keyboard, 8 KB (src/layout.h)

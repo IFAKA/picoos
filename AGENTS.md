@@ -140,7 +140,20 @@ Standalone computer:
 - [ ] 7 OS updates over Wi-Fi
 - [ ] 8 one week without the Mac
 
+## Flash and speed
+picoos is built `-Os` (SDK, lwIP, BTstack, mbedTLS too); only the files in `pico/hot.txt` are faster. `tests/armbench.sh` counts the instructions of
+the heavy work (crypto, inflate, web text, console, crc, find) on a Cortex-M33 in qemu, 5 s, same numbers each run; `tests/armbench.sh check`
+fails when a scene is more than 5% slower than with all at `-O3`. A new hot file goes into `hot.txt` only if a scene needs it. It does not count
+waiting for the flash, and has no scene for lwIP, cyw43 or the SDK.
+
 ## Optimize
+- measure: `tests/flashsize.sh`
+- prove: `tests/armbench.sh check && make -s -j3 check`
+- protect: tests/armbench.c tests/armbench.ld tests/armbench.sh tests/flashsize.sh tests/check.py tests/sim.py
+- unit: bytes
+- repeats: 1
+
+## Speed of find (for `opt`, give this the heading "Optimize" instead of the one above)
 - measure: `tests/findbench.sh`
 - prove: `tests/findbench.sh prove`
 - protect: tests/findbench.c tests/findbench.sh tests/findbench.out tests/check.py

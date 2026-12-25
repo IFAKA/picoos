@@ -1,0 +1,13 @@
+# How each file of picoos is optimized; CMakeLists.txt and tests/armbench.sh both read this.
+# `* LEVEL` is for every file, `FILE LEVEL` for one that a bench scene needs fast: it is here because
+# `tests/armbench.sh` shows a scene more than 5% slower than with -O3 when the line is taken out.
+* -Os
+console.c -O3
+web.c -O3
+inflate.c -O2
+gcm.c -O2
+aes.c -O2
+bignum.c -O2
+bignum_core.c -O2
+find.c -O2
+flashfs.c -O2
