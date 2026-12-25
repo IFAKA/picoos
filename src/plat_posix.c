@@ -408,6 +408,10 @@ int plat_bt_now(void) { return PLAT_ENODEV; }
 int plat_bt_start(int pair) { (void)pair; return PLAT_ENODEV; }
 void plat_bt_stop(void) {}
 int plat_bt_forget(void) { return PLAT_ENODEV; }
+int plat_bt_sound_state(char *name, size_t n) { (void)name; (void)n; return PLAT_ENODEV; }
+int plat_bt_sound_pair(void) { return PLAT_ENODEV; }
+void plat_bt_sound_stop(void) {}
+int plat_bt_sound_forget(void) { return PLAT_ENODEV; }
 int plat_button(void) { return 0; }
 int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
 int plat_app_run(int slot, const char *words) { (void)slot; (void)words; return PLAT_ENODEV; }

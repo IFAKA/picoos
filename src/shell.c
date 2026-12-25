@@ -321,6 +321,7 @@ const char shell_help[] =
     "mem                  static RAM used by the OS\n"
     "wifi [NAME|off]      show, join or forget Wi-Fi\n"
     "bt [pair|off]        connect a Bluetooth keyboard\n"
+    "bt sound [off]       pair headphones or a speaker\n"
     "                     (or hold the white button 3 s)\n"
     "ping HOST            check the network\n"
     "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"

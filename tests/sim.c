@@ -145,6 +145,22 @@ int plat_bt_start(int pair) { bt = pair ? PLAT_BT_LOOKING : PLAT_BT_JOINING; ret
 void plat_bt_stop(void) { bt = bt_saved(); }
 int plat_bt_forget(void) { bt = PLAT_BT_NONE; return PLAT_OK; }
 
+/* SIM_BT_SOUND=1: headphones answer `bt sound`, one step per look; SIM_BT_SOUND_SAVED=1: some are remembered. */
+static int sound = PLAT_BT_NONE;
+int plat_bt_sound_state(char *name, size_t n)
+{
+    int is = sound;
+    if (is == PLAT_BT_NONE && getenv("SIM_BT_SOUND_SAVED"))
+        is = PLAT_BT_WAITING;
+    snprintf(name, n, "%s", is == PLAT_BT_NONE ? "" : "Fake Buds");
+    if (getenv("SIM_BT_SOUND") && sound >= PLAT_BT_LOOKING && sound < PLAT_BT_UP)
+        sound = sound == PLAT_BT_LOOKING ? PLAT_BT_JOINING : PLAT_BT_UP;
+    return is;
+}
+int plat_bt_sound_pair(void) { sound = PLAT_BT_LOOKING; return PLAT_OK; }
+void plat_bt_sound_stop(void) { sound = PLAT_BT_NONE; }
+int plat_bt_sound_forget(void) { sound = PLAT_BT_NONE; unsetenv("SIM_BT_SOUND_SAVED"); return PLAT_OK; }
+
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
 long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }

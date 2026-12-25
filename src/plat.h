@@ -98,6 +98,11 @@ int plat_bt_now(void);       /* the same state, but never turns the radio on */
 int plat_bt_start(int pair); /* 1: look for a new keyboard, 0: connect to the saved one; does not wait */
 void plat_bt_stop(void);     /* gives up what plat_bt_start began */
 int plat_bt_forget(void);
+/* Headphones or a speaker (`bt sound`): NONE, WAITING (paired before), LOOKING, JOINING, UP (just paired), FAILED. */
+int plat_bt_sound_state(char *name, size_t n); /* or PLAT_ENODEV; `name`: theirs, "" when there is none */
+int plat_bt_sound_pair(void);                  /* starts looking; does not wait */
+void plat_bt_sound_stop(void);
+int plat_bt_sound_forget(void);
 int plat_button(void); /* 1 while the board's white button (BOOTSEL) is held down */
 
 /* One TCP connection, for ssh and the web; share takes it from a listener. */

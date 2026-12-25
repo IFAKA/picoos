@@ -1,10 +1,11 @@
-/* A Classic Bluetooth keyboard, with BTstack. Its keys reach the OS as a stdio driver, next to USB.
+/* A Classic Bluetooth keyboard, and the pairing of headphones for sound (sound_pico.c plays to them), with BTstack. Its keys reach the OS as a stdio driver, next to USB.
  * BTstack runs from the radio's background interrupt; calls from the program take the lwIP lock, which is the same one.
- * Only `bt` accepts a new keyboard: at any other time pairing is refused, or anyone near could type here. */
+ * Only `bt` accepts a new device: at any other time pairing is refused, or anyone near could type here. */
 #include <stdio.h>
 #include <string.h>
 
 #include "btstack.h"
+#include "btstack_tlv.h"
 #include "hardware/sync.h"
 #include "pico/btstack_flash_bank.h"
 #include "pico/cyw43_arch.h"
@@ -16,6 +17,7 @@
 #include "plat.h"
 
 #define LOOK_UNITS 5 /* x 1.28 s, one round of looking */
+#define SOUND_TAG 0x50534E44u /* "PSND", in BTstack's flash bank next to the link keys */
 
 static struct {
     int on, working;
@@ -29,6 +31,16 @@ static struct {
     char name[32];
 } bt;
 static uint8_t descriptor[1024];
+
+struct headphones {
+    uint8_t addr[6];
+    char name[32];
+};
+static struct {
+    volatile int state;    /* PLAT_BT_*, while `bt sound` pairs */
+    int want, rssi, found;
+    struct headphones new;
+} pairing;
 
 static unsigned now(void) { return to_ms_since_boot(get_absolute_time()); }
 
@@ -79,16 +91,48 @@ static void report(const uint8_t *p, uint16_t n)
         hidkeys_report(mods, keys, now());
 }
 
+/* ---- headphones ---- */
+
+static int headphones(struct headphones *h)
+{
+    const btstack_tlv_t *tlv;
+    void *context;
+    btstack_tlv_get_instance(&tlv, &context);
+    return tlv && tlv->get_tag(context, SOUND_TAG, (uint8_t *)h, sizeof *h) == sizeof *h;
+}
+
+int bt_sound_saved(uint8_t addr[6], char name[32])
+{
+    struct headphones h;
+    if (!headphones(&h))
+        return 0;
+    memcpy(addr, h.addr, 6);
+    memcpy(name, h.name, sizeof h.name);
+    return 1;
+}
+
+static int is_headphones(const uint8_t *addr)
+{
+    struct headphones h;
+    return headphones(&h) && !memcmp(h.addr, addr, 6);
+}
+
 /* ---- connection (all below runs in the interrupt or under the lock) ---- */
 
-static int saved(bd_addr_t out)
+static int saved(bd_addr_t out) /* the keyboard: a key that is not the headphones' */
 {
     btstack_link_key_iterator_t it;
+    bd_addr_t who;
     link_key_t key;
     link_key_type_t type;
+    int have = 0;
     if (!gap_link_key_iterator_init(&it))
         return 0;
-    int have = gap_link_key_iterator_get_next(&it, out, key, &type);
+    while (!have && gap_link_key_iterator_get_next(&it, who, key, &type))
+        if (!is_headphones(who)) {
+            bd_addr_copy(out, who);
+            have = 1;
+        }
     gap_link_key_iterator_done(&it);
     return have;
 }
@@ -112,6 +156,10 @@ static void connect(void)
 
 static void go(void)
 {
+    if (bt.working && pairing.want) {
+        pairing.want = 0;
+        gap_inquiry_start(LOOK_UNITS);
+    }
     int want = bt.want;
     if (!bt.working || !want)
         return;
@@ -124,6 +172,72 @@ static void go(void)
     }
 }
 
+static void name_of(const uint8_t *e, bd_addr_t addr, char *out, size_t size)
+{
+    size_t n = 0;
+    if (gap_event_inquiry_result_get_name_available(e)) {
+        const uint8_t *name = gap_event_inquiry_result_get_name(e);
+        for (int i = 0; i < gap_event_inquiry_result_get_name_len(e) && n + 1 < size; i++)
+            if (name[i] >= ' ' && name[i] < 127)
+                out[n++] = (char)name[i];
+    }
+    out[n] = '\0';
+    if (!n)
+        snprintf(out, size, "%s", bd_addr_to_str(addr));
+}
+
+/* The nearest audio device of one round of looking. */
+static void seen_sound(const uint8_t *e)
+{
+    if ((gap_event_inquiry_result_get_class_of_device(e) & 0x1F00) != 0x0400)
+        return; /* not audio or video */
+    int rssi = gap_event_inquiry_result_get_rssi_available(e) ? (int8_t)gap_event_inquiry_result_get_rssi(e) : -127;
+    if (pairing.found && rssi <= pairing.rssi)
+        return;
+    pairing.found = 1;
+    pairing.rssi = rssi;
+    gap_event_inquiry_result_get_bd_addr(e, pairing.new.addr);
+    name_of(e, pairing.new.addr, pairing.new.name, sizeof pairing.new.name);
+}
+
+static void looked(void)
+{
+    if (!pairing.found) {
+        gap_inquiry_start(LOOK_UNITS);
+        return;
+    }
+    pairing.state = PLAT_BT_JOINING;
+    gap_set_bondable_mode(1);
+    if (gap_dedicated_bonding(pairing.new.addr, 0))
+        pairing.state = PLAT_BT_FAILED;
+}
+
+/* Pairing connects, makes the key and hangs up. A key that is not kept goes, or it would pass for the keyboard's. */
+static void bonded(const uint8_t *e)
+{
+    const btstack_tlv_t *tlv;
+    void *context;
+    struct headphones old;
+    btstack_tlv_get_instance(&tlv, &context);
+    int had = headphones(&old), same = had && !memcmp(old.addr, pairing.new.addr, 6);
+    int keep = pairing.state == PLAT_BT_JOINING && e[2] == ERROR_CODE_SUCCESS && tlv
+        && !tlv->store_tag(context, SOUND_TAG, (const uint8_t *)&pairing.new, sizeof pairing.new);
+    gap_set_bondable_mode(0);
+    if (keep && had && !same)
+        gap_drop_link_key_for_bd_addr(old.addr);
+    if (!keep && !same)
+        gap_drop_link_key_for_bd_addr(pairing.new.addr);
+    if (pairing.state == PLAT_BT_JOINING)
+        pairing.state = keep ? PLAT_BT_UP : PLAT_BT_FAILED;
+}
+
+/* 1: `who` is what we are pairing with right now. */
+static int asked_for(bd_addr_t who)
+{
+    return (bt.pairing && !bd_addr_cmp(who, bt.addr))
+        || (pairing.state == PLAT_BT_JOINING && !bd_addr_cmp(who, pairing.new.addr));
+}
+
 static void seen(const uint8_t *e)
 {
     uint32_t kind = gap_event_inquiry_result_get_class_of_device(e);
@@ -131,16 +245,7 @@ static void seen(const uint8_t *e)
         return; /* not a keyboard */
     bt.found = 1;
     gap_event_inquiry_result_get_bd_addr(e, bt.addr);
-    size_t n = 0;
-    if (gap_event_inquiry_result_get_name_available(e)) {
-        const uint8_t *name = gap_event_inquiry_result_get_name(e);
-        for (int i = 0; i < gap_event_inquiry_result_get_name_len(e) && n + 1 < sizeof bt.name; i++)
-            if (name[i] >= ' ' && name[i] < 127)
-                bt.name[n++] = (char)name[i];
-    }
-    bt.name[n] = '\0';
-    if (!n)
-        snprintf(bt.name, sizeof bt.name, "%s", bd_addr_to_str(bt.addr));
+    name_of(e, bt.addr, bt.name, sizeof bt.name);
     gap_inquiry_stop(); /* INQUIRY_COMPLETE follows */
 }
 
@@ -165,7 +270,7 @@ static void opened(const uint8_t *e)
             if (!gap_link_key_iterator_init(&it))
                 break;
             while (!other && gap_link_key_iterator_get_next(&it, old, key, &type))
-                other = bd_addr_cmp(old, bt.addr) != 0;
+                other = bd_addr_cmp(old, bt.addr) && !is_headphones(old);
             gap_link_key_iterator_done(&it);
             if (!other)
                 break;
@@ -226,9 +331,19 @@ static void on_packet(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         go();
         break;
     case GAP_EVENT_INQUIRY_RESULT:
-        seen(e);
+        if (pairing.state == PLAT_BT_LOOKING)
+            seen_sound(e);
+        else
+            seen(e);
+        break;
+    case GAP_EVENT_DEDICATED_BONDING_COMPLETED:
+        bonded(e);
         break;
     case GAP_EVENT_INQUIRY_COMPLETE:
+        if (pairing.state == PLAT_BT_LOOKING) {
+            looked();
+            break;
+        }
         if (bt.state != PLAT_BT_LOOKING)
             break;
         if (bt.found) {
@@ -240,12 +355,14 @@ static void on_packet(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         break;
     case HCI_EVENT_PIN_CODE_REQUEST: /* keyboards from before 2007 */
         hci_event_pin_code_request_get_bd_addr(e, who);
-        if (!bt.pairing || bd_addr_cmp(who, bt.addr)) {
+        if (!asked_for(who)) {
             gap_pin_code_negative(who);
             break;
         }
-        bt.code = 0;
-        bt.state = PLAT_BT_CODE;
+        if (bt.pairing) {
+            bt.code = 0;
+            bt.state = PLAT_BT_CODE;
+        }
         gap_pin_code_response(who, "0000");
         break;
     case HCI_EVENT_USER_PASSKEY_NOTIFICATION:
@@ -256,7 +373,7 @@ static void on_packet(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         break;
     case HCI_EVENT_USER_CONFIRMATION_REQUEST:
         hci_event_user_confirmation_request_get_bd_addr(e, who);
-        if (bt.pairing && !bd_addr_cmp(who, bt.addr))
+        if (asked_for(who))
             gap_ssp_confirmation_response(who);
         else
             gap_ssp_confirmation_negative(who);
@@ -269,7 +386,7 @@ static void on_packet(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
     }
 }
 
-static int bt_on(void)
+int bt_on(void)
 {
     static btstack_packet_callback_registration_t events;
     if (bt.on)
@@ -385,9 +502,66 @@ int plat_bt_forget(void)
     if (bt.state == PLAT_BT_UP)
         hid_host_disconnect(bt.cid);
     hidkeys_release();
-    gap_delete_all_link_keys();
+    bd_addr_t who;
+    for (int i = 0; i < NVM_NUM_LINK_KEYS && saved(who); i++)
+        gap_drop_link_key_for_bd_addr(who); /* the headphones stay */
     bt.name[0] = '\0';
     end_pairing(PLAT_BT_NONE);
+    cyw43_arch_lwip_end();
+    return PLAT_OK;
+}
+
+int plat_bt_sound_state(char *name, size_t n)
+{
+    struct headphones h;
+    if (!bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    int state = pairing.state, have = headphones(&h);
+    if (state == PLAT_BT_NONE && have)
+        state = PLAT_BT_WAITING;
+    snprintf(name, n, "%s", state >= PLAT_BT_JOINING ? pairing.new.name : have ? h.name : "");
+    cyw43_arch_lwip_end();
+    return state;
+}
+
+int plat_bt_sound_pair(void)
+{
+    if (!bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    pairing.found = 0;
+    pairing.state = PLAT_BT_LOOKING;
+    pairing.want = 1;
+    go();
+    cyw43_arch_lwip_end();
+    return PLAT_OK;
+}
+
+void plat_bt_sound_stop(void)
+{
+    cyw43_arch_lwip_begin();
+    if (pairing.state == PLAT_BT_LOOKING)
+        gap_inquiry_stop();
+    pairing.want = 0;
+    pairing.state = PLAT_BT_NONE; /* a pairing under way ends by itself and is not kept */
+    gap_set_bondable_mode(0);
+    cyw43_arch_lwip_end();
+}
+
+int plat_bt_sound_forget(void)
+{
+    const btstack_tlv_t *tlv;
+    void *context;
+    struct headphones h;
+    if (!bt_on())
+        return PLAT_EIO;
+    cyw43_arch_lwip_begin();
+    btstack_tlv_get_instance(&tlv, &context);
+    if (headphones(&h)) {
+        gap_drop_link_key_for_bd_addr(h.addr);
+        tlv->delete_tag(context, SOUND_TAG);
+    }
     cyw43_arch_lwip_end();
     return PLAT_OK;
 }

@@ -132,6 +132,27 @@ def test_bt_button_while_waiting(flash):
     assert "connecting to" in out and "hold its pairing key" in out and "bt: stopped" in out, out
 
 
+def test_bt_sound_pairs(flash):
+    out = run(flash, "bt sound\r..", SIM_BT_SOUND="1")[1]  # keys are read, and ignored, while it waits
+    for text in ("pairing mode", "found Fake Buds, pairing", "paired Fake Buds. music plays there now"):
+        assert text in out, (text, out)
+
+
+def test_bt_sound_q_stops(flash):
+    out = run(flash, "bt sound\rqecho kept\r")[1]
+    assert "bt: stopped" in out and "paired" not in out and "\nkept" in out, out
+
+
+def test_bt_sound_off(flash):
+    out = run(flash, "bt sound off\rbt\r\x1b", SIM_BT_SOUND_SAVED="1", SIM_BT_SAVED="1")[1]
+    assert "headphones forgotten" in out and "music plays on" not in out, out
+
+
+def test_bt_says_headphones(flash):
+    out = run(flash, "bt\r\x1b", SIM_BT_SOUND_SAVED="1", SIM_BT_SAVED="1")[1]
+    assert "bt: music plays on Fake Buds" in out, out
+
+
 def corner(ppm):
     """How many characters the status in the top right corner has."""
     w = int(ppm.split(b"\n", 3)[1].split()[0])

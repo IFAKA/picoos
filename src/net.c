@@ -340,6 +340,54 @@ int net_bt_idle(void)
     return 1;
 }
 
+/* Pairs headphones or a speaker and says each step. Esc, q or ^C gives up. */
+static void sound_wait(void)
+{
+    char name[32], text[120];
+    unsigned from = plat_millis();
+    for (int last = -1;;) {
+        int state = plat_bt_sound_state(name, sizeof name);
+        if (state != last) {
+            if (state == PLAT_BT_LOOKING)
+                term_puts("bt: put the headphones or speaker in pairing mode,\nso that the light blinks (Esc stops)\n");
+            else if (state == PLAT_BT_JOINING)
+                snprintf(text, sizeof text, "bt: found %s, pairing\n", name), term_puts(text);
+            last = state;
+        }
+        if (state == PLAT_BT_UP) {
+            snprintf(text, sizeof text, "bt: paired %s. music plays there now\n", name);
+            term_puts(text);
+            plat_bt_sound_stop(); /* over: it is just a saved one now */
+            return;
+        }
+        if (state == PLAT_BT_FAILED || state < 0 || plat_millis() - from >= BT_PAIR_MS) {
+            plat_bt_sound_stop();
+            term_puts(state == PLAT_BT_LOOKING ? "bt: no headphones or speaker found\n" : "bt: could not pair (bt sound tries again)\n");
+            return;
+        }
+        if (plat_key_ready(100)) {
+            int c = plat_read_key();
+            if (c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
+                plat_bt_sound_stop();
+                term_puts("bt: stopped\n");
+                return;
+            }
+        }
+    }
+}
+
+static void bt_sound(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[2], "off"))
+        term_puts(plat_bt_sound_forget() == PLAT_OK ? "bt: headphones forgotten\n" : "bt: the radio did not start\n");
+    else if (argc != 2)
+        term_puts("bt: use bt sound or bt sound off\n");
+    else if (plat_bt_sound_pair() != PLAT_OK)
+        term_puts("bt: the radio did not start\n");
+    else
+        sound_wait();
+}
+
 void net_bt(int argc, char **argv)
 {
     char name[32];
@@ -350,11 +398,18 @@ void net_bt(int argc, char **argv)
         term_puts("bt: needs the Pico\n");
     } else if (state < 0) {
         term_puts("bt: the radio did not start\n");
+    } else if (argc >= 2 && !strcmp(argv[1], "sound")) {
+        bt_sound(argc, argv);
     } else if (argc == 2 && !strcmp(argv[1], "off")) {
         term_puts(plat_bt_forget() == PLAT_OK ? "bt: keyboard forgotten\n" : "bt: the radio did not start\n");
     } else if (argc > 1 && !pair) {
-        term_puts("bt: use bt, bt pair (another keyboard) or bt off\n");
+        term_puts("bt: use bt, bt pair (another keyboard), bt sound or bt off\n");
     } else {
+        char sound[32], line[64];
+        if (argc == 1 && plat_bt_sound_state(sound, sizeof sound) == PLAT_BT_WAITING) {
+            snprintf(line, sizeof line, "bt: music plays on %s\n", sound);
+            term_puts(line);
+        }
         pair |= state == PLAT_BT_NONE;
         if ((pair || state != PLAT_BT_UP) && plat_bt_start(pair) != PLAT_OK)
             term_puts("bt: the radio did not start\n");
