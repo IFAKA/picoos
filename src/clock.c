@@ -1,6 +1,7 @@
 /* Date and time, and one list of alerts: timers, alarms and calendar events.
  * term_key() calls alerts_tick() while any app waits for a key, so they ring everywhere. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "os.h"
@@ -11,6 +12,7 @@
 #define SET_FROM 1000000000LL /* below: the date was never set */
 
 enum { TIMER, ALARM, DAILY, EVENT };
+enum { NETWORK = 1, HAND };
 static const char *const kinds[] = { "timer", "alarm", "daily", "event" };
 
 static struct {
@@ -19,9 +21,11 @@ static struct {
         int kind, used;
         char text[TEXT];
     } a[ALERTS];
-    int tz; /* hours from UTC, used when the time comes from the network */
-    int loaded;  /* the time zone is known */
-    int network; /* the time came from there: a new time zone moves it */
+    int tz;     /* hours from UTC */
+    int eu;     /* one more in summer, on Europe's dates */
+    int ahead;  /* that hour is in the clock now */
+    int loaded; /* the time zone is known */
+    int from;   /* who set the clock since the start: 0 nobody, NETWORK or HAND */
     int ringing;
     char banner[64];
     char file[ALERTS * (TEXT + 32) + 32];
@@ -57,6 +61,29 @@ static void date_of(long long days, int *y, int *m, int *d)
     *y = (int)(yoe + era * 400) + (*m <= 2);
 }
 
+/* 1 in Europe's summer time: from the last Sunday of March to the last one of October, 01:00 UTC. */
+static int summer(long long utc)
+{
+    int y, m, d;
+    date_of(utc / DAY, &y, &m, &d);
+    long long from = days_from(y, 3, 31), to = days_from(y, 10, 31);
+    from -= (from + 4) % 7; /* day 0 was a Thursday */
+    to -= (to + 4) % 7;
+    return ck.eu && utc >= from * DAY + 3600 && utc < to * DAY + 3600;
+}
+
+/* From UTC to the clock on the wall, in seconds. */
+static long long zone(void)
+{
+    return (ck.tz + ck.ahead) * 3600LL;
+}
+
+/* A clock that set_utc() did not set: is the summer hour in it? (The hour that comes twice counts as the first.) */
+static void look_ahead(void)
+{
+    ck.ahead = summer(plat_time() - (ck.tz + 1) * 3600LL);
+}
+
 static void stamp(long long t, char *out, size_t n)
 {
     int y, m, d;
@@ -85,7 +112,7 @@ static void say(const char *s)
 
 static void save(void)
 {
-    size_t n = (size_t)snprintf(ck.file, sizeof ck.file, "tz %d\n", ck.tz);
+    size_t n = (size_t)snprintf(ck.file, sizeof ck.file, "tz %d%s\n", ck.tz, ck.eu ? " eu" : "");
     for (int i = 0; i < ALERTS; i++)
         if (ck.a[i].used)
             n += (size_t)snprintf(ck.file + n, sizeof ck.file - n, "%lld %d %s\n",
@@ -97,7 +124,7 @@ static void save(void)
 void clock_load(void)
 {
     memset(ck.a, 0, sizeof ck.a);
-    ck.tz = 0;
+    ck.tz = ck.eu = 0;
     ck.loaded = 1;
     long n = fs_slurp("/.alarms", ck.file, sizeof ck.file - 1);
     if (n <= 0)
@@ -112,6 +139,8 @@ void clock_load(void)
         int kind, at = 0;
         if (sscanf(line, "tz %d", &kind) == 1) {
             ck.tz = kind;
+            ck.eu = strstr(line, " eu") != NULL;
+            look_ahead();
         } else if (i < ALERTS && sscanf(line, "%lld %d %n", &due, &kind, &at) >= 2 && kind >= 0 && kind <= EVENT) {
             ck.a[i].due = due;
             ck.a[i].kind = kind;
@@ -122,16 +151,14 @@ void clock_load(void)
     }
 }
 
-/* A new time: alerts counted from power-on move with it. */
+/* A new time: timers move with it, and before the date was known all that was counted from power-on. */
 static void set_time(long long to)
 {
     long long was = plat_time();
     plat_time_set(to);
-    if (was >= SET_FROM)
-        return;
     int moved = 0;
-    for (int i = 0; i < ALERTS; i++)
-        if (ck.a[i].used && ck.a[i].due < SET_FROM) {
+    for (int i = 0; i < ALERTS && to != was; i++)
+        if (ck.a[i].used && (was < SET_FROM ? ck.a[i].due < SET_FROM : ck.a[i].kind == TIMER)) {
             ck.a[i].due += to - was;
             moved = 1;
         }
@@ -151,22 +178,22 @@ void clock_stamp(char *out, size_t n)
         return;
     date_of(t / DAY, &y, &m, &d);
     snprintf(out, n, "%.3s, %d %.3s %d %02d:%02d:%02d %c%02d00", days + t / DAY % 7 * 3, d, months + (m - 1) * 3, y,
-             s / 3600, s / 60 % 60, s % 60, ck.tz < 0 ? '-' : '+', ck.tz < 0 ? -ck.tz : ck.tz);
+             s / 3600, s / 60 % 60, s % 60, zone() < 0 ? '-' : '+', abs((int)zone()) / 3600);
 }
 
 long long clock_local(long long utc, char *day, size_t n)
 {
     int y, m, d;
-    long long t = utc + ck.tz * 3600;
+    long long t = utc + (ck.tz + summer(utc)) * 3600LL;
     date_of(t / DAY, &y, &m, &d);
     snprintf(day, n, "%d %.3s", d, months + (m - 1) * 3);
     return t;
 }
 
-static void network_time(long long utc)
+static void set_utc(long long utc)
 {
-    set_time(utc + ck.tz * 3600);
-    ck.network = 1;
+    ck.ahead = summer(utc);
+    set_time(utc + zone());
 }
 
 void clock_sync(const char *s)
@@ -176,19 +203,24 @@ void clock_sync(const char *s)
     if (plat_time() >= SET_FROM || sscanf(s, "%*3s, %d %3s %d %d:%d:%d", &d, mon, &y, &h, &mi, &sec) != 6)
         return;
     const char *m = strstr(months, mon);
-    if (m)
-        network_time(days_from(y, (int)(m - months) / 3 + 1, d) * DAY + h * 3600 + mi * 60 + sec);
+    if (m) {
+        ck.from = NETWORK;
+        set_utc(days_from(y, (int)(m - months) / 3 + 1, d) * DAY + h * 3600 + mi * 60 + sec);
+    }
 }
 
 /* ---- ringing ---- */
 
 int alerts_tick(void)
 {
-    long long now = plat_time(), utc;
+    long long now = plat_time(), utc = ck.loaded && ck.from != HAND ? plat_net_time() : 0; /* a server's, once a day */
     int changed = 0;
-    /* a start without the time: a time server gives it, once the time zone is known */
-    if (now < SET_FROM && ck.loaded && (utc = plat_net_time()) > 0) {
-        network_time(utc);
+    if (utc > 0)
+        ck.from = NETWORK;
+    else if (now >= SET_FROM && summer(now - zone()) != ck.ahead)
+        utc = now - zone(); /* summer time begins or ends */
+    if (utc > 0) {
+        set_utc(utc);
         now = plat_time();
     }
     for (int i = 0; i < ALERTS; i++) {
@@ -381,7 +413,8 @@ static void date_cmd(int argc, char **argv)
     }
     if (argc > 1) {
         set_time(days * DAY + secs);
-        ck.network = 0;
+        ck.from = HAND;
+        look_ahead();
     }
     now = plat_time();
     if (now < SET_FROM) {
@@ -400,15 +433,19 @@ void clock_cmd(int argc, char **argv)
     if (!strcmp(cmd, "date")) {
         date_cmd(argc, argv);
     } else if (!strcmp(cmd, "tz")) {
-        int h = 0, end = 0;
-        if (argc == 2 && sscanf(argv[1], "%d%n", &h, &end) == 1 && !argv[1][end] && h >= -12 && h <= 14) {
-            if (ck.network)
-                plat_time_set(now + (h - ck.tz) * 3600);
+        int h = 0, end = 0, eu = argc == 3 && !strcmp(argv[2], "eu");
+        if (argc == 2 + eu && sscanf(argv[1], "%d%n", &h, &end) == 1 && !argv[1][end] && h >= -12 && h <= 14) {
+            long long utc = now - zone();
             ck.tz = h;
+            ck.eu = eu;
+            if (ck.from == NETWORK)
+                set_utc(utc);
+            else
+                look_ahead();
             save();
         }
-        char line[32];
-        snprintf(line, sizeof line, "UTC%+d", ck.tz);
+        char line[48];
+        snprintf(line, sizeof line, "UTC%+d%s", ck.tz, ck.eu ? ", one more in summer (Europe)" : "");
         say(line);
     } else if (!strcmp(cmd, "brightness")) {
         int p = 0;

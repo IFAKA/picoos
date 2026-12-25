@@ -332,7 +332,7 @@ const char shell_help[] =
     "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
-    "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
+    "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
     "timer 10m [TEXT]     also 30s, 1h30m\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
     "cal [add YYYY-MM-DD HH:MM TEXT]\n"

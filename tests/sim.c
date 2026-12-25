@@ -261,8 +261,9 @@ long long plat_time(void) { return time_base + now_ms / 1000; }
 void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
 long long plat_net_time(void)
 {
+    static int told;
     const char *utc = getenv("SIM_TIME");
-    return utc && wifi == PLAT_WIFI_UP ? atoll(utc) : 0;
+    return utc && wifi == PLAT_WIFI_UP && !told++ ? atoll(utc) : 0;
 }
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
 int plat_screen_reply(char *out, int max) { return console_reply(out, max); }

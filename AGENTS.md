@@ -99,8 +99,8 @@ Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
 JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x3A8000)
-both open it instead, inside picoos. The clock is lost at power off and sets itself once Wi-Fi is up (NTP, `time.cloudflare.com`, one question per start, `plat_net_time()`), in the zone `tz N`
-gave (hours from UTC; summer time needs a new `tz`). A date typed by hand stays. `date sync` asks a web server instead.
+both open it instead, inside picoos. The clock is lost at power off and sets itself once Wi-Fi is up (NTP, `time.cloudflare.com`, at each start and once a day, `plat_net_time()`), in the zone `tz N`
+gave (hours from UTC); `tz N eu` adds the hour of Europe's summer time by itself. A date typed by hand stays until the next start. `date sync` asks a web server instead.
 
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
 screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x3A8000 (348 KB; `SLOT` in `app.ld`), with its data

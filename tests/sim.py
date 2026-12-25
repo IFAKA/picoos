@@ -232,6 +232,70 @@ def test_timer_goes_on_when_the_time_comes(flash):
     assert re.search(r"1 timer 10m \d\ds +tea", out), out
 
 
+SPRING, AUTUMN = 1806195600, 1824944400  # 01:00 UTC on 2027-03-28 and 2027-10-31: Europe's clocks change
+
+
+KEYBOARD = {"SIM_BT": "1", "SIM_BT_SAVED": "1"}  # so the prompt waits, not `bt pair`
+
+
+def europe(flash, zone="1 eu"):
+    """A Pico that knows its Wi-Fi and its time zone."""
+    run(flash, "tz %s\rwifi home\rsecret-1\r" % zone, **HOME)
+
+
+def test_no_extra_hour_in_winter(flash):
+    europe(flash)
+    assert "2026-12-31 13:00" in run(flash, "date\r", SIM_TIME=NOON, **HOME)[1]
+
+
+def test_extra_hour_in_summer(flash):
+    europe(flash)
+    assert "2027-07-01 14:00" in run(flash, "date\r", SIM_TIME="1814443200", **HOME)[1]
+
+
+def test_eu_typed_in_summer_moves_the_clock(flash):
+    europe(flash, "1")
+    assert "2027-07-01 14:00" in run(flash, "tz 1 eu\rdate\r", SIM_TIME="1814443200", **HOME)[1]
+
+
+def test_no_extra_hour_without_eu(flash):
+    europe(flash)
+    europe(flash, "1")
+    assert "2027-07-01 13:00" in run(flash, "date\r", SIM_TIME="1814443200", **HOME)[1]
+
+
+def test_clock_goes_forward_in_spring(flash):
+    europe(flash)
+    for idle, shown in ("0", "01:59"), ("60000", "03:00"):
+        out = run(flash, "date\r", SIM_TIME=str(SPRING - 30), SIM_IDLE=idle, **HOME, **KEYBOARD)[1]
+        assert "2027-03-28 " + shown in out, out
+
+
+def test_clock_goes_back_once_in_autumn(flash):
+    europe(flash)
+    for idle, shown in ("0", "02:59"), ("60000", "02:00"), ("3700000", "03:01"):
+        out = run(flash, "date\r", SIM_TIME=str(AUTUMN - 30), SIM_IDLE=idle, **HOME, **KEYBOARD)[1]
+        assert "2027-10-31 " + shown in out, out
+
+
+def test_typed_date_goes_forward_too(flash):
+    run(flash, "tz 1 eu\recho sleep 70 > p\r")
+    out = run(flash, "date 2027-03-28 01:59\rrun p\rdate\r")[1]
+    assert "2027-03-28 03:00" in out, out
+
+
+def test_typed_summer_date_stays(flash):
+    out = run(flash, "tz 1 eu\rdate 2027-07-01 14:00\rcalc 1\rdate\r")[1]
+    assert out.count("\n2027-07-01 14:00") == 2, out
+
+
+def test_timer_keeps_its_length_over_the_change(flash):
+    europe(flash)
+    run(flash, "echo sleep 60 > p\r")
+    out = run(flash, "timer 10m tea\rrun p\rdate\rtimer\r", SIM_TIME=str(SPRING - 5), **HOME)[1]
+    assert "2027-03-28 03:0" in out and re.search(r"1 timer [89]m \d\ds +tea", out), out
+
+
 def test_power_loss(flash):
     """Cut the power during every flash operation of a save: old or new, never anything else."""
     old = "old " * 700  # crosses a sector

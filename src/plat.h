@@ -44,7 +44,7 @@ int plat_key_ready(int ms); /* 1 when plat_read_key has something within ms */
 /* Seconds since 1970 in local time. Below 10^9 the date was never set: it counts from power-on. */
 long long plat_time(void);
 void plat_time_set(long long t);
-long long plat_net_time(void); /* UTC from a time server, 0 = not here yet; does not wait, asks again by itself */
+long long plat_net_time(void); /* UTC from a time server, once a day, else 0; does not wait, asks again by itself */
 void plat_banner(const char *text); /* over the top row until NULL */
 void plat_status(const char *text); /* in the top right corner of the Pico's screen until NULL; nothing elsewhere */
 int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */

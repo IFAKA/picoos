@@ -380,11 +380,13 @@ int plat_ping(const char *host, char ip[16])
 #define NTP_HOST "time.cloudflare.com"
 #define NTP_PORT 123
 #define NTP_AGAIN 15000       /* ms without an answer until it is asked again */
+#define NTP_DAY 86400000u     /* and after an answer: no clock runs right for ever */
 #define NTP_1970 2208988800u  /* its seconds count from 1900 */
 
 static struct {
     struct udp_pcb *pcb;   /* a question is out */
     uint32_t asked;        /* when, ms since power-on */
+    uint32_t wait;         /* ms from then to the next question */
     uint32_t mark[2];      /* random; the answer brings it back */
     volatile uint32_t on;  /* the answer: when the power came on, in seconds since 1970 (so it does not get old) */
 } ntp;
@@ -425,16 +427,17 @@ static void ntp_ask(const char *name, const ip_addr_t *to, void *asked)
 long long plat_net_time(void)
 {
     uint32_t on = ntp.on, ms = to_ms_since_boot(get_absolute_time());
-    if (!on && (plat_wifi_state() != PLAT_WIFI_UP || (ntp.pcb && ms - ntp.asked < NTP_AGAIN)))
+    if (!on && (ms - ntp.asked < ntp.wait || plat_wifi_state() != PLAT_WIFI_UP))
         return 0;
     cyw43_arch_lwip_begin();
     if (ntp.pcb)
         udp_remove(ntp.pcb);
     ntp.pcb = NULL;
     ntp.on = 0;
+    ntp.asked = ms;
+    ntp.wait = on ? NTP_DAY : NTP_AGAIN;
     if (!on && (ntp.pcb = udp_new()) != NULL) {
         ip_addr_t to;
-        ntp.asked = ms;
         udp_recv(ntp.pcb, ntp_answer, NULL);
         if (dns_gethostbyname(NTP_HOST, &to, ntp_ask, (void *)(uintptr_t)ms) == ERR_OK)
             ntp_ask(NTP_HOST, &to, (void *)(uintptr_t)ms); /* the address was known already */
