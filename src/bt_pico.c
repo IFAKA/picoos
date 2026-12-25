@@ -238,6 +238,14 @@ static int asked_for(bd_addr_t who)
         || (pairing.state == PLAT_BT_JOINING && !bd_addr_cmp(who, pairing.new.addr));
 }
 
+/* Only what is saved, or what we are pairing with, may call us. Anyone else gets no connection: there are two, and each takes memory. */
+static int may_connect(bd_addr_t who, hci_link_type_t link)
+{
+    link_key_t key;
+    link_key_type_t type;
+    return link == HCI_LINK_TYPE_ACL && (asked_for(who) || gap_get_link_key_for_bd_addr(who, key, &type));
+}
+
 static void seen(const uint8_t *e)
 {
     uint32_t kind = gap_event_inquiry_result_get_class_of_device(e);
@@ -406,6 +414,7 @@ int bt_on(void)
     gap_ssp_set_auto_accept(0);
     gap_set_bondable_mode(0);
     gap_discoverable_control(0);
+    gap_register_classic_connection_filter(may_connect);
     gap_connectable_control(1);
     events.callback = on_packet;
     hci_add_event_handler(&events);
