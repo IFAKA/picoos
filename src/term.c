@@ -200,6 +200,12 @@ void term_text(const char *s)
         term_putc(*s == '\n' || *s == '\t' ? '?' : term_plain(*s));
 }
 
+int term_key_ready(int ms)
+{
+    term_flush();
+    return plat_key_ready(ms);
+}
+
 int term_key_or(int (*idle)(void))
 {
     term_flush();

@@ -143,6 +143,16 @@ def test_bt_sound_q_stops(flash):
     assert "bt: stopped" in out and "paired" not in out and "\nkept" in out, out
 
 
+def test_bt_text_shows_while_waiting(flash):
+    out = run(flash, "bt pair\rq", SIM_MARK_KEYS="1", SIM_BT_SAVED="1")[1]
+    assert "hold its pairing key" in out.split("bt: stopped")[0].rsplit("<key>", 1)[0], out
+
+
+def test_bt_sound_text_shows_while_waiting(flash):
+    out = run(flash, "bt sound\rq", SIM_MARK_KEYS="1", SIM_BT_SAVED="1")[1]
+    assert "pairing mode" in out.split("bt: stopped")[0].rsplit("<key>", 1)[0], out
+
+
 def test_bt_sound_off(flash):
     out = run(flash, "bt sound off\rbt\r\x1b", SIM_BT_SOUND_SAVED="1", SIM_BT_SAVED="1")[1]
     assert "headphones forgotten" in out and "music plays on" not in out, out

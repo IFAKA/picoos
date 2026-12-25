@@ -296,7 +296,7 @@ static int bt_wait(int pair, int alone)
             from = plat_millis();
             last = -1;
         }
-        if (plat_key_ready(100)) {
+        if (term_key_ready(100)) {
             int c = alone ? 0 : plat_read_key();
             if (alone || c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
                 plat_bt_stop();
@@ -313,7 +313,7 @@ void net_bt_alone(void)
     if (plat_bt_now() != PLAT_BT_NONE || plat_key_ready(0))
         return;
     while (plat_bt_start(1) == PLAT_OK && bt_wait(1, 1) == 0)
-        if (plat_key_ready(1000))
+        if (term_key_ready(1000))
             break;
 }
 
@@ -365,7 +365,7 @@ static void sound_wait(void)
             term_puts(state == PLAT_BT_LOOKING ? "bt: no headphones or speaker found\n" : "bt: could not pair (bt sound tries again)\n");
             return;
         }
-        if (plat_key_ready(100)) {
+        if (term_key_ready(100)) {
             int c = plat_read_key();
             if (c == 27 || c == 'q' || c == 3 || c == KEY_EOF) {
                 plat_bt_sound_stop();

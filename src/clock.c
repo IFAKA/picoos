@@ -375,9 +375,8 @@ static void stopwatch(void)
         char line[48];
         snprintf(line, sizeof line, "\r%u:%02u.%u\x1b[K", ms / 60000, ms / 1000 % 60, ms / 100 % 10);
         term_puts(line);
-        term_flush();
         alerts_tick();
-        if (!plat_key_ready(100))
+        if (!term_key_ready(100))
             continue;
         int k = plat_read_key();
         if (k == 'q' || k == 3 || k == 27 || k == KEY_EOF)

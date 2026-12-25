@@ -235,6 +235,8 @@ static int read_byte(int timeout_ms)
         now_ms += 1000;
         net_tick();
     }
+    if (getenv("SIM_MARK_KEYS") && write(1, "<key>", 5) != 5) /* what stands before it was sent before the key */
+        die("stdout");
     if (read(0, &c, 1) == 1)
         return c;
     dump();
