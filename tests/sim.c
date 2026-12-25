@@ -214,6 +214,8 @@ static long long time_base;
 long long plat_time(void) { return time_base + now_ms / 1000; }
 void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
+int plat_screen_reply(char *out, int max) { return console_reply(out, max); }
+int plat_screen_app_keys(void) { return console_app_keys(); }
 
 void plat_banner(const char *text) { console_banner(text); }
 void plat_status(const char *text) { console_status(text); }
@@ -227,8 +229,26 @@ void plat_write(const char *s, size_t n)
 }
 void plat_screen_size(int *rows, int *cols) { *rows = CON_ROWS; *cols = CON_COLS; }
 
+/* picoos-sim --term: the console alone, as ssh uses it. Out: the answers it gave, the arrows' mode, then the cells. */
+static int terminal(void)
+{
+    console_init();
+    char in[64], out[64], row[CON_COLS];
+    ssize_t n;
+    while ((n = read(0, in, sizeof in)) > 0) {
+        console_write(in, (size_t)n);
+        fwrite(out, 1, (size_t)console_reply(out, sizeof out), stdout);
+    }
+    printf("\n%d\n", console_app_keys());
+    for (int r = 0; r < CON_ROWS; r++)
+        fwrite(row, 1, (size_t)console_row(r, row, CON_COLS), stdout);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--term"))
+        return terminal();
     if (argc != 3 && !(argc == 5 && !strcmp(argv[3], "--cut")))
         die("usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]");
     int fd = open(argv[1], O_RDWR | O_CREAT, 0644);

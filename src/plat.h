@@ -47,6 +47,10 @@ void plat_status(const char *text); /* in the top right corner of the Pico's scr
 int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */
 void plat_write(const char *s, size_t n);
 void plat_screen_size(int *rows, int *cols);
+/* For ssh, where this screen is the far side's terminal: the answers it asked for (where the cursor is, what terminal
+ * this is), and 1 while it wants the arrows as ESC O. A terminal of its own does both itself: 0 there. */
+int plat_screen_reply(char *out, int max);
+int plat_screen_app_keys(void);
 /* The text on a row, one byte per cell (0x80 = inverse). Returns the cells, 0 if the screen cannot be read. */
 int plat_screen_row(int row, char *out, int max);
 

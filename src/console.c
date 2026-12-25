@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "console.h"
@@ -11,16 +12,29 @@ typedef struct {
     int row, col, wrap; /* wrap: the last column was written, next char goes below */
 } cursor_t;
 
+typedef struct {
+    cursor_t cur;
+    int attr, graphics[2], shift;
+} saved_t;
+
+enum { TEXT, ESC, CSI, STRING, STRING_ESC, INTER }; /* STRING: a title and the like, swallowed */
+#define PARAMS 16
+
 static struct {
     /* one byte per cell: ASCII, plus INVERSE */
     char cells[CON_ROWS][CON_COLS], main[CON_ROWS][CON_COLS], shown[CON_ROWS][CON_COLS];
-    cursor_t cur, main_cur;
+    cursor_t cur;
+    saved_t saved, main_saved; /* ESC 7, and what 1049 keeps */
     int attr, visible;
-    int esc, private, nparam, param[2]; /* esc: 0 text, 1 after ESC, 2 in CSI, 3 in OSC, 4 skip one, 5/6 charset G0/G1 */
+    int esc, mark, inter, nparam, sub;  /* mark: ? or > after ESC [; sub: after a ':' */
+    uint16_t param[PARAMS];
     int top, bottom;           /* the lines that scroll */
-    int raw_lf;                /* a remote shell: '\n' only goes down */
+    int raw_lf;                /* a remote shell: '\n' only goes down, and questions are answered */
+    int insert, no_wrap, app_keys, other; /* other: the second screen is up */
     int shift, graphics[2];    /* the VT100 line-drawing set */
-    cursor_t saved;
+    unsigned char last;        /* what CSI b repeats */
+    char reply[64];            /* answers to the server, until ssh takes them */
+    int nreply;
     char banner[CON_COLS + 1], status[16];
     int held;
 } con;
@@ -74,24 +88,74 @@ static void flush(void)
     }
 }
 
+static int clamp(int v, int low, int high)
+{
+    return v < low ? low : v > high ? high : v;
+}
+
+/* the lines from..to move up n (down when n < 0), the new ones are empty */
+static void scroll(int from, int to, int n)
+{
+    int lines = to - from + 1, gap = n < 0 ? -n : n;
+    if (lines <= 0 || !gap)
+        return;
+    if (gap > lines)
+        gap = lines;
+    size_t kept = (size_t)(lines - gap) * CON_COLS;
+    memmove(con.cells[from + (n > 0 ? 0 : gap)], con.cells[from + (n > 0 ? gap : 0)], kept);
+    for (int i = 0; i < gap; i++)
+        clear(n > 0 ? to - i : from + i, 0, CON_COLS);
+}
+
 static void line_feed(void)
 {
-    if (con.cur.row == con.bottom) {
-        memmove(con.cells[con.top], con.cells[con.top + 1], (size_t)(con.bottom - con.top) * CON_COLS);
-        clear(con.bottom, 0, CON_COLS);
-    } else if (con.cur.row < CON_ROWS - 1) {
+    con.cur.wrap = 0;
+    if (con.cur.row == con.bottom)
+        scroll(con.top, con.bottom, 1);
+    else if (con.cur.row < CON_ROWS - 1)
         con.cur.row++;
-    }
 }
 
 static void reverse_feed(void)
 {
-    if (con.cur.row == con.top) {
-        memmove(con.cells[con.top + 1], con.cells[con.top], (size_t)(con.bottom - con.top) * CON_COLS);
-        clear(con.top, 0, CON_COLS);
-    } else if (con.cur.row > 0) {
+    con.cur.wrap = 0;
+    if (con.cur.row == con.top)
+        scroll(con.top, con.bottom, -1);
+    else if (con.cur.row > 0)
         con.cur.row--;
+}
+
+/* to a column; up or down it stops at the edge of the scrolling lines it starts in */
+static void move_to(int row, int col)
+{
+    con.cur.row = clamp(row, 0, CON_ROWS - 1);
+    con.cur.col = clamp(col, 0, CON_COLS - 1);
+    con.cur.wrap = 0;
+}
+
+static void move_lines(int n)
+{
+    int row = con.cur.row, to = row + n;
+    if (row >= con.top && to < con.top)
+        to = con.top;
+    if (row <= con.bottom && to > con.bottom)
+        to = con.bottom;
+    move_to(to, con.cur.col);
+}
+
+/* n cells appear (n > 0) or go (n < 0) at the cursor, the rest of the line moves */
+static void shift_line(int n)
+{
+    char *at = con.cells[con.cur.row] + con.cur.col;
+    int left = CON_COLS - con.cur.col, gap = clamp(n < 0 ? -n : n, 0, left);
+    if (n > 0) {
+        memmove(at + gap, at, (size_t)(left - gap));
+        clear(con.cur.row, con.cur.col, gap);
+    } else {
+        memmove(at, at + gap, (size_t)(left - gap));
+        clear(con.cur.row, CON_COLS - gap, gap);
     }
+    con.cur.wrap = 0;
 }
 
 static void whole_screen_scrolls(void)
@@ -100,165 +164,370 @@ static void whole_screen_scrolls(void)
     con.bottom = CON_ROWS - 1;
 }
 
-static void put_char(unsigned char c)
+/* code: what a cell holds, without INVERSE */
+static void put_cell(unsigned char code)
 {
     if (con.cur.wrap) {
         con.cur.col = 0;
-        con.cur.wrap = 0;
         line_feed();
     }
-    con.cells[con.cur.row][con.cur.col] = (char)((c < 127 ? c : '?') | con.attr);
+    if (con.insert)
+        shift_line(1);
+    con.cells[con.cur.row][con.cur.col] = (char)(code | con.attr);
     if (con.cur.col < CON_COLS - 1)
         con.cur.col++;
     else
-        con.cur.wrap = 1;
+        con.cur.wrap = !con.no_wrap;
+}
+
+static void put_char(unsigned char c)
+{
+    con.last = c < 127 ? c : '?';
+    put_cell(con.last);
+}
+
+static void save(saved_t *to)
+{
+    to->cur = con.cur;
+    to->attr = con.attr;
+    to->shift = con.shift;
+    memcpy(to->graphics, con.graphics, sizeof con.graphics);
+}
+
+static void restore(const saved_t *from)
+{
+    con.cur = from->cur;
+    con.attr = from->attr;
+    con.shift = from->shift;
+    memcpy(con.graphics, from->graphics, sizeof con.graphics);
+}
+
+static void answer(const char *s)
+{
+    size_t n = strlen(s);
+    if (con.raw_lf && (size_t)con.nreply + n <= sizeof con.reply) {
+        memcpy(con.reply + con.nreply, s, n);
+        con.nreply += (int)n;
+    }
+}
+
+static void other_screen(int on)
+{
+    if (on == con.other)
+        return; /* leaving a screen that was never entered would show nothing */
+    con.other = on;
+    if (on)
+        memcpy(con.main, con.cells, sizeof con.cells);
+    else
+        memcpy(con.cells, con.main, sizeof con.cells);
+}
+
+/* everything a program may have left on */
+static void reset_modes(void)
+{
+    con.attr = con.shift = con.graphics[0] = con.graphics[1] = 0;
+    con.insert = con.no_wrap = con.app_keys = con.cur.wrap = 0;
+    con.visible = 1;
+    whole_screen_scrolls();
+    save(&con.saved);
+    con.saved.cur = (cursor_t){ 0 };
+}
+
+static void private_mode(int a, int on)
+{
+    switch (a) {
+    case 1: con.app_keys = on; break;
+    case 7:
+        con.no_wrap = !on;
+        con.cur.wrap = 0;
+        break;
+    case 25: con.visible = on; break;
+    case 47:
+    case 1047:
+        if (!on && con.other && a == 1047)
+            clear_all();
+        other_screen(on);
+        break;
+    case 1049:
+        if (on && !con.other) {
+            save(&con.main_saved);
+            other_screen(1);
+            clear_all();
+        } else if (!on && con.other) {
+            other_screen(0);
+            restore(&con.main_saved);
+            con.visible = 1;
+        }
+        break;
+    case 7701: /* ours: ssh says a remote shell starts or ended */
+        con.raw_lf = on;
+        con.nreply = 0;
+        break;
+    }
+}
+
+/* one attribute: inverse. Colours and the rest are read past */
+static void rendition(void)
+{
+    for (int i = 0; i <= con.nparam && i < PARAMS; i++) {
+        int p = con.param[i];
+        if (p == 0 || p == 27) {
+            con.attr = 0;
+        } else if (p == 7) {
+            con.attr = INVERSE;
+        } else if ((p == 38 || p == 48 || p == 58) && i + 1 < PARAMS && i < con.nparam) {
+            i += con.param[i + 1] == 5 ? 2 : con.param[i + 1] == 2 ? 4 : 0; /* 5;n and 2;r;g;b */
+        }
+    }
+}
+
+static void erase_screen(int how)
+{
+    if (how == 2) {
+        clear_all();
+    } else if (how == 0) { /* from the cursor to the end */
+        clear(con.cur.row, con.cur.col, CON_COLS - con.cur.col);
+        for (int r = con.cur.row + 1; r < CON_ROWS; r++)
+            clear(r, 0, CON_COLS);
+    } else if (how == 1) {
+        for (int r = 0; r < con.cur.row; r++)
+            clear(r, 0, CON_COLS);
+        clear(con.cur.row, 0, con.cur.col + 1);
+    } /* 3: the scrollback, which there is none of */
 }
 
 static void csi(char final)
 {
     int a = con.param[0], b = con.param[1];
-    if (con.private) {
-        int on = final == 'h';
-        if (final != 'h' && final != 'l')
-            return;
-        if (a == 7701) {
-            con.raw_lf = on;
-        } else if (a == 25) {
-            con.visible = on;
-        } else if (a == 1049) {
-            if (on) {
-                memcpy(con.main, con.cells, sizeof con.cells);
-                con.main_cur = con.cur;
-                clear_all();
-            } else {
-                memcpy(con.cells, con.main, sizeof con.cells);
-                con.cur = con.main_cur;
-                con.attr = 0;
-                con.visible = 1;
-            }
-        }
+    int n = a > 0 ? a : 1;
+    if (con.inter)
+        return; /* none of those is known */
+    if (con.mark) {
+        if (con.mark == '?' && (final == 'h' || final == 'l'))
+            for (int i = 0; i <= con.nparam && i < PARAMS; i++)
+                private_mode(con.param[i], final == 'h');
+        else if (con.mark == '>' && final == 'c' && !a)
+            answer("\x1b[>1;10;0c");
         return;
     }
     switch (final) {
+    case 'A': move_lines(-n); break;
+    case 'B':
+    case 'e': move_lines(n); break;
+    case 'C':
+    case 'a': move_to(con.cur.row, con.cur.col + n); break;
+    case 'D': move_to(con.cur.row, con.cur.col - n); break;
+    case 'E':
+        move_lines(n);
+        con.cur.col = 0;
+        break;
+    case 'F':
+        move_lines(-n);
+        con.cur.col = 0;
+        break;
+    case 'G':
+    case '`': move_to(con.cur.row, n - 1); break;
+    case 'd': move_to(n - 1, con.cur.col); break;
+    case 'H':
+    case 'f': move_to(n - 1, b - 1); break;
+    case 'I': move_to(con.cur.row, (con.cur.col / 8 + clamp(n, 1, 8)) * 8); break;
+    case 'Z': move_to(con.cur.row, ((con.cur.col + 7) / 8 - clamp(n, 1, 8)) * 8); break;
     case 'K': /* with a pending wrap the line is exactly full: keep its last character */
         if (a == 2)
             clear(con.cur.row, 0, CON_COLS);
         else if (a == 1)
             clear(con.cur.row, 0, con.cur.col + 1);
-        else if (!con.cur.wrap)
+        else if (a == 0 && !con.cur.wrap)
             clear(con.cur.row, con.cur.col, CON_COLS - con.cur.col);
         break;
-    case 'A':
-        con.cur.row -= a > 0 ? a : 1;
-        if (con.cur.row < 0)
-            con.cur.row = 0;
-        con.cur.wrap = 0;
-        break;
-    case 'B':
-        con.cur.row += a > 0 ? a : 1;
-        if (con.cur.row >= CON_ROWS)
-            con.cur.row = CON_ROWS - 1;
-        con.cur.wrap = 0;
-        break;
-    case 'D':
-        con.cur.col -= a > 0 ? a : 1;
-        if (con.cur.col < 0)
-            con.cur.col = 0;
-        con.cur.wrap = 0;
-        break;
-    case 'C':
-        con.cur.col += a > 0 ? a : 1;
-        if (con.cur.col >= CON_COLS)
-            con.cur.col = CON_COLS - 1;
-        con.cur.wrap = 0;
-        break;
-    case 'H':
-        con.cur.row = a > CON_ROWS ? CON_ROWS - 1 : a > 0 ? a - 1 : 0;
-        con.cur.col = b > CON_COLS ? CON_COLS - 1 : b > 0 ? b - 1 : 0;
-        con.cur.wrap = 0;
-        break;
-    case 'J': /* 2: the screen; 3: scrollback, which there is none of */
-        if (a == 2) {
-            clear_all();
-        } else if (a == 0) { /* from the cursor to the end */
-            clear(con.cur.row, con.cur.col, CON_COLS - con.cur.col);
-            for (int r = con.cur.row + 1; r < CON_ROWS; r++)
-                clear(r, 0, CON_COLS);
+    case 'J': erase_screen(a); break;
+    case 'L':
+    case 'M':
+        if (con.cur.row >= con.top && con.cur.row <= con.bottom) {
+            scroll(con.cur.row, con.bottom, final == 'M' ? n : -n);
+            con.cur.col = con.cur.wrap = 0;
         }
         break;
-    case 'r':
-        whole_screen_scrolls();
-        if (a > 0)
-            con.top = a - 1;
-        if (b > 0 && b <= CON_ROWS)
-            con.bottom = b - 1;
-        if (con.top >= con.bottom)
-            whole_screen_scrolls();
-        con.cur.row = con.cur.col = con.cur.wrap = 0;
+    case 'S': scroll(con.top, con.bottom, n); break;
+    case 'T': scroll(con.top, con.bottom, -n); break;
+    case '@': shift_line(n); break;
+    case 'P': shift_line(-n); break;
+    case 'X':
+        clear(con.cur.row, con.cur.col, clamp(n, 0, CON_COLS - con.cur.col));
+        con.cur.wrap = 0;
         break;
-    case 'm':
-        con.attr = a == 7 ? INVERSE : 0;
+    case 'b':
+        for (int i = clamp(n, 0, CON_ROWS * CON_COLS); i && con.last; i--)
+            put_cell(con.last);
+        break;
+    case 'r': {
+        int top = n - 1, bottom = b > 0 && b <= CON_ROWS ? b - 1 : CON_ROWS - 1;
+        whole_screen_scrolls();
+        if (top < bottom) {
+            con.top = top;
+            con.bottom = bottom;
+        }
+        move_to(0, 0);
+        break;
+    }
+    case 's': save(&con.saved); break;
+    case 'u': restore(&con.saved); break;
+    case 'h':
+    case 'l':
+        if (a == 4)
+            con.insert = final == 'h';
+        break;
+    case 'm': rendition(); break;
+    case 'n':
+        if (a == 5) {
+            answer("\x1b[0n");
+        } else if (a == 6) {
+            char at[16];
+            snprintf(at, sizeof at, "\x1b[%d;%dR", con.cur.row + 1, con.cur.col + 1);
+            answer(at);
+        }
+        break;
+    case 'c':
+        if (!a)
+            answer("\x1b[?62;1;6c"); /* a VT220 */
         break;
     }
 }
 
-static void feed(unsigned char c)
+/* the character after ESC */
+static void escape(unsigned char c)
 {
-    if (con.esc == 1) {
-        con.esc = c == '[' ? 2 : c == ']' ? 3 : c == '(' ? 5 : c == ')' ? 6 : 0;
-        if (c == 'M')
-            reverse_feed();
-        else if (c == 'D' || c == 'E')
-            line_feed();
-        else if (c == '7')
-            con.saved = con.cur;
-        else if (c == '8')
-            con.cur = con.saved;
-        if (c == 'E')
-            con.cur.col = con.cur.wrap = 0;
-        con.private = con.nparam = con.param[0] = con.param[1] = 0;
-    } else if (con.esc == 2) {
-        if (c == '?' || c == '>' || c == '=') {
-            con.private = 1;
-        } else if (c >= '0' && c <= '9') {
-            if (con.nparam < 2 && con.param[con.nparam] < 10000)
-                con.param[con.nparam] = con.param[con.nparam] * 10 + c - '0';
-        } else if (c == ';') {
-            con.nparam++;
-        } else {
-            con.esc = 0;
-            csi((char)c);
-        }
-    } else if (con.esc == 3) { /* a window title: ends with BEL or ESC \\ */
-        con.esc = c == 7 ? 0 : c == 27 ? 4 : 3;
-    } else if (con.esc == 4) {
-        con.esc = 0;
-    } else if (con.esc >= 5) {
-        con.graphics[con.esc - 5] = c == '0';
-        con.esc = 0;
-    } else if (c == 14 || c == 15) {
+    switch (c) {
+    case '[':
+        con.esc = CSI;
+        con.mark = con.inter = con.nparam = con.sub = 0;
+        memset(con.param, 0, sizeof con.param);
+        break;
+    case ']': case 'P': case '_': case '^': case 'X': case 'k': con.esc = STRING; break;
+    case 'M': reverse_feed(); break;
+    case 'D': line_feed(); break;
+    case 'E':
+        line_feed();
+        con.cur.col = 0;
+        break;
+    case '7': save(&con.saved); break;
+    case '8': restore(&con.saved); break;
+    case 'Z': answer("\x1b[?62;1;6c"); break;
+    case 'c':
+        other_screen(0);
+        reset_modes();
+        clear_all();
+        con.cur = (cursor_t){ 0 };
+        break;
+    }
+}
+
+static void control(unsigned char c)
+{
+    if (c == 14 || c == 15) {
         con.shift = c == 14;
-    } else if (c == 27) {
-        con.esc = 1;
-    } else if (c == '\b') {
-        if (con.cur.col > 0 && !con.cur.wrap)
+    } else if (c == '\b') { /* our own line editor rubs out the last column too; a server means one to the left */
+        if (con.cur.col > 0 && (!con.cur.wrap || con.raw_lf))
             con.cur.col--;
         con.cur.wrap = 0;
     } else if (c == '\r') {
         con.cur.col = con.cur.wrap = 0;
-    } else if (c == '\n') { /* like a tty with onlcr */
+    } else if (c == '\n' || c == 11 || c == 12) { /* like a tty with onlcr */
         if (!con.raw_lf)
             con.cur.col = 0;
-        con.cur.wrap = 0;
         line_feed();
     } else if (c == '\t') {
-        int col = (con.cur.col / 8 + 1) * 8;
-        con.cur.col = col < CON_COLS ? col : CON_COLS - 1;
-    } else if (c >= 32 && (c & 0xC0) != 0x80) { /* one mark per UTF-8 character */
-        if (con.graphics[con.shift] && c >= 'j' && c <= 'x')
-            c = c == 'q' ? '-' : c == 'x' ? '|' : '+';
-        put_char(c);
+        move_to(con.cur.row, (con.cur.col / 8 + 1) * 8);
     }
+}
+
+static void sequence(unsigned char c)
+{
+    if (c >= '0' && c <= '9') {
+        if (!con.sub && con.nparam < PARAMS && con.param[con.nparam] < 1000)
+            con.param[con.nparam] = (uint16_t)(con.param[con.nparam] * 10 + c - '0');
+    } else if (c == ';') {
+        if (con.nparam < PARAMS)
+            con.nparam++;
+        con.sub = 0;
+    } else if (c == ':') {
+        con.sub = 1;
+    } else if (c >= '<' && c <= '?') {
+        con.mark = c;
+    } else if (c >= 0x20 && c < 0x30) {
+        con.inter = c;
+    } else if (c >= 0x40 && c < 0x7F) {
+        con.esc = TEXT;
+        csi((char)c);
+    }
+}
+
+static void text(unsigned char c)
+{
+    if ((c & 0xC0) == 0x80) /* one mark per UTF-8 character */
+        return;
+    if (con.graphics[con.shift] && c >= 'j' && c <= 'x')
+        c = c == 'q' ? '-' : c == 'x' ? '|' : '+';
+    put_char(c);
+}
+
+static void feed(unsigned char c)
+{
+    if (con.esc == STRING) { /* ends with BEL or ESC \ */
+        con.esc = c == 7 || c == 24 || c == 26 ? TEXT : c == 27 ? STRING_ESC : STRING;
+        return;
+    }
+    if (con.esc == STRING_ESC) {
+        con.esc = c == '\\' ? TEXT : ESC;
+        con.inter = 0;
+        if (c == '\\')
+            return;
+    }
+    if (c < 32 || c == 127) { /* control bytes work inside a sequence too */
+        if (c == 27) {
+            con.esc = ESC;
+            con.inter = 0;
+        } else if (c == 24 || c == 26) {
+            con.esc = TEXT;
+        } else {
+            control(c);
+        }
+        return;
+    }
+    switch (con.esc) {
+    case ESC:
+        if (c < 0x30) {
+            con.inter = c;
+            con.esc = INTER;
+        } else {
+            con.esc = TEXT;
+            escape(c);
+        }
+        break;
+    case INTER:
+        if (c >= 0x30) {
+            if (con.inter == '(' || con.inter == ')')
+                con.graphics[con.inter == ')'] = c == '0';
+            con.esc = TEXT;
+        }
+        break;
+    case CSI: sequence(c); break;
+    default: text(c);
+    }
+}
+
+int console_reply(char *out, int max)
+{
+    int n = con.nreply < max ? con.nreply : max;
+    memcpy(out, con.reply, (size_t)n);
+    con.nreply -= n;
+    memmove(con.reply, con.reply + n, (size_t)con.nreply);
+    return n;
+}
+
+int console_app_keys(void)
+{
+    return con.app_keys;
 }
 
 int console_row(int row, char *out, int max)
@@ -298,10 +567,9 @@ void console_status(const char *text)
 void console_init(void)
 {
     memset(&con, 0, sizeof con);
-    whole_screen_scrolls();
+    reset_modes();
     clear_all();
     memcpy(con.shown, con.cells, sizeof con.shown); /* lcd_init left it black */
-    con.visible = 1;
     lcd_init();
     flush();
 }

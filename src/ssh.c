@@ -794,7 +794,7 @@ static int open_shell(void)
     channel(MSG_REQUEST);
     put_text("pty-req");
     put_byte(0);
-    put_text("vt100");
+    put_text("vt220"); /* one colour, like this screen: highlights come as inverse */
     put_u32((uint32_t)cols);
     put_u32((uint32_t)rows);
     put_u32(0);
@@ -822,6 +822,10 @@ static int send_keys(int *escape)
         *escape = c == '\r' || c == '\n' ? 1 : *escape == 1 && c == '~' ? 2 : 0;
         keys[n++] = (unsigned char)c;
     }
+    if (plat_screen_app_keys()) /* arrows, Home and End as ESC O x */
+        for (size_t i = 0; i + 2 < n; i++)
+            if (keys[i] == 27 && keys[i + 1] == '[' && memchr("ABCDFH", keys[i + 2], 6))
+                keys[i + 1] = 'O';
     if (n) {
         channel(MSG_DATA);
         put_str(keys, n);
@@ -892,6 +896,14 @@ static void session(void)
             put_u32(s.in.seq - 1);
             send_packet();
         }
+        char reply[64]; /* what the screen was asked: fixed answers, never the far side's own text */
+        int told = plat_screen_reply(reply, sizeof reply);
+        if (told) {
+            channel(MSG_DATA);
+            put_str(reply, (size_t)told);
+            if (send_packet())
+                return;
+        }
         int k = send_keys(&escape);
         if (k)
             return;
@@ -959,7 +971,7 @@ void ssh_cmd(int argc, char **argv)
         session();
     }
     plat_tcp_close();
-    term_puts("\x1b[?7701l\x1b[r\x0f\x1b(B\x1b[?1049l\x1b[0m\x1b[?25h\n"); /* whatever the far side left on */
+    term_puts("\x1b[?7701l\x1b[?1l\x1b[4l\x1b[?7h\x1b[r\x0f\x1b(B\x1b[?1049l\x1b[0m\x1b[?25h\n"); /* whatever the far side left on */
     if (s.error && strcmp(s.error, "connection closed") && strcmp(s.error, "the server disconnected")) {
         term_puts("ssh: ");
         term_puts(s.error);

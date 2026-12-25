@@ -159,6 +159,9 @@ void plat_banner(const char *text)
 int plat_brightness(int percent) { (void)percent; return PLAT_ENODEV; }
 
 /* the terminal owns the screen: no hints here */
+int plat_screen_reply(char *out, int max) { (void)out; (void)max; return 0; } /* the real terminal answers */
+int plat_screen_app_keys(void) { return 0; }
+
 int plat_screen_row(int row, char *out, int max)
 {
     (void)row, (void)out, (void)max;

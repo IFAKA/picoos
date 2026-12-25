@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the Pico code on the Mac. Usage: sim.py SIM. Saves build/sim/screen.png."""
-import os, re, struct, subprocess, sys, tempfile, zlib
+import os, random, re, struct, subprocess, sys, tempfile, zlib
 
 SIM = os.path.abspath(sys.argv[1])
 SCREEN = "build/sim/screen.png"
@@ -222,6 +222,100 @@ def test_hints(flash):
     assert cells(shown) == cells(run(flash, "clear\recho see d/f\r")[3]), "labels left on the screen"
     labels = run(flash, "clear\rls\recho at 10.0.0.1 and me@host d/f\r\x0f")[3]
     png(labels, SCREEN.replace("screen", "hints"))
+
+
+def term(data):
+    """The console as ssh uses it: (its answers, application arrows, 30 lines, the inverse cells)."""
+    p = subprocess.run([SIM, "--term"], input=data if isinstance(data, bytes) else data.encode(),
+                       capture_output=True, timeout=30)
+    assert p.returncode == 0, p.stderr[-3000:]
+    cells = p.stdout[-30 * 53:]
+    answers, mode = p.stdout[:-30 * 53].rsplit(b"\n", 1)[0].rsplit(b"\n", 1)[0], p.stdout[:-30 * 53].rsplit(b"\n", 2)[1]
+    rows = [cells[r * 53:(r + 1) * 53] for r in range(30)]
+    inverse = {(r, c) for r in range(30) for c in range(53) if rows[r][c] & 128}
+    return answers, mode == b"1", ["".join(chr(b & 127) for b in row).rstrip() for row in rows], inverse
+
+
+E, REMOTE = "\x1b[", "\x1b[?7701h"  # ssh says: a remote shell
+
+
+def shows(data, *lines):
+    got = term(data)[2]
+    want = list(lines) + [""] * (30 - len(lines))
+    assert got == want, (data, got[:len(lines) + 2])
+
+
+def test_term_moves(flash):
+    shows(E + "2;3Ha" + E + "1Gb" + E + "4dc" + E + "Ed" + E + "Fe" + E + "1;5fz", "    z", "b a", "", "ec", "d")
+    shows("abc" + E + "3D" + E + "2C!" + E + "20;20Hq" + E + "99A^", "ab!" + " " * 17 + "^", *[""] * 18, " " * 19 + "q")
+
+
+def test_term_lines(flash):
+    five = "".join("%s\r\n" % c for c in "abcd") + "e"
+    shows(five + E + "2;1H" + E + "2L", "a", "", "", "b", "c", "d", "e")
+    shows(five + E + "2;1H" + E + "2M", "a", "d", "e")
+    shows(five + E + "2;4r" + E + "4;1H\n", "a", "c", "d", "", "e")  # the scrolling lines
+    shows(five + E + "2;4r" + E + "2;1H\x1bM", "a", "", "b", "c", "e")
+    shows(five + E + "2S", "c", "d", "e")
+    shows(five + E + "1T", "", "a", "b", "c", "d", "e")
+
+
+def test_term_cells(flash):
+    shows("abcdef" + E + "1;2H" + E + "2@", "a  bcdef")
+    shows("abcdef" + E + "1;2H" + E + "2P", "adef")
+    shows("abcdef" + E + "1;2H" + E + "2X", "a  def")
+    shows("abcdef" + E + "1;2H" + E + "4hXY" + E + "4lz", "aXYzcdef")
+    shows("ab\r\ncd\r\nef" + E + "2;2H" + E + "1J", "", "", "ef")
+    shows("-" + E + "4b", "-----")
+
+
+def test_term_wrap(flash):
+    shows("x" * 53 + E + "K", "x" * 53)  # the last column: the wrap waits
+    shows("x" * 53 + "y", "x" * 53, "y")
+    shows(E + "?7l" + "x" * 60 + "y", "x" * 52 + "y")
+    shows(REMOTE + "x" * 53 + "\b!", "x" * 51 + "!x")
+
+
+def test_term_inverse(flash):
+    assert term(E + "1;31;7ma" + E + "27mb" + E + "0;10;7mc" + E + "md")[3] == {(0, 0), (0, 2)}
+    # colours of every form are read past, their numbers are not attributes
+    colours = E + "38;5;7ma" + E + "48;2;7;7;7mb" + E + "38:2::7:7:7mc" + E + "97;103md" + E + ";".join(["31"] * 40) + "me"
+    got = term(colours)
+    assert got[2][0] == "abcde" and not got[3], got[2:]
+
+
+def test_term_screens(flash):
+    for mode in ("47", "1047", "1049"):
+        shows("shell" + E + "?%sh" % mode + E + "Hvim" + E + "?%sl" % mode, "shell")
+    shows("here" + E + "?1049l", "here")  # never entered: nothing to bring back
+    shows("a\x1b7" + E + "5;5Hb\x1b8c", "ac", "", "", "", "    b")
+
+
+def test_term_swallowed(flash):
+    shows("\x1b]0;title\x07a\x1bP1$r\x1b\\b\x1b_x\x1b\\c\x1b^y\x1b\\d\x1b=\x1b>\x1b F\x1b#8e" + E + "4 q" + E +
+          "?2004h" + E + "!p" + E + ">4;2mf" + E + "22;0;0tg", "abcdefg")
+    shows("\x1b[>\x1b[?1lok", "ok")  # vt220's own start-up string
+    shows("ab" + E + "\r1Cz", "az")  # a control byte inside a sequence still works
+
+
+def test_term_answers(flash):
+    asked = E + "3;7H" + E + "6n" + E + "5n" + E + "c" + E + ">c"
+    assert term(asked)[0] == b"", "answered while picoos itself is on screen"
+    assert term(REMOTE + asked)[0] == b"\x1b[3;7R\x1b[0n\x1b[?62;1;6c\x1b[>1;10;0c"
+    assert term(REMOTE + E + "?1h")[1] and not term(REMOTE + E + "?1h" + E + "?1l")[1]
+
+
+def test_term_fuzz(flash):
+    """Whatever comes, nothing is written outside the screen (asan and ubsan watch)."""
+    rng = random.Random(1)
+    parts = [E, "\x1b", "\x1b]", "\x1bP", ";", ":", "?", ">", " ", "7701h", "1049h", "1049l", "47h", "4h", "r", "\r", "\n",
+             "\b", "\t", "65535", "999999999", "53", "30", "1", "0", "-", "é", "─", "漢", "́"]
+    parts += list("ABCDEFGHIJKLMPSTXZ@`abcdefghlmnrsu78cM(")
+    for _ in range(12):
+        data = "".join(rng.choice(parts) if rng.random() < 0.9 else chr(rng.randrange(256))
+                       for _ in range(6000)).encode("utf-8", "surrogatepass")
+        term(data)
+    term(rng.randbytes(40000))
 
 
 failed = 0

@@ -13,6 +13,8 @@ void console_redraw(void); /* after something else drew on the screen */
 void console_hold(int on); /* an app draws the screen: the console only remembers, and draws again when it is over */
 void console_banner(const char *text); /* over row 0 until NULL; the cells stay */
 void console_status(const char *text); /* in the top right corner until NULL; the cells stay */
+int console_reply(char *out, int max); /* see plat_screen_reply */
+int console_app_keys(void);
 int console_row(int row, char *out, int max); /* see plat_screen_row */
 void console_write(const char *s, size_t n); /* redraws changed cells on return */
 
