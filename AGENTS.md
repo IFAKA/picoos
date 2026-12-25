@@ -30,8 +30,8 @@ other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y /
 One character = one column in the prompt, editor, pager and `mail`
 (`term_next`, `term_back`, `term_columns` in `term.c`).
 
-Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; alone, `yt` / `music` restart at once and the player asks while Wi-Fi joins; Esc while loading gives the words back; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
-(144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; the Mac only turns the link into the video's address. The player (repo pico-player, `../player`) is
+Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; alone, `yt` / `music` restart at once and the player asks while Wi-Fi joins; Esc while loading gives the words back; (links as a phone shares them: `ytlink.h`; q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
+(144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; a Mac on the cable adds only the sound. The player (repo pico-player, `../player`) is
 a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 768 KB; there sits the Wi-Fi firmware, one copy for
 both programs (`pico/wifi_fw.h`), up to 1 MB (`pico/report.py`); the link to play and
 the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).

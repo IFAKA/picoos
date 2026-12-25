@@ -40,6 +40,7 @@
 #include "pico_lcd.h"
 #include "layout.h"
 #include "core.h"
+#include "ytlink.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -786,31 +787,6 @@ static void jump_to(uint32_t program)
     __asm volatile("msr msplim, %0\n msr msp, %1\n bx %2" :: "r"(0), "r"(v[0]), "r"(v[1]));
 }
 
-/* the address of the video itself, as the computer on USB answers it */
-static int ask_computer(const char *url, char *to, size_t n)
-{
-    while (getchar_timeout_us(0) >= 0)
-        ;
-    stdio_put_string("\033]7777;get;", 11, false, false);
-    stdio_put_string(url, (int)strlen(url), false, false);
-    stdio_put_string("\a", 1, false, false);
-    absolute_time_t until = make_timeout_time_ms(90000);
-    size_t len = 0;
-    while (!time_reached(until)) {
-        int c = getchar_timeout_us(100000);
-        if (c < 0)
-            continue;
-        if (c == '\n' || c == '\r') {
-            to[len] = '\0';
-            return len > 8 && !strncmp(to, "https://", 8);
-        }
-        if ((len == 0 && c == 'q') || len + 1 >= n)
-            return 0;
-        to[len++] = (char)c;
-    }
-    return 0;
-}
-
 /* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words ("" or only a mark: it asks for them). */
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
 static void restart(void)
@@ -869,23 +845,11 @@ int plat_video(const char *url)
         return PLAT_ENOENT;
     memset(note, 0, sizeof note);
     memcpy(note, "URL1", 4);
-    static const char watch[] = "https://www.youtube.com/watch?v=", shortlink[] = "https://youtu.be/";
-    char full[sizeof watch + 11];
-    if (!strncmp(url, shortlink, sizeof shortlink - 1) && strlen(url) == sizeof shortlink - 1 + 11) { /* the short link a person can type */
-        snprintf(full, sizeof full, "%s%s", watch, url + sizeof shortlink - 1);
-        url = full;
-    }
-    static const char song[] = "https://music.youtube.com/watch?v=";
-    if ((!strncmp(url, watch, sizeof watch - 1) && strlen(url) == sizeof watch - 1 + 11) ||
-        (!strncmp(url, song, sizeof song - 1) && strlen(url) == sizeof song - 1 + 11))
-    {
-        strcpy((char *)note + 4, url); /* the player asks YouTube for the address itself: no computer */
-        stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */
-        stdio_put_string(url, (int)strlen(url), false, false);
-        stdio_put_string("\a", 1, false, false);
-    }
-    else if (!ask_computer(url, (char *)note + 4, sizeof note - 5))
-        return PLAT_ETIMEDOUT;
+    if (!ytlink(url, (char *)note + 4, sizeof note - 5)) /* the player asks YouTube for the address itself */
+        return PLAT_EINVAL;
+    stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */
+    stdio_put_string((char *)note + 4, (int)strlen((char *)note + 4), false, false);
+    stdio_put_string("\a", 1, false, false);
     if (put_note(note) != PLAT_OK)
         return PLAT_EIO;
     /* no list to come back to */

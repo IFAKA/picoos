@@ -356,9 +356,7 @@ class Sound:
 
 
 class Video:
-    """`yt LINK` on the Pico asks, in an invisible sequence, where the video itself is.
-    This Mac finds that address; the Pico downloads and plays it."""
-    ASK = re.compile(rb"\x1b\]7777;get;([^\x07]{1,300})\x07")
+    """The Pico plays a video by itself: this Mac, when it listens, only plays the sound."""
     SND = re.compile(rb"\x1b\]7777;(snd|alt);([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
     FIND = re.compile(rb"\x1b\]7777;find;(\d);([^\x07]{1,300})\x07")
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
@@ -417,32 +415,21 @@ class Video:
             self.back = False
             if self.LINK.fullmatch(link):
                 self.links = (self.links if kind == b"alt" else frozenset()) | {link}
-                self.launch("139/ba[ext=m4a][abr<80]/140/ba", link.decode(), audio=True)  # dubbed videos name them 139-0, 139-1: take the original
+                self.launch(link.decode())
         if self.WAIT in self.seen:
             self.seen = self.seen.split(self.WAIT)[-1]
             self.waiting = True
             write_all(port, b"\x1b[98~")
             self.go(port)
-        while found := self.ASK.search(self.seen):
-            self.seen = self.seen[found.end():]
-            self.stop()
-            if not self.LINK.fullmatch(found[1]):  # a file shown by `cat` must not run anything else
-                print("picoos: not a YouTube link", end="\r\n")
-                write_all(port, b"q\n")
-                continue
-            # itag 160 is 144p H.264, what the player decodes; 139 or 140 the sound, for this computer;
-            self.launch("160,139/140", found[1].decode())
         self.seen = self.seen[-400:]
 
-    def launch(self, formats, link, audio=False):
-        """yt-dlp asks YouTube about the link. -4: the Pico uses the same kind of address."""
-        self.audio = audio
+    def launch(self, link):
+        """yt-dlp asks YouTube about the link's sound. -4: the Pico uses the same kind of address."""
         self.out = tempfile.TemporaryFile()  # more than a pipe holds, and it is read only at the end
+        # dubbed videos name the sound 139-0, 139-1: take the original
         self.run = subprocess.Popen(
-            ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", formats, "-j", "--", link],
+            ["uvx", "yt-dlp[default]@latest", "--no-playlist", "-q", "--no-warnings", "-4", "-f", "139/ba[ext=m4a][abr<80]/140/ba", "-j", "--", link],
             stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.PIPE, start_new_session=True)
-
-    audio = False
 
     @staticmethod
     def search(words, page=0):
@@ -475,32 +462,20 @@ class Video:
             write_all(port, b"\x1b[97~")
 
     def check(self, port):
-        """Send the address to the Pico once yt-dlp has it."""
+        """Play the sound once yt-dlp has found it."""
         self.sound.tick()
         self.go(port)
         if not self.run or self.run.poll() is None:
             return
-        err = self.run.communicate()[1]
+        self.run.communicate()
         self.out.seek(0)
-        out = self.out.read()
-        links = [line for line in out.splitlines() if line.startswith(b"{")]  # one per format
-        if self.audio:  # the Pico has the video address already: this is only the sound
-            failed = self.run.returncode or not links
-            self.run = None
-            if failed:
-                print("\r\npicoos: no sound", end="\r\n")
-            else:
-                self.sound.load(links[0])
-            return
-        if self.run.returncode or not links:
-            why = err.decode(errors="replace").strip().splitlines()
-            print("\r\npicoos: no video: %s" % (why[-1] if why else "?"), end="\r\n")
-            write_all(port, b"q\n")
-        else:
-            if len(links) > 1:
-                self.sound.load(links[1])
-            write_all(port, json.loads(links[0])["url"].encode() + b"\n")
+        links = [line for line in self.out.read().splitlines() if line.startswith(b"{")]
+        failed = self.run.returncode or not links
         self.run = None
+        if failed:
+            print("\r\npicoos: no sound", end="\r\n")
+        else:
+            self.sound.load(links[0])
 
     def gone(self):
         """The board restarted. Once a video has started, that means it is over."""

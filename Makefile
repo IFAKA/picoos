@@ -49,16 +49,22 @@ build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/f
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
+build/ytlink-test: tests/ytlink.c src/ytlink.h Makefile
+	@mkdir -p build
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/ytlink.c
+
 build/hidkeys-test: tests/hidkeys.c src/hidkeys.c src/hidkeys.h src/keys.c src/plat.h Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/hidkeys.c src/hidkeys.c src/keys.c
 
 # the parts share nothing, so they run at the same time
-CHECKS = check-keys check-mac check-asan check-sim
-check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test
+CHECKS = check-keys check-link check-mac check-asan check-sim
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test
 	@$(MAKE) --no-print-directory -j4 $(CHECKS)
 check-keys:
 	build/hidkeys-test
+check-link:
+	build/ytlink-test
 check-mac:
 	python3 tests/check.py ./picoos-mac
 check-asan:

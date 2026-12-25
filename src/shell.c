@@ -637,7 +637,7 @@ static void video(int music) /* `yt` and `music`: the search box, the grid and t
     }
     term_puts(name); /* still here: it could not start */
     term_puts(err == PLAT_ENOENT ? ": no player on the board (picoos install)\n"
-              : err == PLAT_ETIMEDOUT ? ": no answer (run picoos on the computer)\n" : ": could not start\n");
+              : err == PLAT_EINVAL ? ": not a YouTube video link\n" : ": could not start\n");
 }
 
 /* Pinterest pictures: the search, the grid and the zoom are all in the player (its pins.h). \x03 marks the words. */
