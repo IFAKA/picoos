@@ -43,7 +43,11 @@ class OS:
             data = self.read(max(0, end - time.time()))
             if not data:
                 raise AssertionError("waiting for %r, got: %r" % (pattern.pattern, self.log[-1500:]))
-            self.log += data
+            for _ in range(64):  # all that is coming, then one look: each look reads the log again from `start`
+                self.log += data
+                data = self.read(0.002)
+                if not data:
+                    break
 
     def keys(self, text, expect):
         start = len(self.log)
