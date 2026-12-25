@@ -91,6 +91,7 @@ void web_get(const char *address, const char *path); /* path NULL: to the pipe *
 /* a text of another command (mail.c) in the same page, pager and pipe */
 void web_text_new(void);
 void web_text_kind(int is_html);        /* what the next bytes are; they are UTF-8 */
+void web_text_hang(void);               /* the second and later rows of a long line stand two columns in */
 int web_text_byte(unsigned char c);     /* 0: the page is full */
 char *web_text(size_t *len);
 void web_text_cut(size_t len);          /* forgets what is after it */

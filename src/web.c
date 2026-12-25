@@ -23,7 +23,7 @@ static struct web {
 
     char text[PAGE];
     size_t len, keep; /* keep: a mail's headers, not part of its page */
-    int full;
+    int full, hang; /* hang: see web_text_hang() */
     char urls[URLS];
     size_t url_used, link_at[LINKS];
     int links;
@@ -392,6 +392,11 @@ void web_text_kind(int is_html)
     wb.state = wb.skip = wb.space = wb.utf_more = 0;
 }
 
+void web_text_hang(void)
+{
+    wb.hang = 2;
+}
+
 int web_text_byte(unsigned char c)
 {
     if (!wb.plain)
@@ -470,10 +475,17 @@ static void failed(const char *cmd, const char *why)
 
 /* ---- the pager ---- */
 
+/* How far in the screen line starting at `at` stands: not at all where the text has a new line */
+static int indent(size_t at)
+{
+    return at && wb.text[at - 1] != '\n' ? wb.hang : 0;
+}
+
 /* Where the screen line starting at `at` ends; *next is where the following one starts. */
 size_t web_line_end(size_t at, int cols, size_t *next)
 {
     size_t i = at, space = 0;
+    cols -= indent(at);
     for (int col = 0; i < wb.len && wb.text[i] != '\n' && col < cols; col++) {
         if (wb.text[i] == ' ')
             space = i;
@@ -512,6 +524,7 @@ void web_draw(size_t top, int rows, int cols, const char *note)
     size_t at = top, next;
     for (int r = 0; r < rows - 1 && at < wb.len; r++, at = next) {
         size_t end = web_line_end(at, cols, &next);
+        term_put("  ", (size_t)indent(at));
         term_put(wb.text + at, end - at);
         term_puts("\r\n");
     }

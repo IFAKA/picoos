@@ -135,7 +135,7 @@ struct tg {
     size_t draft_len, top;       /* top: where the screen starts in the text */
     uint64_t random;             /* goes with the draft, so that it arrives once */
     int first, last, newest, dir, group, broadcast, full; /* first, last: the ids shown; newest: none are after */
-    int view, pushed, have, marked; /* view: which is open; pushed: Telegram has said something; have: bytes of the next packet read */
+    int view, pushed, stale, have, marked; /* view: which is open; pushed: Telegram has said something; stale: time to load the view again; have: bytes of the next packet read */
     uint32_t since;                 /* when the view was loaded */
     unsigned char work[512], out[PACKET], in[6 * PACKET], plain[12 * PACKET];
 };
@@ -1750,7 +1750,7 @@ static uint32_t fetch(void (*build)(int limit), int limit)
         }
         if (t.big && limit > 1)
             limit /= 2;
-        else if (again && t.why)
+        else if (again && t.why && strcmp(t.why, "stopped"))
             again = 0;
         else {
             if (t.big)
@@ -2010,6 +2010,25 @@ static void forwarded(const struct message *m, char *to, size_t size)
     t.p = back;
 }
 
+/* The text of a message, in parts that fit in t.out (free between two questions). Its own lines stand two columns in,
+ * like the rows of a long one (web_text_hang): so no text can look like the start of another message */
+static void say_message(const struct message *m)
+{
+    for (size_t at = 0, n; at < m->len; at += n) {
+        n = m->len - at < 1024 ? m->len - at : 1024;
+        while (n > 1 && at + n < m->len && (m->text[at + n] & 0xC0) == 0x80)
+            n--;
+        screen_text((char *)t.out, sizeof t.out, m->text + at, n, 1);
+        char *line = (char *)t.out, *end;
+        for (; (end = strchr(line, '\n')); line = end + 1) {
+            *end = '\0';
+            say_text(line);
+            say_text("\n  ");
+        }
+        say_text(line);
+    }
+}
+
 /* One message as a paragraph, under a line with the day when it is another day than the one before */
 static void paragraph(const struct message *m, char *day)
 {
@@ -2044,8 +2063,7 @@ static void paragraph(const struct message *m, char *day)
         say_text(label);
         if (label[0] && m->len)
             say_text(" ");
-        screen_text((char *)t.out, sizeof t.out, m->text, m->len, 1); /* t.out is free between two questions */
-        say_text((char *)t.out);
+        say_message(m);
     }
     say_text("\n");
 }
@@ -2059,6 +2077,7 @@ static void page_of(void)
         int first = 0, last = 0;
         web_text_new();
         web_text_kind(0);
+        web_text_hang();
         t.full = 0;
         for (int i = oldest; i >= newest; i--) {
             struct message m;
@@ -2247,7 +2266,18 @@ static int news(void)
             return 0;
     }
     uint32_t ago = plat_millis() - t.since;
-    return ago >= (t.pushed ? t.view == 2 ? 2000u : 5000u : t.view == 2 ? 30000u : 60000u);
+    return t.stale = ago >= (t.pushed ? t.view == 2 ? 2000u : 5000u : t.view == 2 ? 30000u : 60000u);
+}
+
+/* The next key. KEY_NONE: a key that means nothing here, or with t.stale none at all: the view is to be loaded again.
+ * What went wrong stays on the screen until a key is pressed */
+static int next_key(void)
+{
+    t.stale = 0;
+    int k = term_key_or(news);
+    if (!t.stale)
+        t.note[0] = '\0';
+    return k;
 }
 
 /* The chat with p, until Esc. 0: it could not be read; t.why or t.error says why */
@@ -2267,14 +2297,13 @@ static int open_chat(const struct peer *p)
     t.view = 2;
     for (;;) {
         show_chat();
-        t.note[0] = '\0';
-        int k = term_key_or(news), ok = 1, dir = -1, height = text_rows();
+        int k = next_key(), ok = 1, dir = -1, height = text_rows();
         size_t len, end = end_top(height, cols), next;
         web_text(&len);
         if (k == 27 || k == 3 || k == KEY_EOF)
             break;
-        if (k == KEY_NONE && plat_millis() - t.since >= 2000)
-            dir = LATEST; /* news() said so; an unknown key is KEY_NONE too, but not this late after a load */
+        if (t.stale)
+            dir = LATEST;
         else if (k == KEY_UP) {
             if (t.top)
                 t.top = web_line_before(t.top, cols);
@@ -2346,6 +2375,17 @@ static void open_number(int n)
     term_puts("\x1b[?1049l");
 }
 
+/* The list again, with the bar on the same chat, wherever that stands now */
+static int reload(void)
+{
+    struct peer p = t.peers[t.sel];
+    int ok = load_list();
+    for (int i = t.rows; i--;)
+        if (same(&t.peers[i], &p))
+            t.sel = i;
+    return ok;
+}
+
 /* `tg` and `tg WORDS`, until q */
 static void chats(void)
 {
@@ -2355,14 +2395,8 @@ static void chats(void)
     term_puts("\x1b[?1049h");
     for (int number = 0;;) {
         show_list();
-        t.note[0] = '\0';
         t.view = 1;
-        int k = term_key_or(news), ok = 1;
-        if (k == KEY_NONE && plat_millis() - t.since >= 5000) {
-            int was = t.sel;
-            ok = load_list();
-            t.sel = was < t.rows ? was : 0;
-        }
+        int k = next_key(), ok = !t.stale || reload();
         if (k == 'q' || k == 3 || k == KEY_EOF || (k == 27 && !t.found))
             break;
         if (k >= '0' && k <= '9') {
@@ -2379,10 +2413,8 @@ static void chats(void)
         else if ((k == 'k' || k == KEY_UP) && t.sel)
             t.sel--;
         else if ((k == KEY_ENTER || k == 'l' || k == KEY_RIGHT) && t.rows) {
-            int was = t.sel;
             struct peer p = t.peers[t.sel];
-            ok = open_chat(&p) && load_list(); /* the order has changed, maybe */
-            t.sel = was < t.rows ? was : 0;
+            ok = open_chat(&p) && reload(); /* the order has changed, maybe */
         }
         else if (k == 'n' && t.more && t.page + 1 < PAGES) {
             t.pages[t.page + 1] = t.next;
@@ -2411,7 +2443,7 @@ static void chats(void)
             if (!(ok = load_list()))
                 t.found = 1;
         } else if (k == 'r')
-            ok = load_list();
+            ok = reload();
         if (!ok && t.error[0] && t.code == 401)
             break; /* ended from another device */
         if (!ok)

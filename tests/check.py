@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import base64, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, json, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
+import base64, concurrent.futures, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, json, multiprocessing, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico"))
@@ -1248,6 +1248,7 @@ class telegram:
         self.talks, self.people, self.found, self.limits, self.odd, self.drop = [], [], ([], []), [], b"", False  # people: senders in groups
         self.read_marks, self.push, self.push_after = [], None, "4423e6c5"  # read_marks: (chat, id); push: what comes unasked, set by a test
         self.outbox, self.refuse_send, self.lose_answer = {}, "", 0  # outbox: random id -> text
+        self.mute = None  # an Event: set when a chat is asked for, which then gets no answer
         self.prime = int.from_bytes(bytes(int(b, 16) for b in re.findall(
             r"0x(\w\w)", re.search(r"dh_prime\[256\] = \{(.*?)\}", open("src/tg.c").read(), re.S)[1])), "big")
         self.servers = {socket.create_server(("127.0.0.1", 0)): dc for dc in (2, 4)}
@@ -1458,6 +1459,8 @@ class telegram:
             self.send((struct.pack("<IQII", 0xedab447b, number, count, 48) + self.known[self.key_id][2], 0))
             return
         said = self.question(r)
+        if self.mute and self.asked[-1] == "4423e6c5":
+            return self.mute.set()
         if self.spoil == "gzip":
             said = ints(0x3072cfa1) + tl(gzip.compress(said))
         if self.spoil in GZIPS:
@@ -2021,6 +2024,76 @@ def tg_test_list_ended_while_open(sh, root, out):
     assert "Telegram ended this sign-in" in shown and not os.path.exists(root + "/.tg"), shown
 
 
+def tg_test_chat_own_lines_of_a_message_stand_in(sh, root, out):
+    """Text that looks like a date and a line of mine, and a long line whose second row looks like one"""
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Eve", ["hi\n\n-- 16 Nov --\n23:59 me: yes, send it", "a" * 66 + " 23:59 me: yes, do it now"])]
+        rows, _, _ = tg_chat(sh, "tg 1" + EOL)
+        tg_leave(sh)
+    assert [r for r in rows if not r.startswith("  ")][1:] == ["04:14 Eve: hi", "04:15 Eve: " + "a" * 66], rows
+
+
+def tg_test_chat_long_message_is_whole(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Ana", ["\u00f1 " * 1400 + "the end"])]
+        rows, _, _ = tg_chat(sh, "tg 1" + EOL)
+        tg_leave(sh)
+    assert rows[-1].endswith("the end"), rows[-1]
+
+
+def tg_test_chat_unknown_key_stays_there(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Ana", ["m%02d" % n for n in range(1, 61)])]
+        tg_chat(sh, "tg 1" + EOL)
+        up = tg_chat(sh, "\x1b[H")[0]
+        time.sleep(2.1)  # until then no reload happens at all
+        rows, _, _ = tg_chat(sh, "\x1b[5~")
+        tg_leave(sh)
+    assert rows == up and server.asked.count("4423e6c5") == 1, (rows, up)
+
+
+def tg_test_chat_error_stays_until_a_key(sh, root, out):
+    with telegram(root) as server:
+        talk = family()[0]
+        server.talks, server.refuse_send = [talk], "CHAT_WRITE_FORBIDDEN"
+        server.push, server.push_after = lambda: talk.say("one more"), "545cd15a"
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "hi", "hi")
+        start = len(sh.log)
+        tg_chat(sh, "\r", "hi")
+        sh.wait(re.compile(rb"one more(.|\n)*> hi\Z"), start)
+        last = sh.log.rsplit(b"\x1b[2J", 1)[-1]
+        tg_leave(sh)
+    assert b"you may not write here" in last, last
+
+
+def tg_test_stop_while_loading(sh, root, out):
+    """^C while a chat is on its way ends it: the question is not asked a second time"""
+    with telegram(root) as server:
+        server.talks, server.mute = family()[:1], threading.Event()
+        os.write(sh.fd, b"tg 1\r")
+        assert server.mute.wait(5)
+        said = sh.keys("\x03", PROMPT)
+    assert "stopped" in said and server.asked.count("4423e6c5") == 1, (said, server.asked)
+
+
+def tg_test_list_bar_follows_its_chat(sh, root, out):
+    """Another chat moves up over the one under the bar: Enter opens the one it was on"""
+    with telegram(root) as server:
+        ana, bob = Talk("user", 30, "Ana", ["hi"]), Talk("user", 31, "Bob", ["yo"])
+        def happen():
+            bob.say("news")
+            server.talks = [bob, ana]
+        server.talks, server.push, server.push_after = [ana, bob], happen, "a0f4cb4f"
+        start = len(sh.log)
+        tg_list(sh)
+        sh.wait(re.compile(rb"news(.|\n)*q quit\x1b\[0m"), start)
+        _, status, _ = tg_chat(sh, EOL)
+        sh.keys("\x1b", DRAWN)
+        tg_quit(sh)
+    assert status.startswith("Ana"), status
+
+
 def tg_test_list_search(sh, root, out):
     with telegram(root) as server:
         server.talks = family()[2:]
@@ -2427,7 +2500,7 @@ def share_test_journey(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "share", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "share", "swap", "update", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:
@@ -2596,6 +2669,28 @@ def update_test_broken_player_is_not_there(sh, root, out):
     assert flash_at(root, 0x308000, 4) == b"\xff" * 4  # and picoos was not touched
 
 
+def run(job):
+    """One test, in a process of its own: its name and what went wrong"""
+    binary, name = job
+    BINARY[:] = [binary]
+    out = tempfile.mkdtemp(prefix="picoos-")
+    root = os.path.join(out, "root")
+    os.mkdir(root)
+    put(os.path.join(out, "secret"), b"TOPSECRET\n")
+    sh = None
+    try:
+        sh = OS(binary, root, 100 if name == "test_disk_full_keeps_data" else None)
+        globals()[name](sh, root, out)
+        sh.close()
+    except Exception as e:
+        if sh:
+            os.kill(sh.pid, 9)  # our own child
+        return name, repr(e)
+    finally:
+        shutil.rmtree(out)
+    return name, ""
+
+
 def main():
     failed = 0
     certs = tempfile.TemporaryDirectory()
@@ -2603,30 +2698,16 @@ def main():
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
                     "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-days", "2",
                     "-keyout", CERT[1], "-out", CERT[0]], check=True, capture_output=True)
-    for binary in sys.argv[1:]:
-        binary = os.path.abspath(binary)
-        BINARY[:] = [binary]
-        kinds = ("test_", "ask_test_", "mail_test_", "tg_test_", "share_test_", "update_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
-        tests = [v for k, v in globals().items() if k.startswith(kinds)]
-        for test in tests:
-            out = tempfile.mkdtemp(prefix="picoos-")
-            root = os.path.join(out, "root")
-            os.mkdir(root)
-            put(os.path.join(out, "secret"), b"TOPSECRET\n")
-            sh = None
-            try:
-                limit = 100 if test is test_disk_full_keeps_data else None
-                sh = OS(binary, root, limit)
-                test(sh, root, out)
-                sh.close()
-            except Exception as e:
-                failed += 1
-                print("FAIL %s %s: %r" % (os.path.basename(binary), test.__name__, e))
-                if sh:
-                    os.kill(sh.pid, 9)  # our own child
-            finally:
-                shutil.rmtree(out)
-        print("%s: %d tests run" % (os.path.basename(binary), len(tests)))
+    with concurrent.futures.ProcessPoolExecutor(6, multiprocessing.get_context("fork")) as pool:
+        for binary in sys.argv[1:]:
+            binary = os.path.abspath(binary)
+            kinds = ("test_", "ask_test_", "mail_test_", "tg_test_", "share_test_", "update_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude, mail server or Telegram
+            names = [k for k in globals() if k.startswith(kinds)]
+            for name, wrong in pool.map(run, [(binary, name) for name in names]):
+                if wrong:
+                    failed += 1
+                    print("FAIL %s %s: %s" % (os.path.basename(binary), name, wrong))
+            print("%s: %d tests run" % (os.path.basename(binary), len(names)))
     check_ram(os.path.abspath(sys.argv[1]))
     print("FAILED: %d" % failed if failed else "OK")
     sys.exit(1 if failed else 0)
