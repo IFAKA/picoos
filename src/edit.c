@@ -256,8 +256,15 @@ void edit_run(const char *path, const char *shown_name)
             if (ed.cur < ed.len) erase(ed.cur);
         } else if (k == KEY_ENTER) {
             insert('\n');
-        } else if (k == '\t' || (k >= 32 && k < 256)) {
-            insert((char)k);
+        } else if (k == '\t') {
+            insert('\t');
+        } else {
+            char typed[3];
+            size_t n = term_typed(k, typed);
+            if (ed.len + n > EDIT_MAX) /* all of the letter or none */
+                insert(typed[0]), n = 0; /* says that the file is full */
+            for (size_t i = 0; i < n; i++)
+                insert(typed[i]);
         }
         if (!vertical)
             ed.want = column_of(ed.cur);

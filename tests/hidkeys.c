@@ -49,6 +49,12 @@ int main(void)
         snprintf(what, sizeof what, "mods %d usage %d", k[i].mods, k[i].usage);
         is(what, press(k[i].mods, k[i].usage), k[i].want);
     }
+    /* Alt and a key is a Spanish letter to picoos */
+    is("alt n", press(4, 17), KEY_LETTER + 0xF1);
+    is("alt shift n", press(6, 17), KEY_LETTER + 0xD1);
+    is("alt /", press(4, 56), KEY_LETTER + 0xBF);
+    is("alt 1", press(4, 30), KEY_LETTER + 0xA1);
+    is("alt b stays a word move", press(4, 5), KEY_WORD_LEFT);
     press(0, 57);
     is("caps a", press(0, 4), 'A');
     is("caps shift a", press(2, 4), 'a');

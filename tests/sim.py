@@ -330,6 +330,16 @@ def test_typed_letters(flash):
     assert got == ["ao\n", "ñz\n", "y\n"], got
 
 
+def test_alt_letters(flash):
+    """Alt and a key types a Spanish letter, at the prompt, in a question and in the editor."""
+    run(flash, "echo \x1bn\x1bN\x1ba\x1be\x1bi\x1bo\x1bu\x1by\x1b/\x1b1\x1bq. > a\redit b\r\x1bnx\x1b/" + CTRL_S + CTRL_Q)
+    got = [cat(flash, f).encode("latin1").decode().rstrip() for f in "ab"]
+    assert got == ["ñÑáéíóúü¿¡.", "ñx¿"], got
+    run(flash, "edit p\rinput v\rprint v" + CTRL_S + CTRL_Q)
+    out = run(flash, "run p\r\x1bnu\x7f\x7fo\x1bn\r")[1].encode("latin1").decode("utf-8", "replace")
+    assert "\noñ" in out, out[-200:]  # one Backspace takes the whole letter
+
+
 def test_editor_letters(flash):
     left = "\x1b[D"
     run(flash, "edit f\rañob\ncé" + left + "\x1b[3~x\x1b[A\x7f" + CTRL_S + CTRL_Q)

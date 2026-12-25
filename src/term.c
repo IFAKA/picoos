@@ -142,6 +142,14 @@ size_t term_bytes(const char *s, size_t n, size_t columns)
     return at;
 }
 
+size_t term_typed(int key, char *to)
+{
+    if (key >= KEY_LETTER)
+        return (size_t)glyph_utf8((unsigned)(key - KEY_LETTER), to);
+    to[0] = (char)key;
+    return key >= 32 && key < 256 && key != 127;
+}
+
 const char *term_cell(const char *s, size_t len)
 {
     static char one[5];
@@ -206,6 +214,8 @@ int term_line(const char *prompt, char *to, size_t size, int secret)
     term_puts(prompt);
     for (;;) {
         int k = term_key();
+        char typed[3];
+        size_t bytes;
         if (k == KEY_ENTER)
             break;
         if (k == KEY_EOF || k == 3 || k == 27) {
@@ -217,14 +227,15 @@ int term_line(const char *prompt, char *to, size_t size, int secret)
             n = term_back(to, n);
             if (!secret)
                 term_puts("\b \b");
-        } else if (k >= 32 && k < 256 && k != 127) {
-            if (n + 1 >= size) {
+        } else if ((bytes = term_typed(k, typed))) {
+            if (n + bytes >= size) {
                 too_long = secret; /* it cannot be seen, so it must be said */
                 continue;
             }
-            to[n++] = (char)k;
+            memcpy(to + n, typed, bytes);
+            n += bytes;
             if (!secret)
-                term_putc((char)k);
+                term_put(typed, bytes);
         }
     }
     term_putc('\n');

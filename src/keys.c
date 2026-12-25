@@ -1,6 +1,12 @@
 /* Terminal bytes -> keys, shared by every platform. */
 #include "keys.h"
 #include "plat.h"
+#include <string.h>
+
+/* Alt and a key, for what a US keyboard does not have: ñ Ñ á é í ó ú ü ¿ ¡ */
+static const char alt_keys[] = "nNaeiouy/1";
+static const unsigned char alt_letters[] = { 0xF1, 0xD1, 0xE1, 0xE9, 0xED, 0xF3, 0xFA, 0xFC, 0xBF, 0xA1 };
+_Static_assert(sizeof alt_letters == sizeof alt_keys - 1, "a letter for each key");
 
 int keys_read(int (*byte)(int timeout_ms))
 {
@@ -23,6 +29,9 @@ int keys_read(int (*byte)(int timeout_ms))
         return KEY_WORD_LEFT;
     if (intro == 'f')
         return KEY_WORD_RIGHT;
+    const char *alt = intro ? strchr(alt_keys, intro) : NULL;
+    if (alt)
+        return KEY_LETTER + alt_letters[alt - alt_keys];
     if (intro != '[' && intro != 'O')
         return KEY_NONE;
     int param = 0, final, more = 0;

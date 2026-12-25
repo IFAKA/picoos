@@ -23,7 +23,8 @@ no alternate screen, `?1049` still works for programs that send it). `console.c`
 back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` runs the console alone (tests `test_term_*` in `tests/sim.py`, with a fuzz one).
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
-other lines become the plain ones, the rest `term_ascii()`). One character = one column in the prompt, editor, pager and `mail`
+other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt and editor (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
+One character = one column in the prompt, editor, pager and `mail`
 (`term_next`, `term_back`, `term_columns` in `term.c`).
 
 Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; alone, `yt` / `music` restart at once and the player asks while Wi-Fi joins; Esc while loading gives the words back; (q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it

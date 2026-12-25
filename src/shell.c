@@ -148,14 +148,17 @@ static int read_line(void)
             len = cur = strlen(src);
             memcpy(sh.line, src, len + 1);
             overflow = 0;
-        } else if (k == '\t' || (k >= 32 && k < 256)) {
-            if (len + 1 >= OS_LINE_MAX) {
+        } else {
+            char typed[3];
+            size_t n = term_typed(k == '\t' ? ' ' : k, typed);
+            if (len + n >= OS_LINE_MAX) {
                 overflow = 1;
                 continue;
             }
-            memmove(sh.line + cur + 1, sh.line + cur, len - cur + 1);
-            sh.line[cur++] = k == '\t' ? ' ' : (char)k;
-            len++;
+            memmove(sh.line + cur + n, sh.line + cur, len - cur + 1);
+            memcpy(sh.line + cur, typed, n);
+            cur += n;
+            len += n;
         }
     }
     show_line(sh.line, len, len);
@@ -340,6 +343,7 @@ const char shell_help[] =
     "find WORDS           search your files\n"
     "run FILE             run a program (^C stops)\n"
     "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
+    "Alt+n a e i o u y / 1  types ñ á é í ó ú ü ¿ ¡\n"
     "exit                 leave\n";
 
 static void cmd_help(void)
