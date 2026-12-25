@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import base64, concurrent.futures, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, json, multiprocessing, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time
+import base64, concurrent.futures, ctypes, email, email.policy, email.utils, fcntl, gzip, hashlib, http.server, io, json, multiprocessing, os, pty, re, resource, select, shutil, socket, ssl, struct, subprocess, sys, tempfile, termios, threading, time, zipfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pico"))
@@ -2336,6 +2336,74 @@ def share_test_one_file(sh, root, out):
         assert p.ask("GET", "/two.txt")[0] == 404
         assert p.ask("PUT", "/three.txt", b"3")[0] == 403
     assert files(root) == ["one.txt", "two.txt"]
+
+
+def zipped(p):
+    """What the zip holds; its checksums and lengths must be right."""
+    status, headers, body = p.ask("GET", "/.zip")
+    assert status == 200 and headers["content-length"] == str(len(body)), (status, headers, len(body))
+    z = zipfile.ZipFile(io.BytesIO(body))
+    assert z.testzip() is None
+    return {name: z.read(name) for name in z.namelist()}
+
+
+def share_test_zip_has_every_file(sh, root, out):
+    os.makedirs(root + "/trips/june")
+    put(root + "/trips/june/ñandú 1.txt", b"gate 4")
+    put(root + "/photo.jpg", BLOB)
+    put(root + "/empty", b"")
+    with sharing(sh, root) as p:
+        start = len(sh.log)
+        got = zipped(p)
+        sh.wait(re.compile(rb"sent picoos.zip \d+ bytes: done"), start)
+    assert got == {"trips/": b"", "trips/june/": b"", "trips/june/ñandú 1.txt": b"gate 4", "photo.jpg": BLOB,
+                   "empty": b""}, got.keys()
+
+
+def share_test_zip_has_no_dot_names(sh, root, out):
+    os.makedirs(root + "/.keys")
+    put(root + "/.keys/a", b"KEY")
+    put(root + "/.ask_key", b"KEY")
+    put(root + "/a", b"1")
+    with sharing(sh, root) as p:
+        assert zipped(p) == {"a": b"1"}
+
+
+def share_test_zip_of_a_directory(sh, root, out):
+    os.mkdir(root + "/trips")
+    put(root + "/trips/t.txt", b"gate 4")
+    put(root + "/beside", b"x")
+    with sharing(sh, root, "share trips") as p:
+        assert zipped(p) == {"t.txt": b"gate 4"}
+
+
+def share_test_zip_of_nothing(sh, root, out):
+    with sharing(sh, root) as p:
+        assert zipped(p) == {}
+
+
+def share_test_no_zip_of_one_file(sh, root, out):
+    put(root + "/one.txt", b"1")
+    put(root + "/two.txt", b"2")
+    with sharing(sh, root, "share one.txt") as p:
+        assert b".zip" not in p.ask("GET", "/")[2]
+        assert p.ask("GET", "/.zip")[0] == 404
+
+
+def share_test_zip_needs_the_code(sh, root, out):
+    put(root + "/ticket.pdf", b"SEAT 12")
+    with sharing(sh, root, enter=False) as p:
+        status, _, body = p.ask("GET", "/.zip")
+    assert status == 403 and b"ticket" not in body and b"SEAT" not in body
+
+
+def share_test_zip_too_many_files(sh, root, out):
+    for i in range(500):
+        put(root + "/%060d" % i, b"")
+    with sharing(sh, root) as p:
+        status, _, body = p.ask("GET", "/.zip")
+        assert status == 500 and b"too many files" in body
+        assert p.ask("GET", "/")[0] == 200
 
 
 def share_test_upload_every_byte(sh, root, out):

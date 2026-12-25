@@ -8,6 +8,7 @@
 
 #include "http.h"
 #include "os.h"
+#include "swap.h"
 
 enum { HEAD = 2048, CHUNK = 1460, HEAD_MS = 3000, STALL_MS = 10000, IDLE_MS = 10 * 60 * 1000, TRIES = 5 };
 #define UPLOAD_MAX 1048320L /* all the Pico's files together */
@@ -21,7 +22,7 @@ static const char login_page[] =
     "<form method=post action=/><p>Code on the Pico's screen<input name=c inputmode=numeric maxlength=6 required "
     "pattern=[0-9]{6} autofocus><button>Open</button></form>";
 static const char send_page[] =
-    "<p>Send files<input type=file multiple onchange=up(this.files)><textarea id=t rows=3 placeholder=\"Text for the "
+    "<a href=/.zip>All files as one zip</a><p>Send files<input type=file multiple onchange=up(this.files)><textarea id=t rows=3 placeholder=\"Text for the "
     "Pico\"></textarea><button onclick=say()>Send text</button><p id=m></p><script>"
     "async function put(u,b){try{let r=await fetch(u,{method:'PUT',body:b});return r.ok?'':await r.text()}"
     "catch(e){return u+': failed '}}"
@@ -37,7 +38,7 @@ struct request {
 };
 
 struct share {
-    char head[HEAD], io[CHUNK];
+    char head[HEAD], io[CHUNK], in[CHUNK]; /* io: what goes out next; in: read from a file */
     const char *extra; /* body bytes that came with the head */
     size_t extra_len, len;
     long todo;         /* body bytes not read yet */
@@ -45,8 +46,9 @@ struct share {
     char path[OS_PATH_MAX];
     char authority[32], code[7], cookie[33];
     fs_writer file;
-    int wrong, stop, lost;
+    int wrong, stop, lost, full;
     unsigned idle_ms, last;
+    size_t listed; /* the bytes behind this struct that list the files of a zip */
 };
 
 static struct share *s; /* in the lent RAM */
@@ -352,6 +354,25 @@ static int place(const char *rel)
     return len < OS_PATH_MAX;
 }
 
+/* The size bytes of the file at s->path go out, or with crc only into that checksum. 0: all of them. */
+static long pour(long size, uint32_t *crc)
+{
+    int h = plat_open(s->path, PLAT_READ);
+    long got;
+    while (h >= 0 && size > 0 && !s->lost && !stop_asked() && (got = plat_read(h, s->in, CHUNK)) > 0) {
+        if (got > size)
+            got = size;
+        if (crc)
+            *crc = swap_crc32(*crc, (const uint8_t *)s->in, (size_t)got);
+        else
+            put(s->in, (size_t)got);
+        size -= got;
+    }
+    if (h >= 0)
+        plat_close(h);
+    return h < 0 ? -1 : size;
+}
+
 static void download(const char *rel)
 {
     plat_info info;
@@ -370,8 +391,7 @@ static void download(const char *rel)
             say(send_page);
         return;
     }
-    int h = ok && !slash && info.type == PLAT_FILE ? plat_open(s->path, PLAT_READ) : -1;
-    if (h < 0) {
+    if (!ok || slash || info.type != PLAT_FILE) {
         reply("404 Not Found", "not found");
         return;
     }
@@ -383,15 +403,122 @@ static void download(const char *rel)
     say("Content-Disposition: attachment; filename*=UTF-8''");
     say_url(name, 0);
     say("\r\n\r\n");
+    long left = pour(info.size, NULL);
     flush();
-    long left = info.size, got;
-    while (left > 0 && !s->lost && !stop_asked() && (got = plat_read(h, s->io, CHUNK)) > 0) {
-        s->len = (size_t)(got < left ? got : left);
-        left -= (long)s->len;
-        flush();
-    }
-    plat_close(h);
     line("sent ", name, info.size, left || s->lost ? "cut off" : NULL);
+}
+
+/* ---- all files as one zip, a copy to keep on the phone: not packed, and without the names with a dot ---- */
+
+struct kept {
+    uint32_t size, crc;
+    char name[]; /* "/docs/a.txt"; a directory ends in a slash */
+};
+
+static struct kept *kept(size_t at) { return (struct kept *)((char *)(s + 1) + at); }
+
+static size_t after(size_t at) { return (at + sizeof(struct kept) + strlen(kept(at)->name) + 4) & ~(size_t)3; }
+
+static void keep(const char *name, const plat_info *info, void *in) /* in: its directory, "/" or "/docs/" */
+{
+    struct kept *k = kept(s->listed);
+    if (name[0] == '.' || (info->type != PLAT_FILE && info->type != PLAT_DIR))
+        return;
+    s->full |= sizeof *s + s->listed + sizeof *k + OS_PATH_MAX + 4 > LENT_MAIL;
+    if (s->full)
+        return;
+    snprintf(k->name, OS_PATH_MAX + 1, "%s%s%s", (const char *)in, name, info->type == PLAT_DIR ? "/" : "");
+    k->size = info->type == PLAT_DIR ? 0 : (uint32_t)info->size;
+    k->crc = 0;
+    s->listed = after(s->listed);
+}
+
+static void look(char *dir) /* what is in it goes on the list; keep() may find that it is full */
+{
+    if (!place(dir) || plat_list(s->path, keep, dir) != PLAT_OK)
+        s->full = 1;
+}
+
+static void le(uint32_t v, int n) /* the lowest byte first */
+{
+    for (; n--; v >>= 8) {
+        char c = (char)v;
+        put(&c, 1);
+    }
+}
+
+static void about(const struct kept *k) /* the same 26 bytes stand before the file and in the list at the end */
+{
+    le(20 | 0x0800u << 16, 4); /* names in UTF-8 */
+    le(0, 4);                  /* not packed */
+    le(0x21, 2);               /* files have no date here: 1980-01-01, the first there is */
+    le(k->crc, 4);
+    le(k->size, 4);
+    le(k->size, 4);
+    le((uint32_t)strlen(k->name) - 1, 4);
+}
+
+static void zip(void)
+{
+    char length[48];
+    uint32_t total = 22, count = 0, where = 0, list;
+    long left = 0;
+    s->listed = 0;
+    s->full = 0;
+    look("/");
+    for (size_t at = 0; at < s->listed; at = after(at), count++) {
+        char *name = kept(at)->name;
+        size_t n = strlen(name);
+        if (name[n - 1] == '/')
+            look(name);
+        total += 30 + 46 + 2 * (uint32_t)(n - 1) + kept(at)->size;
+    }
+    if (s->full) {
+        reply("500 Failed", "too many files for one zip");
+        return;
+    }
+    begin("200 OK", "application/zip");
+    snprintf(length, sizeof length, "Content-Length: %lu\r\n", (unsigned long)total);
+    say(length);
+    say("Content-Disposition: attachment; filename=picoos.zip\r\n\r\n");
+    for (size_t at = 0; at < s->listed && !left; at = after(at)) {
+        struct kept *k = kept(at);
+        size_t n = strlen(k->name);
+        int file = k->name[n - 1] != '/' && place(k->name);
+        if (file)
+            left = pour((long)k->size, &k->crc); /* its checksum goes first */
+        le(0x04034b50, 4);
+        about(k);
+        put(k->name + 1, n - 1);
+        if (file && !left)
+            left = pour((long)k->size, NULL);
+        where += 30 + (uint32_t)(n - 1) + k->size;
+    }
+    list = where;
+    where = 0;
+    for (size_t at = 0; at < s->listed && !left; at = after(at)) {
+        const struct kept *k = kept(at);
+        size_t n = strlen(k->name);
+        le(0x02014b50, 4);
+        le(20, 2);
+        about(k);
+        le(0, 4);
+        le(0, 2);
+        le(k->name[n - 1] == '/' ? 0x10 : 0, 4);
+        le(where, 4);
+        put(k->name + 1, n - 1);
+        where += 30 + (uint32_t)(n - 1) + k->size;
+    }
+    if (!left) {
+        le(0x06054b50, 4);
+        le(0, 4);
+        le(count | count << 16, 4);
+        le(total - 22 - list, 4);
+        le(list, 4);
+        le(0, 2);
+    }
+    flush();
+    line("sent ", "picoos.zip", (long)total, left || s->lost ? "cut off" : NULL);
 }
 
 /* s->path = dir/name, or dir/name-2.ext and so on when that is taken; long names are cut before the extension. */
@@ -498,6 +625,8 @@ static void serve(void)
         say(login_page);
     } else if (!get && strcmp(r.method, "PUT")) {
         reply("405 Method Not Allowed", "no");
+    } else if (get && !strcmp(r.target, "/.zip") && !s->only[0]) {
+        zip();
     } else if (!clean(r.target)) {
         reply("404 Not Found", "not found (names with a dot are private)");
     } else if (get) {
