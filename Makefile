@@ -57,10 +57,17 @@ build/hidkeys-test: tests/hidkeys.c src/hidkeys.c src/hidkeys.h src/keys.c src/p
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/hidkeys.c src/hidkeys.c src/keys.c
 
+# a new picoos swapped in, with the power cut at every flash operation
+build/swap-test: tests/swap.c src/swap.c src/swap.h Makefile
+	@mkdir -p build
+	$(CC) $(filter-out -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -O2 -Isrc -o $@ tests/swap.c src/swap.c
+
 # the parts share nothing, so they run at the same time
-CHECKS = check-keys check-link check-mac check-asan check-sim
-check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test
+CHECKS = check-swap check-keys check-link check-mac check-asan check-sim
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test
 	@$(MAKE) --no-print-directory -j4 $(CHECKS)
+check-swap:
+	build/swap-test
 check-keys:
 	build/hidkeys-test
 check-link:
