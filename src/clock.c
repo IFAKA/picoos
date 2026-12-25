@@ -321,7 +321,7 @@ static void stopwatch(void)
         if (!plat_key_ready(100))
             continue;
         int k = plat_read_key();
-        if (k == 'q' || k == 3 || k == KEY_EOF)
+        if (k == 'q' || k == 3 || k == 27 || k == KEY_EOF)
             break;
         alerts_dismiss();
         if (k == ' ') {

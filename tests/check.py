@@ -343,6 +343,21 @@ def test_web(sh, root, out):
         sh.keys("q", PROMPT)
 
 
+def test_web_keys(sh, root, out):
+    """The keys of every app: hjkl, n p, g G, Esc."""
+    page = b"<pre>" + b"".join(b"line%03d\n" % i for i in range(200)) + b"</pre>"
+    with serve({"/": page}) as web:
+        def top(keys):
+            shown = sh.keys(keys, re.compile(rb"q quit"))
+            return int(re.findall(r"line(\d+)", shown.split("\x1b[2J")[-1])[0])
+        assert top("web %s/%s" % (web.url, EOL)) == 0
+        assert top("j") == 1 and top("k") == 0
+        page = top("n")
+        assert page > 5 and top("p") == 0 and top("l") == page and top("h") == 0
+        assert top("G") > 150 and top("g") == 0
+        sh.keys("\x1b", PROMPT)
+
+
 def test_web_in_a_pipe(sh, root, out):
     with serve({"/": b'<h1>Title</h1><p>one <a href="two">next</a></p>'}) as web:
         assert sh.cmd("web %s/ | grep next" % web.url).split("\n")[0].startswith("one next")

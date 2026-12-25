@@ -34,6 +34,9 @@ Plain words: a line of 2+ words that is not a command (`am i online`, or `do WOR
 
 Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each file, directory (under the current one), URL, IP and `name@host` on screen; small letter types it, Shift opens/pings/cds (`name@host` is only typed).
 
+Keys, the same in every full-screen app (picoos, browser, player; the editor only types): `hjkl` or arrows move, `n`/`p` next/previous, `b` back, `/` search,
+`f`/`d` zoom a picture or map, `q` quit, Esc cancels or leaves. In a page: `space` a page, `g` top (`gg` in the browser), `G` end, `o` address.
+
 Pipes (`pipe.c`): the output of any command that does not need the whole screen goes to `> FILE`, `>> FILE` or `| grep [-v] WORD`, `head [N]`, `wc`,
 `more`, `ask WORDS`; the filters also take a FILE (`grep WORD FILE`). A command that fails keeps the old file. One pipe at a time, no buffer of its own:
 text is passed on as it is printed (`term_pipe`). `web` in a pipe prints the page and its links as plain text.

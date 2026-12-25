@@ -512,7 +512,7 @@ static void draw(size_t top, int rows, int cols, const char *note)
     char seq[16];
     snprintf(seq, sizeof seq, "\x1b[%d;1H", rows);
     term_puts(seq);
-    snprintf(status, sizeof status, "%s", note[0] ? note : "number+Enter link  b back  g go  / search  s save  q quit");
+    snprintf(status, sizeof status, "%s", note[0] ? note : "N Enter link  b back  o go  / search  s save  q quit");
     if ((int)strlen(status) >= cols)
         status[cols - 1] = '\0';
     term_puts("\x1b[7m");
@@ -612,7 +612,7 @@ static void browse(int loaded)
         note[0] = '\0';
         int k = term_key();
         size_t next;
-        if (k == 'q' || k == 3 || k == KEY_EOF) {
+        if (k == 'q' || k == 3 || k == KEY_EOF || (k == 27 && !wb.backs)) {
             break;
         } else if (k >= '0' && k <= '9') {
             number = number * 10 + k - '0';
@@ -631,30 +631,33 @@ static void browse(int loaded)
                     snprintf(note, sizeof wb.note, "cannot open that kind of link");
                 }
             }
-        } else if (k == KEY_DOWN || k == KEY_ENTER) {
+        } else if (k == KEY_DOWN || k == 'j' || k == KEY_ENTER) {
             line_end(top, cols, &next);
             if (next < wb.len)
                 top = next;
-        } else if (k == KEY_UP) {
+        } else if (k == KEY_UP || k == 'k') {
             top = line_before(top, cols);
-        } else if (k == ' ' || k == KEY_RIGHT) {
+        } else if (k == ' ' || k == 'n' || k == 'l' || k == KEY_RIGHT) {
             size_t at = top;
             for (int r = 0; r < rows - 2 && at < wb.len; r++, at = next)
                 line_end(at, cols, &next);
             if (at < wb.len)
                 top = at;
-        } else if (k == KEY_LEFT) {
+        } else if (k == 'g' || k == KEY_HOME) {
+            top = 0;
+        } else if (k == 'p' || k == 'h' || k == KEY_LEFT || k == 'G' || k == KEY_END) {
+            top = k == 'G' || k == KEY_END ? wb.len : top;
             for (int r = 0; r < rows - 2; r++)
                 top = line_before(top, cols);
-        } else if (k == 'b' && wb.backs) {
+        } else if ((k == 'b' || k == 27 || k == KEY_BACKSPACE) && wb.backs) {
             if (!wb.back[wb.backs - 1][0])
                 break; /* back to the mail, which is gone from the page */
             memmove(wb.http.url, wb.back[--wb.backs], URL); /* same struct: snprintf may not */
             load = 1;
-        } else if (k == 'g' || k == '/') {
-            if (ask(rows, k == 'g' ? "go to: " : "search: ", input, sizeof wb.input)) {
+        } else if (k == 'o' || k == '/') {
+            if (ask(rows, k == 'o' ? "go to: " : "search: ", input, sizeof wb.input)) {
                 remember(shown);
-                if (k == 'g')
+                if (k == 'o')
                     typed(input);
                 else
                     search_url(input);
