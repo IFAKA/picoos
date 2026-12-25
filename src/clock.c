@@ -20,6 +20,8 @@ static struct {
         char text[TEXT];
     } a[ALERTS];
     int tz; /* hours from UTC, used when the time comes from the network */
+    int loaded;  /* the time zone is known */
+    int network; /* the time came from there: a new time zone moves it */
     int ringing;
     char banner[64];
     char file[ALERTS * (TEXT + 32) + 32];
@@ -96,6 +98,7 @@ void clock_load(void)
 {
     memset(ck.a, 0, sizeof ck.a);
     ck.tz = 0;
+    ck.loaded = 1;
     long n = fs_slurp("/.alarms", ck.file, sizeof ck.file - 1);
     if (n <= 0)
         return;
@@ -126,10 +129,14 @@ static void set_time(long long to)
     plat_time_set(to);
     if (was >= SET_FROM)
         return;
+    int moved = 0;
     for (int i = 0; i < ALERTS; i++)
-        if (ck.a[i].used && ck.a[i].due < SET_FROM)
+        if (ck.a[i].used && ck.a[i].due < SET_FROM) {
             ck.a[i].due += to - was;
-    save();
+            moved = 1;
+        }
+    if (moved)
+        save();
 }
 
 static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
@@ -156,6 +163,12 @@ long long clock_local(long long utc, char *day, size_t n)
     return t;
 }
 
+static void network_time(long long utc)
+{
+    set_time(utc + ck.tz * 3600);
+    ck.network = 1;
+}
+
 void clock_sync(const char *s)
 {
     int d, y, h, mi, sec;
@@ -164,15 +177,20 @@ void clock_sync(const char *s)
         return;
     const char *m = strstr(months, mon);
     if (m)
-        set_time(days_from(y, (int)(m - months) / 3 + 1, d) * DAY + h * 3600 + mi * 60 + sec + ck.tz * 3600);
+        network_time(days_from(y, (int)(m - months) / 3 + 1, d) * DAY + h * 3600 + mi * 60 + sec);
 }
 
 /* ---- ringing ---- */
 
 int alerts_tick(void)
 {
-    long long now = plat_time();
+    long long now = plat_time(), utc;
     int changed = 0;
+    /* a start without the time: a time server gives it, once the time zone is known */
+    if (now < SET_FROM && ck.loaded && (utc = plat_net_time()) > 0) {
+        network_time(utc);
+        now = plat_time();
+    }
     for (int i = 0; i < ALERTS; i++) {
         if (!ck.a[i].used || ck.a[i].due > now)
             continue;
@@ -361,8 +379,10 @@ static void date_cmd(int argc, char **argv)
         say("date: use date 2026-12-31 18:30");
         return;
     }
-    if (argc > 1)
+    if (argc > 1) {
         set_time(days * DAY + secs);
+        ck.network = 0;
+    }
     now = plat_time();
     if (now < SET_FROM) {
         say("date not set: date 2026-12-31 18:30");
@@ -382,6 +402,8 @@ void clock_cmd(int argc, char **argv)
     } else if (!strcmp(cmd, "tz")) {
         int h = 0, end = 0;
         if (argc == 2 && sscanf(argv[1], "%d%n", &h, &end) == 1 && !argv[1][end] && h >= -12 && h <= 14) {
+            if (ck.network)
+                plat_time_set(now + (h - ck.tz) * 3600);
             ck.tz = h;
             save();
         }

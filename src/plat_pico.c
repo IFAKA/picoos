@@ -22,6 +22,7 @@
 #include "lwip/inet_chksum.h"
 #include "lwip/raw.h"
 #include "lwip/tcp.h"
+#include "lwip/udp.h"
 #include "pico/rand.h"
 #include "pico/aon_timer.h"
 #include "pico/cyw43_arch.h"
@@ -372,6 +373,74 @@ int plat_ping(const char *host, char ip[16])
     if (!sent)
         return PLAT_EIO;
     return ping.answered ? (int)(us / 1000) : PLAT_ETIMEDOUT;
+}
+
+/* ---- the time from a public server (NTP: 48 bytes out, 48 back) ---- */
+
+#define NTP_HOST "time.cloudflare.com"
+#define NTP_PORT 123
+#define NTP_AGAIN 15000       /* ms without an answer until it is asked again */
+#define NTP_1970 2208988800u  /* its seconds count from 1900 */
+
+static struct {
+    struct udp_pcb *pcb;   /* a question is out */
+    uint32_t asked;        /* when, ms since power-on */
+    uint32_t mark[2];      /* random; the answer brings it back */
+    volatile uint32_t on;  /* the answer: when the power came on, in seconds since 1970 (so it does not get old) */
+} ntp;
+
+/* Only what the server sent comes here (udp_connect): its answer to this question, from a server that knows the time. */
+static void ntp_answer(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *from, u16_t port)
+{
+    (void)arg;
+    (void)pcb;
+    (void)from;
+    (void)port;
+    uint32_t b[12];
+    if (pbuf_copy_partial(p, b, sizeof b, 0) == sizeof b) {
+        uint32_t head = lwip_ntohl(b[0]), stratum = head >> 16 & 255;
+        if (head >> 30 != 3 && (head >> 24 & 7) == 4 && stratum >= 1 && stratum <= 15 &&
+            b[6] == ntp.mark[0] && b[7] == ntp.mark[1])
+            ntp.on = lwip_ntohl(b[10]) - NTP_1970 - (uint32_t)(time_us_64() / 1000000);
+    }
+    pbuf_free(p);
+}
+
+static void ntp_ask(const char *name, const ip_addr_t *to, void *asked)
+{
+    (void)name;
+    if (!to || !ntp.pcb || (uintptr_t)asked != ntp.asked)
+        return; /* no such name, or a late answer to an older question */
+    uint32_t b[12] = { lwip_htonl(0x23000000u) }; /* version 4, from a client */
+    b[10] = ntp.mark[0] = get_rand_32();
+    b[11] = ntp.mark[1] = get_rand_32();
+    struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, sizeof b, PBUF_RAM);
+    if (!p)
+        return;
+    if (pbuf_take(p, b, sizeof b) == ERR_OK && udp_connect(ntp.pcb, to, NTP_PORT) == ERR_OK)
+        udp_send(ntp.pcb, p);
+    pbuf_free(p);
+}
+
+long long plat_net_time(void)
+{
+    uint32_t on = ntp.on, ms = to_ms_since_boot(get_absolute_time());
+    if (!on && (plat_wifi_state() != PLAT_WIFI_UP || (ntp.pcb && ms - ntp.asked < NTP_AGAIN)))
+        return 0;
+    cyw43_arch_lwip_begin();
+    if (ntp.pcb)
+        udp_remove(ntp.pcb);
+    ntp.pcb = NULL;
+    ntp.on = 0;
+    if (!on && (ntp.pcb = udp_new()) != NULL) {
+        ip_addr_t to;
+        ntp.asked = ms;
+        udp_recv(ntp.pcb, ntp_answer, NULL);
+        if (dns_gethostbyname(NTP_HOST, &to, ntp_ask, (void *)(uintptr_t)ms) == ERR_OK)
+            ntp_ask(NTP_HOST, &to, (void *)(uintptr_t)ms); /* the address was known already */
+    }
+    cyw43_arch_lwip_end();
+    return on ? on + (uint32_t)(time_us_64() / 1000000) : 0;
 }
 
 unsigned plat_millis(void)

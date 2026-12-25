@@ -146,6 +146,7 @@ long long plat_time(void)
 }
 
 void plat_time_set(long long t) { time_shift += t - plat_time(); }
+long long plat_net_time(void) { return 0; } /* the Mac's clock is right */
 
 void plat_status(const char *text) { (void)text; }
 

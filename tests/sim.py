@@ -177,6 +177,40 @@ def test_wifi(flash):
     assert b"secret-pass-1" not in open(flash, "rb").read()
 
 
+NOON = str(1798718400)  # 2026-12-31 12:00 UTC
+HOME = {"SIM_WIFI": "home:secret-1"}
+
+
+def test_clock_sets_itself(flash):
+    run(flash, "wifi home\rsecret-1\r", **HOME)
+    out = run(flash, "date\r", SIM_TIME=NOON, **HOME)
+    assert "2026-12-31 12:00" in out[1], out[1]
+    assert out[2] == 0, "it wrote to the flash"
+
+
+def test_clock_from_the_network_in_the_time_zone(flash):
+    run(flash, "tz -3\rwifi home\rsecret-1\r", **HOME)
+    assert "2026-12-31 09:00" in run(flash, "date\r", SIM_TIME=NOON, **HOME)[1]
+
+
+def test_new_time_zone_moves_the_network_time(flash):
+    run(flash, "wifi home\rsecret-1\r", **HOME)
+    out = run(flash, "tz 1\rdate\r", SIM_TIME=NOON, **HOME)[1]
+    assert "UTC+1" in out and "2026-12-31 13:00" in out, out
+
+
+def test_clock_set_by_hand_stays(flash):
+    run(flash, "wifi home\rsecret-1\r", **HOME)
+    out = run(flash, "date 2027-02-03 04:05\rtz 2\rdate\r", SIM_TIME=NOON, **HOME)[1]
+    assert out.count("\n2027-02-03 04:05") == 2, out
+
+
+def test_timer_goes_on_when_the_time_comes(flash):
+    run(flash, "wifi home\rsecret-1\rtimer 10m tea\r", **HOME)
+    out = run(flash, "timer\r", SIM_TIME=NOON, **HOME)[1]
+    assert re.search(r"1 timer 10m \d\ds +tea", out), out
+
+
 def test_power_loss(flash):
     """Cut the power during every flash operation of a save: old or new, never anything else."""
     old = "old " * 700  # crosses a sector

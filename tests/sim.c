@@ -3,7 +3,7 @@
  * The radio is faked: SIM_WIFI=name:password is the one network in range, from
  * SIM_WIFI_FROM ms on. Each key read while idle is one second.
  * SIM_IDLE=[from:]ms: no key comes before then (from then on). SIM_BT=1: a keyboard answers. SIM_BT_SAVED=1: one is remembered.
- * SIM_BUTTON=ms: the white button is held until then.
+ * SIM_BUTTON=ms: the white button is held until then. SIM_TIME=seconds: what the time server says once Wi-Fi is up.
  * Usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]
  * --cut N: power fails during the Nth erase or program (half done), exit 9. */
 #include <fcntl.h>
@@ -243,6 +243,11 @@ int plat_button(void)
 static long long time_base;
 long long plat_time(void) { return time_base + now_ms / 1000; }
 void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
+long long plat_net_time(void)
+{
+    const char *utc = getenv("SIM_TIME");
+    return utc && wifi == PLAT_WIFI_UP ? atoll(utc) : 0;
+}
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
 int plat_screen_reply(char *out, int max) { return console_reply(out, max); }
 int plat_screen_app_keys(void) { return console_app_keys(); }
