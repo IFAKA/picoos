@@ -1016,6 +1016,22 @@ static const struct provider *provider_of(const char *domain)
     return NULL;
 }
 
+/* A password copied from a web page can bring spaces that cannot be seen (U+00A0, U+2000 to U+200F): take them out. */
+static void drop_unseen(char *s)
+{
+    char *to = s;
+    while (*s) {
+        const unsigned char *u = (const unsigned char *)s;
+        if (u[0] == 0xC2 && u[1] == 0xA0)
+            s += 2;
+        else if (u[0] == 0xE2 && u[1] == 0x80 && u[2] >= 0x80 && u[2] <= 0x8F)
+            s += 3;
+        else
+            *to++ = *s++;
+    }
+    *to = '\0';
+}
+
 APART static const char *login(void)
 {
     static const char microsoft[] = "Microsoft takes no password from mail programs any more, only its own web sign-in";
@@ -1039,6 +1055,7 @@ APART static const char *login(void)
     int n = term_line("password (not shown): ", m.pass, sizeof m.pass, 1);
     if (n <= 0)
         return n == -2 ? "that is too long for a password" : NULL;
+    drop_unseen(m.pass);
     if (p) /* they are shown in groups, the spaces are not part of them */
         for (char *s = m.pass; (s = strchr(s, ' ')); )
             memmove(s, s + 1, strlen(s));

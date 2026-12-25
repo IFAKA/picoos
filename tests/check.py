@@ -779,6 +779,13 @@ def mail_test_login(sh, root, out):
     assert "signed in" in shown and "good pass" not in shown and get(root + "/.mail").decode() == box.account
 
 
+def mail_test_login_pasted_unseen_spaces(sh, root, out):
+    with mailbox(root) as box:
+        os.remove(root + "/.mail")
+        assert "signed in" in mail_login(sh, box, "\u200bgood\u00a0 pass\u00a0")
+    assert get(root + "/.mail").decode() == box.account
+
+
 def mail_test_login_refused_is_not_saved(sh, root, out):
     with mailbox(root) as box:
         os.remove(root + "/.mail")
