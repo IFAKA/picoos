@@ -93,30 +93,10 @@ void net_tick(void)
 /* Reads a line without showing it. 0 if cancelled or too long. */
 static int read_password(char *out, size_t size)
 {
-    size_t len = 0;
-    int too_long = 0;
-    term_puts("password: ");
-    for (;;) {
-        int k = term_key();
-        if (k == KEY_ENTER)
-            break;
-        if (k == KEY_EOF || k == CTRL('c')) {
-            term_puts("^C\n");
-            return 0;
-        }
-        if (k == KEY_BACKSPACE) {
-            if (len)
-                len--;
-        } else if (k >= 32 && k < 256) {
-            if (len + 1 < size)
-                out[len++] = (char)k;
-            else
-                too_long = 1;
-        }
-    }
-    out[len] = '\0';
-    term_putc('\n');
-    if (too_long || (len && len < 8)) {
+    int len = term_line("password: ", out, size, 1);
+    if (len == -1)
+        return 0;
+    if (len && len < 8) {
         term_puts("wifi: a password has 8 to 64 characters (none: just Enter)\n");
         return 0;
     }

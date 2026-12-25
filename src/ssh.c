@@ -735,27 +735,8 @@ out:
 
 static int read_secret(void)
 {
-    size_t len = 0;
     term_puts(s.user);
-    term_puts("'s password: ");
-    for (;;) {
-        int k = term_key();
-        if (k == KEY_ENTER)
-            break;
-        if (k == KEY_EOF || k == 3) {
-            term_puts("^C\n");
-            return 0;
-        }
-        if (k == KEY_BACKSPACE) {
-            if (len)
-                len--;
-        } else if (k >= 32 && k < 256 && len + 1 < sizeof s.secret) {
-            s.secret[len++] = (char)k;
-        }
-    }
-    s.secret[len] = '\0';
-    term_putc('\n');
-    return 1;
+    return term_line("'s password: ", s.secret, sizeof s.secret, 1) >= 0;
 }
 
 static int login(void)

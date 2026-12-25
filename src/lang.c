@@ -496,23 +496,9 @@ static int step(int i)
             fault("input needs a name");
             return i + 1;
         }
-        size_t n = 0;
-        for (;;) {
-            int k = term_key();
-            if (k == KEY_ENTER)
-                break;
-            if (k == KEY_EOF || k == 3)
-                return lg.lines;
-            if (k == KEY_BACKSPACE && n) {
-                n--;
-                term_puts("\b \b");
-            } else if (k >= 32 && k < 127 && n + 1 < STR) {
-                out[n++] = (char)k;
-                term_putc((char)k);
-            }
-        }
-        term_putc('\n');
-        out[n] = '\0';
+        int n = term_line("", out, STR, 0);
+        if (n < 0)
+            return lg.lines;
         value *to = find(name, 1);
         if (to) {
             char *end;

@@ -3,7 +3,7 @@
 
 #include "picoapp.h"
 #include "nl.h"
-#include "link.h"
+#include "http.h"
 #include "os.h"
 
 #define ARGS_MAX 32
@@ -17,12 +17,11 @@ static struct {
     char hist[HIST_MAX][OS_LINE_MAX]; /* ring */
     int hist_count, hist_next;
     char words[OS_LINE_MAX + ARGS_MAX + 2];
-    char *argv[ARGS_MAX];
-    int argc;
+    char *argv[ARGS_MAX + 1]; /* all the line's words, NULL for each | and at the end */
+    int argc, all;            /* of the first command; of the line */
     char *redirect; /* target of > or >> */
     int append;
     char path[OS_PATH_MAX], path2[OS_PATH_MAX];
-    fs_writer writer;
     int quit;
 } sh;
 
@@ -175,13 +174,14 @@ static int read_line(void)
 /* ---- parsing ---- */
 
 /* Splits the line into words, handling '...', "..." and backslash. Unquoted
- * > and >> set the redirect target. */
+ * > and >> set the redirect target, | starts the next command. */
 static int parse(void)
 {
     const char *p = sh.line;
     char *out = sh.words;
     int want_target = 0;
-    sh.argc = 0;
+    sh.argc = -1;
+    sh.all = 0;
     sh.redirect = NULL;
     sh.append = 0;
     for (;;) {
@@ -189,6 +189,19 @@ static int parse(void)
             p++;
         if (!*p)
             break;
+        if (*p == '|') {
+            if (!sh.all || !sh.argv[sh.all - 1] || want_target) {
+                term_puts("error: | needs a command on both sides\n");
+                return 0;
+            }
+            if (sh.all == ARGS_MAX)
+                break; /* too many: said below */
+            if (sh.argc < 0)
+                sh.argc = sh.all;
+            sh.argv[sh.all++] = NULL;
+            p++;
+            continue;
+        }
         if (*p == '>') {
             if (want_target || sh.redirect) {
                 term_puts("error: only one redirect per line\n");
@@ -204,7 +217,7 @@ static int parse(void)
         }
         char *word = out;
         char quote = 0;
-        while (*p && (quote || (*p != ' ' && *p != '\t' && *p != '>'))) {
+        while (*p && (quote || (*p != ' ' && *p != '\t' && *p != '>' && *p != '|'))) {
             if (quote) {
                 if (*p == quote)
                     quote = 0;
@@ -229,8 +242,8 @@ static int parse(void)
         if (want_target) {
             sh.redirect = word;
             want_target = 0;
-        } else if (sh.argc < ARGS_MAX) {
-            sh.argv[sh.argc++] = word;
+        } else if (sh.all < ARGS_MAX) {
+            sh.argv[sh.all++] = word;
         } else {
             term_puts("error: too many arguments\n");
             return 0;
@@ -240,6 +253,17 @@ static int parse(void)
         term_puts("error: missing file name after >\n");
         return 0;
     }
+    if (*p == '|') {
+        term_puts("error: too many arguments\n");
+        return 0;
+    }
+    if (sh.all && !sh.argv[sh.all - 1]) {
+        term_puts("error: | needs a command on both sides\n");
+        return 0;
+    }
+    sh.argv[sh.all] = NULL;
+    if (sh.argc < 0)
+        sh.argc = sh.all;
     return 1;
 }
 
@@ -247,6 +271,7 @@ static int parse(void)
 
 static void fail(const char *cmd, const char *what, const char *why)
 {
+    term_error(1);
     term_puts(cmd);
     term_puts(": ");
     if (what) {
@@ -255,6 +280,7 @@ static void fail(const char *cmd, const char *what, const char *why)
     }
     term_puts(why);
     term_putc('\n');
+    term_error(0);
 }
 
 static int resolve(const char *cmd, const char *arg, char *out)
@@ -267,43 +293,51 @@ static int resolve(const char *cmd, const char *arg, char *out)
     return r == PLAT_OK;
 }
 
+const char shell_help[] =
+    "help                 this list\n"
+    "ls [PATH]            list files\n"
+    "cd [DIR]             change directory\n"
+    "pwd                  show current directory\n"
+    "cat FILE...          show files\n"
+    "echo TEXT            print it\n"
+    "COMMAND > FILE       write it to a file (>> adds)\n"
+    "COMMAND | FILTER     grep [-v] WORD, head N, wc, more\n"
+    "COMMAND | ask WORDS  ask Claude about it\n"
+    "ask [WORDS|key]      Claude, who can use these commands\n"
+    "cp SRC DST           copy a file\n"
+    "mv SRC DST           move or rename\n"
+    "rm PATH...           remove files or empty dirs\n"
+    "mkdir DIR...         make directories\n"
+    "edit FILE            text editor (^S save, ^Q quit)\n"
+    "clear                clear the screen\n"
+    "mem                  static RAM used by the OS\n"
+    "wifi [NAME|off]      show, join or forget Wi-Fi\n"
+    "bt [pair|off]        connect a Bluetooth keyboard\n"
+    "ping HOST            check the network\n"
+    "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
+    "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
+    "music [WORDS]        songs from YouTube Music (n next)\n"
+    "apps                 programs in flash\n"
+    "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
+    "do WORDS             or just type what you want\n"
+    "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
+    "timer 10m [TEXT]     also 30s, 1h30m\n"
+    "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
+    "cal [add YYYY-MM-DD HH:MM TEXT]\n"
+    "stopwatch            space lap, q stop\n"
+    "note [TEXT]          add a line, or edit notes\n"
+    "calc 2*(3+4)         calculator\n"
+    "web [ADDRESS]        read a page as text\n"
+    "search WORDS         search the web\n"
+    "get ADDRESS [FILE]   download a file\n"
+    "find WORDS           search your files\n"
+    "run FILE             run a program (^C stops)\n"
+    "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
+    "exit                 leave\n";
+
 static void cmd_help(void)
 {
-    term_puts("help                 this list\n"
-              "ls [PATH]            list files\n"
-              "cd [DIR]             change directory\n"
-              "pwd                  show current directory\n"
-              "cat FILE...          show files\n"
-              "echo TEXT [> FILE]   print, write (>) or append (>>)\n"
-              "cp SRC DST           copy a file\n"
-              "mv SRC DST           move or rename\n"
-              "rm PATH...           remove files or empty dirs\n"
-              "mkdir DIR...         make directories\n"
-              "edit FILE            text editor (^S save, ^Q quit)\n"
-              "clear                clear the screen\n"
-              "mem                  static RAM used by the OS\n"
-              "wifi [NAME|off]      show, join or forget Wi-Fi\n"
-              "bt [pair|off]        connect a Bluetooth keyboard\n"
-              "ping HOST            check the network\n"
-              "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
-              "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
-              "music [WORDS]        songs from YouTube Music (n next)\n"
-              "apps                 programs in flash\n"
-              "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
-              "do WORDS             or just type what you want\n"
-              "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
-              "timer 10m [TEXT]     also 30s, 1h30m\n"
-              "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
-              "cal [add YYYY-MM-DD HH:MM TEXT]\n"
-              "stopwatch            space lap, q stop\n"
-              "note [TEXT]          add a line, or edit notes\n"
-              "calc 2*(3+4)         calculator\n"
-              "web [ADDRESS]        read a page as text\n"
-              "search WORDS         search the web\n"
-              "find WORDS           search your files\n"
-              "run FILE             run a program (^C stops)\n"
-              "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
-              "exit                 leave\n");
+    term_puts(shell_help);
 }
 
 static void print_entry(const char *name, const plat_info *info, void *ctx)
@@ -373,16 +407,11 @@ static void cmd_cat(void)
         long n;
         char last = '\n';
         while ((n = plat_read(h, buf, sizeof buf)) > 0) {
-            for (long j = 0; j < n; j++) {
-                unsigned char c = (unsigned char)buf[j];
-                /* a file must not be able to drive the terminal */
-                int control = (c < 32 && c != '\n' && c != '\t') || c == 127;
-                term_putc(control ? '?' : (char)c);
-            }
+            term_data(buf, (size_t)n);
             last = buf[n - 1];
         }
         plat_close(h);
-        if (last != '\n')
+        if (last != '\n' && !term_captured())
             term_putc('\n');
         if (n < 0)
             fail("cat", sh.argv[i], fs_error((int)n));
@@ -391,31 +420,11 @@ static void cmd_cat(void)
 
 static void cmd_echo(void)
 {
-    if (!sh.redirect) {
-        for (int i = 1; i < sh.argc; i++) {
-            if (i > 1) term_putc(' ');
-            term_text(sh.argv[i]);
-        }
-        term_putc('\n');
-        return;
-    }
-    if (!resolve("echo", sh.redirect, sh.path))
-        return;
-    fs_writer *w = &sh.writer;
-    int r = fs_begin(w, sh.path);
-    if (r == PLAT_OK && sh.append) {
-        r = fs_append_file(w, sh.path);
-        if (r == PLAT_ENOENT)
-            w->err = PLAT_OK;
-    }
     for (int i = 1; i < sh.argc; i++) {
-        if (i > 1) fs_put(w, " ", 1);
-        fs_put(w, sh.argv[i], strlen(sh.argv[i]));
+        if (i > 1) term_putc(' ');
+        term_data(sh.argv[i], strlen(sh.argv[i]));
     }
-    fs_put(w, "\n", 1);
-    r = fs_commit(w);
-    if (r != PLAT_OK)
-        fail("echo", sh.redirect, fs_error(r));
+    term_putc('\n');
 }
 
 /* Resolves SRC into path and DST into path2; a directory DST means "into". */
@@ -464,14 +473,7 @@ static void cmd_cp(void)
         fail("cp", sh.argv[1], "only files can be copied");
         return;
     }
-    fs_writer *w = &sh.writer;
-    int r = fs_begin(w, sh.path2);
-    if (r == PLAT_OK)
-        r = fs_append_file(w, sh.path);
-    if (r == PLAT_OK)
-        r = fs_commit(w);
-    else
-        fs_abort(w);
+    int r = fs_copy(sh.path, sh.path2);
     if (r != PLAT_OK)
         fail("cp", sh.argv[2], fs_error(r));
 }
@@ -540,15 +542,16 @@ static void cmd_clear(void)
 
 static void cmd_mem(void)
 {
-    size_t shell = shell_ram(), edit = edit_ram(), term = term_ram(), net = net_ram() + link_ram(), ssh = ssh_ram();
+    size_t shell = shell_ram() + pipe_ram(), edit = edit_ram(), term = term_ram(), net = net_ram() + link_ram(), ssh = ssh_ram();
     size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
-    char text[300];
+    char text[340];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n",
+             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  ask    %u\n",
              (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
              (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find,
-             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find), (unsigned)edit, (unsigned)web);
+             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find), (unsigned)edit, (unsigned)web,
+             (unsigned)ask_ram());
     term_puts(text);
 }
 
@@ -679,7 +682,7 @@ static void find_line(const char *s)
         if (len && !strstr(asking, spaced) && n + len + 2 < sizeof sh.line) {
             sh.line[n++] = ' ';
             for (size_t i = 0; i < len; i++)
-                if (!strchr("'\"\\>?", s[i]))
+                if (!strchr("'\"\\>|?", s[i]))
                     sh.line[n++] = s[i];
             sh.line[n] = '\0';
         }
@@ -705,7 +708,7 @@ static void with_text(const char *cmd, const char *text)
 {
     size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "%s ", cmd);
     for (; *text && n + 1 < sizeof sh.line; text++)
-        if (!strchr("'\"\\>", *text))
+        if (!strchr("'\"\\>|", *text))
             sh.line[n++] = *text;
     sh.line[n] = '\0';
 }
@@ -876,24 +879,29 @@ static void cmd_clock(void)
     clock_cmd(sh.argc, sh.argv);
 }
 
-static void cmd_note(void)
+static void end_pipe(const char *shown)
 {
-    static const char path[] = "/notes.txt";
-    if (sh.argc == 1) {
-        edit_run(path, "notes.txt");
-        return;
-    }
-    int r = fs_begin(&sh.writer, path);
-    plat_info info;
-    if (r == PLAT_OK && plat_stat(path, &info) == PLAT_OK)
-        r = fs_append_file(&sh.writer, path);
-    for (int i = 1; r == PLAT_OK && i < sh.argc; i++) {
-        fs_put(&sh.writer, sh.argv[i], strlen(sh.argv[i]));
-        fs_put(&sh.writer, i + 1 < sh.argc ? " " : "\n", 1);
-    }
-    r = fs_commit(&sh.writer);
+    int r = pipe_end();
     if (r != PLAT_OK)
-        fail("note", NULL, fs_error(r));
+        fail(shown, NULL, r == PIPE_FAILED ? "not written" : fs_error(r));
+}
+
+static void cmd_note(void) /* echo WORDS >> /notes.txt */
+{
+    if (sh.argc == 1) {
+        edit_run("/notes.txt", "notes.txt");
+    } else if (pipe_active()) {
+        fail("note", NULL, "not inside | or >");
+    } else {
+        pipe_start("/notes.txt", 1);
+        cmd_echo();
+        end_pipe("notes.txt");
+    }
+}
+
+static void cmd_ask(void)
+{
+    ask_cmd(sh.argc, sh.argv);
 }
 
 static void cmd_find(void)
@@ -917,6 +925,31 @@ static void cmd_script(void)
 static void cmd_web(void)
 {
     web_cmd(sh.argc, sh.argv);
+}
+
+static void cmd_get(void)
+{
+    char name[OS_NAME_MAX] = "";
+    if (sh.argc < 2 || sh.argc > 3) {
+        fail("get", NULL, "needs ADDRESS [FILE]");
+    } else if (sh.argc == 2 && term_captured() == 1) {
+        web_get(sh.argv[1], NULL);
+    } else {
+        if (sh.argc == 2) { /* the last part of the address, or page.html */
+            const char *p = strstr(sh.argv[1], "://");
+            p = strchr(p ? p + 3 : sh.argv[1], '/');
+            size_t n = p ? strcspn(p, "?#") : 0;
+            const char *end = p + n;
+            while (n && end[-1] != '/')
+                end--, n--;
+            n = p ? strcspn(end, "?#") : 0;
+            snprintf(name, sizeof name, "%.*s", (int)n, end);
+            if (!name[0] || name[0] == '.')
+                snprintf(name, sizeof name, "page.html");
+        }
+        if (resolve("get", name[0] ? name : sh.argv[2], sh.path))
+            web_get(sh.argv[1], sh.path);
+    }
 }
 
 static void cmd_exit(void)
@@ -976,36 +1009,56 @@ static void run_app(int slot)
         fail(sh.argv[0], NULL, "could not start");
 }
 
+/* how: '-' only reads, so `ask` may run it unasked; '1' only reads when it stands alone;
+ * '!' needs the screen, so it cannot stand in a pipe; ' ' the rest */
 static const struct {
     const char *name;
     void (*run)(void);
+    char how;
 } commands[] = {
-    { "apps", cmd_apps },
-    { "help", cmd_help }, { "ls", cmd_ls }, { "cd", cmd_cd },
-    { "pwd", cmd_pwd }, { "cat", cmd_cat }, { "echo", cmd_echo },
-    { "cp", cmd_cp }, { "mv", cmd_mv }, { "rm", cmd_rm },
-    { "mkdir", cmd_mkdir }, { "edit", cmd_edit }, { "clear", cmd_clear },
-    { "mem", cmd_mem }, { "wifi", cmd_wifi }, { "bt", cmd_bt }, { "ping", cmd_ping },
-    { "yt", cmd_yt }, { "music", cmd_music }, { "pins", cmd_pins }, { "ssh", cmd_ssh }, { "do", cmd_do }, { "exit", cmd_exit },
-    { "date", cmd_clock }, { "tz", cmd_clock }, { "timer", cmd_clock }, { "alarm", cmd_clock },
-    { "cal", cmd_clock }, { "stopwatch", cmd_clock }, { "brightness", cmd_clock }, { "note", cmd_note },
-    { "find", cmd_find }, { "web", cmd_web }, { "search", cmd_web }, { "calc", cmd_calc }, { "run", cmd_script },
+    { "apps", cmd_apps, '-' },
+    { "help", cmd_help, '-' }, { "ls", cmd_ls, '-' }, { "cd", cmd_cd, '-' },
+    { "pwd", cmd_pwd, '-' }, { "cat", cmd_cat, '-' }, { "echo", cmd_echo, '-' },
+    { "cp", cmd_cp, ' ' }, { "mv", cmd_mv, ' ' }, { "rm", cmd_rm, ' ' },
+    { "mkdir", cmd_mkdir, ' ' }, { "edit", cmd_edit, '!' }, { "clear", cmd_clear, '!' },
+    { "mem", cmd_mem, '-' }, { "wifi", cmd_wifi, '1' }, { "bt", cmd_bt, '!' }, { "ping", cmd_ping, ' ' },
+    { "yt", cmd_yt, '!' }, { "music", cmd_music, '!' }, { "pins", cmd_pins, '!' }, { "ssh", cmd_ssh, '!' },
+    { "do", cmd_do, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
+    { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
+    { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
+    { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
+    { "calc", cmd_calc, '-' }, { "run", cmd_script, ' ' },
 };
+enum { COMMANDS = sizeof commands / sizeof commands[0] };
+
+static int find_command(const char *name, size_t n)
+{
+    int i = 0;
+    while (i < COMMANDS && (strlen(commands[i].name) != n || memcmp(name, commands[i].name, n)))
+        i++;
+    return i < COMMANDS ? i : -1;
+}
+
+static int is_filter(const char *name) /* with a file after it, it can come first */
+{
+    return !strcmp(name, "grep") || !strcmp(name, "head") || !strcmp(name, "wc") || !strcmp(name, "more");
+}
 
 /* A line of 2+ words that starts with `do` or with no command is plain language. It is taken before parse(), so that
    an apostrophe (don't) is not an open quote. */
-static int plain_words(void)
+/* noinline: run_line stays on the stack while a command runs, these buffers must not */
+__attribute__((noinline)) static int plain_words(void)
 {
     const char *p = sh.line + strspn(sh.line, " ");
     size_t n = strcspn(p, " ");
     const char *rest = p + n + strspn(p + n, " ");
-    if (!*rest || strchr(p, '>'))
+    if (!*rest || strpbrk(p, ">|"))
         return 0;
     if (n != 2 || memcmp(p, "do", 2)) {
-        for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++)
-            if (strlen(commands[i].name) == n && !memcmp(p, commands[i].name, n))
-                return 0;
-        if (find_app(p, n) >= 0)
+        char first[8] = "";
+        if (n < sizeof first)
+            memcpy(first, p, n), first[n] = '\0';
+        if (is_filter(first) || find_command(p, n) >= 0 || find_app(p, n) >= 0)
             return 0;
         rest = p;
     }
@@ -1013,30 +1066,105 @@ static int plain_words(void)
     return 1;
 }
 
+static void run_command(void)
+{
+    const char *name = sh.argv[0];
+    int i = find_command(name, strlen(name));
+    int app = i < 0 ? find_app(name, strlen(name)) : -1;
+    if (i < 0 && app < 0)
+        fail(name, NULL, "unknown command (try help)");
+    else if (term_captured() && (i < 0 || commands[i].how == '!' || (commands[i].run == cmd_note && sh.argc == 1)))
+        fail(name, NULL, "needs the screen, so it cannot stand here");
+    else if (i >= 0)
+        commands[i].run();
+    else
+        run_app(app);
+}
+
+static int add_filter(int at, int n) /* the words at.. as a filter */
+{
+    const char *why = pipe_filter(n, sh.argv + at);
+    if (why)
+        fail(sh.argv[at], NULL, why);
+    return !why;
+}
+
 static void run_line(void)
 {
+    static char cat[] = "cat";
     if (plain_words() || !parse())
         return;
-    if (sh.argc == 0) {
+    if (sh.all == 0) {
         if (sh.redirect)
-            term_puts("error: redirect needs a command (use echo)\n");
+            term_puts("error: > needs a command before it\n");
         return;
     }
-    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
-        if (strcmp(sh.argv[0], commands[i].name))
-            continue;
-        if (sh.redirect && commands[i].run != cmd_echo)
-            term_puts("error: > and >> only work with echo\n");
-        else
-            commands[i].run();
+    int first = is_filter(sh.argv[0]); /* grep WORD FILE is cat FILE | grep WORD */
+    if (!first && sh.argc == sh.all && !sh.redirect) {
+        run_command();
         return;
     }
-    int app = find_app(sh.argv[0], strlen(sh.argv[0]));
-    if (app >= 0) {
-        run_app(app);
+    if (pipe_active()) {
+        fail(sh.argv[0], NULL, "no | or > inside another one");
         return;
     }
-    fail(sh.argv[0], NULL, "unknown command (try help)");
+    if (first && (sh.argc < 2 || !add_filter(0, sh.argc - 1))) {
+        if (sh.argc < 2)
+            fail(sh.argv[0], NULL, "needs a FILE");
+        return;
+    }
+    for (int at = sh.argc + 1, n; at < sh.all; at += n + 1) {
+        for (n = 0; sh.argv[at + n]; n++)
+            ;
+        if (!add_filter(at, n)) {
+            pipe_drop();
+            return;
+        }
+    }
+    if (sh.redirect && !resolve(sh.argv[0], sh.redirect, sh.path)) {
+        pipe_drop();
+        return;
+    }
+    char shown[OS_NAME_MAX];
+    snprintf(shown, sizeof shown, "%s", sh.redirect ? sh.redirect : "");
+    if (first) {
+        sh.argv[0] = cat;
+        sh.argv[1] = sh.argv[sh.argc - 1];
+        sh.argc = 2;
+    }
+    pipe_start(sh.redirect ? sh.path : NULL, sh.append);
+    run_command();
+    end_pipe(shown);
+}
+
+/* Any part of a path that starts with a dot: /.ssh_key, /.ask_key */
+static int hidden(const char *s)
+{
+    for (int start = 1; *s; start = *s++ == '/')
+        if (start && s[0] == '.' && s[1] && s[1] != '/' && !(s[1] == '.' && (!s[2] || s[2] == '/')))
+            return 1;
+    return 0;
+}
+
+int shell_check(const char *line)
+{
+    snprintf(sh.line, sizeof sh.line, "%s", line);
+    if (!parse() || !sh.all)
+        return SHELL_UNKNOWN;
+    int safe = !sh.redirect;
+    for (int i = 0; i < sh.all; i++)
+        if (sh.argv[i] && hidden(sh.argv[i]))
+            safe = 0;
+    if (!is_filter(sh.argv[0])) {
+        int i = find_command(sh.argv[0], strlen(sh.argv[0]));
+        if (i < 0)
+            return SHELL_UNKNOWN;
+        if (commands[i].how == '!')
+            return SHELL_UNKNOWN;
+        if (commands[i].how != '-' && (commands[i].how != '1' || sh.argc != 1))
+            safe = 0;
+    }
+    return safe ? SHELL_SAFE : SHELL_ASK;
 }
 
 void shell_exec(const char *line)

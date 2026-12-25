@@ -34,6 +34,17 @@ Plain words: a line of 2+ words that is not a command (`am i online`, or `do WOR
 
 Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each file, directory (under the current one), URL, IP and `name@host` on screen; small letter types it, Shift opens/pings/cds (`name@host` is only typed).
 
+Pipes (`pipe.c`): the output of any command that does not need the whole screen goes to `> FILE`, `>> FILE` or `| grep [-v] WORD`, `head [N]`, `wc`,
+`more`, `ask WORDS`; the filters also take a FILE (`grep WORD FILE`). A command that fails keeps the old file. One pipe at a time, no buffer of its own:
+text is passed on as it is printed (`term_pipe`). `web` in a pipe prints the page and its links as plain text.
+One HTTP client (`http.c`) for `web`, `get ADDRESS [FILE]` (keeps every byte; a cut download keeps the old file), `date sync` and `ask`.
+
+Claude: `ask WORDS`, then more questions at `ask> ` (empty line or Esc leaves); `cat FILE | ask WORDS`. `ask.c` calls the Claude API directly; the shell is its
+only tool. Commands that only read run at once; web pages, and all that write, delete, connect or touch a dot file, ask y/n first (`shell_check()`); screen
+commands are refused. `ask key` saves the API key in `/.ask_key` (plain bytes, not encrypted). The talk is JSON in the lent RAM, 48 KB up, above the text `web`, so Claude can
+read a page and keep its talk; it is gone when `ask` ends. Certificates are checked (`ask_roots.h`). `-DASK_TEST` (only the asan build) lets
+`/.ask_url` name a pretend server for the tests.
+
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
 `/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
@@ -63,9 +74,12 @@ Guard: `tests/check.py` sums data + bss of the OS object files (not `plat_posix.
 and fails if `mem` disagrees with that sum. `-Wframe-larger-than=1024` guards the stack.
 The 64 KB editor buffer and the 39 KB of the text `web` are not in it: they are borrowed while open.
 
+Stack: 4 KB in scratch Y, running on into scratch X (4 KB, kept empty: core 1 is not used; `pico/report.py` fails if something lands there). A command
+stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers out of the frames on that way.
+
 ## Checklist
 - [x] 1 shell + files + editor (host)
-- [ ] 2 own small Claude agent
+- [x] 2 own small Claude agent (`ask`; tested on the Mac with a pretend Claude, and up to "key not accepted" on the real one; not on the board yet)
 - [ ] 3 Telegram, then Teams
 - [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off

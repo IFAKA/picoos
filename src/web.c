@@ -1,24 +1,25 @@
-/* A text browser: HTTP(S) over link.c, HTML to plain text with numbered links,
+/* A text browser: pages over http.c, HTML to plain text with numbered links,
  * and a pager. Its buffers are in the lent RAM, only while it is open. The server's certificate is NOT checked,
  * so nothing secret is ever sent: only GET, no cookies, no logins. */
 #include <stdio.h>
 #include <string.h>
 
-#include "link.h"
+#include "http.h"
 #include "os.h"
 
 #define PAGE (24 * 1024)
 #define LINKS 96
 #define URLS 6144
-#define URL 384
+#define URL HTTP_URL
 #define BACK 6
 #define TAG 768
-#define WAIT_MS 15000
 
 static struct web {
-    char url[URL], next[URL], host[96], request[URL + 200];
-    char head[1024];                  /* one header line at a time */
-    unsigned char raw[1024];          /* from the connection */
+    struct http http; /* http.url: the page */
+    fs_writer file;   /* get */
+    size_t got;
+    int bad_type;
+    char next[URL];
 
     char text[PAGE];
     size_t len;
@@ -29,7 +30,7 @@ static struct web {
 
     char back[BACK][URL];
     int backs;
-    char to[URL], shown[URL], input[160], note[96], path[OS_PATH_MAX], words[OS_LINE_MAX];
+    char shown[URL], input[160], note[96], path[OS_PATH_MAX], words[OS_LINE_MAX];
 
     /* HTML reader */
     int state, quote, skip, pre;
@@ -99,32 +100,13 @@ static void visible(char c)
     put(c);
 }
 
-/* A character beyond ASCII, as the nearest thing the screen's font has. */
 static void unicode(unsigned u)
 {
-    static const char latin[] = /* U+00C0..U+00FF */
-        "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
-    const char *s = "?";
-    char one[2] = { 0, 0 };
-    if (u < 128) {
+    if (u < 128)
         visible((char)u);
-        return;
-    }
-    if (u >= 0xC0 && u <= 0xFF)
-        one[0] = latin[u - 0xC0], s = one;
-    else if (u == 0xA0) s = " ";
-    else if (u == 0xA1) s = "!";
-    else if (u == 0xBF) s = "?";
-    else if (u == 0x2018 || u == 0x2019) s = "'";
-    else if (u == 0x201C || u == 0x201D || u == 0xAB || u == 0xBB) s = "\"";
-    else if (u == 0x2013 || u == 0x2014 || u == 0x2212) s = "-";
-    else if (u == 0x2022 || u == 0xB7) s = "*";
-    else if (u == 0x2026) s = "...";
-    else if (u == 0x20AC) s = "EUR";
-    else if (u == 0xB0) s = "deg";
-    else if (u == 0xAD || u == 0x200B || u == 0xFEFF) s = "";
-    while (*s)
-        visible(*s++);
+    else
+        for (const char *s = term_ascii(u); *s; s++)
+            visible(*s);
 }
 
 static void utf8(unsigned char c)
@@ -147,13 +129,6 @@ static void utf8(unsigned char c)
 static int lower(int c)
 {
     return c >= 'A' && c <= 'Z' ? c + 32 : c;
-}
-
-static int begins(const char *s, const char *prefix)
-{
-    while (*prefix && lower(*s) == lower(*prefix))
-        s++, prefix++;
-    return !*prefix;
 }
 
 static unsigned entity_value(const char *e)
@@ -190,13 +165,13 @@ static int attribute(const char *name, char *out, size_t n)
 {
     size_t len = strlen(name);
     for (const char *p = wb.tag; *p; p++) {
-        if ((*p != ' ' && *p != '\n' && *p != '\t') || !begins(p + 1, name) || p[1 + len] != '=')
+        if ((*p != ' ' && *p != '\n' && *p != '\t') || !http_begins(p + 1, name) || p[1 + len] != '=')
             continue;
         const char *v = p + 2 + len;
         char quote = *v == '"' || *v == '\'' ? *v++ : 0;
         size_t used = 0;
         while (*v && (quote ? *v != quote : *v != ' ' && *v != '>')) {
-            if (*v == '&' && begins(v, "&amp;")) {
+            if (*v == '&' && http_begins(v, "&amp;")) {
                 v += 4; /* keep the & */
                 if (used + 1 < n) out[used++] = '&';
                 v++;
@@ -260,7 +235,7 @@ static void tag_done(void)
         if (closing || wb.links >= LINKS || !attribute("href", wb.next, sizeof wb.next))
             return;
         size_t need = strlen(wb.next) + 1;
-        if (wb.next[0] == '#' || begins(wb.next, "javascript:") || wb.url_used + need > URLS)
+        if (wb.next[0] == '#' || http_begins(wb.next, "javascript:") || wb.url_used + need > URLS)
             return;
         memcpy(wb.urls + wb.url_used, wb.next, need);
         wb.link_at[wb.links++] = wb.url_used;
@@ -367,63 +342,10 @@ static void html(unsigned char c)
 
 /* ---- addresses ---- */
 
-/* "https://host:port/path" in wb.url: fills wb.host, returns the path. */
-static const char *split(int *secure, int *port)
-{
-    *secure = begins(wb.url, "https://");
-    const char *p = wb.url + (*secure ? 8 : 7);
-    size_t n = strcspn(p, "/:?#");
-    if (!n || n >= sizeof wb.host)
-        return NULL;
-    memcpy(wb.host, p, n);
-    wb.host[n] = '\0';
-    p += n;
-    *port = *secure ? 443 : 80;
-    if (*p == ':') {
-        *port = 0;
-        for (p++; *p >= '0' && *p <= '9'; p++)
-            *port = *port * 10 + *p - '0';
-    }
-    return p;
-}
-
-/* Turns a link into a full address, in wb.url (which holds the current page). */
-static int resolve(const char *link)
-{
-    char *to = wb.to;
-    int n;
-    if (begins(link, "http://") || begins(link, "https://")) {
-        n = snprintf(to, URL, "%s", link);
-    } else if (link[0] == '/' && link[1] == '/') {
-        n = snprintf(to, URL, "https:%s", link);
-    } else if (strchr(link, ':') && strcspn(link, ":") < strcspn(link, "/?#")) {
-        return 0; /* mailto: and friends */
-    } else {
-        const char *after = strstr(wb.url, "://") + 3;
-        size_t host = (size_t)(after - wb.url) + strcspn(after, "/?#");
-        size_t keep = host;
-        if (link[0] == '?') {
-            keep = strcspn(wb.url, "?#");
-        } else if (link[0] != '/') {
-            size_t path_end = strcspn(wb.url, "?#");
-            for (size_t i = host; i < path_end; i++)
-                if (wb.url[i] == '/')
-                    keep = i + 1;
-        }
-        n = snprintf(to, URL, "%.*s%s%s", (int)keep, wb.url,
-                     link[0] != '/' && link[0] != '?' && keep == host ? "/" : "", link);
-    }
-    if (n <= 0 || (size_t)n >= URL)
-        return 0;
-    to[strcspn(to, "#")] = '\0';
-    memcpy(wb.url, to, URL);
-    return 1;
-}
-
 /* DuckDuckGo wraps results in its own redirect: take the real address out. */
 static void unwrap(void)
 {
-    char *at = strstr(wb.url, "duckduckgo.com/l/?uddg=");
+    char *at = strstr(wb.http.url, "duckduckgo.com/l/?uddg=");
     if (!at)
         return;
     const char *p = at + strlen("duckduckgo.com/l/?uddg=");
@@ -436,7 +358,7 @@ static void unwrap(void)
             wb.next[n++] = *p++;
     }
     wb.next[n] = '\0';
-    memcpy(wb.url, wb.next, n + 1);
+    memcpy(wb.http.url, wb.next, n + 1);
 }
 
 static void reset_page(void)
@@ -448,124 +370,63 @@ static void reset_page(void)
     wb.state = wb.skip = wb.pre = wb.space = wb.newlines = wb.link_open = wb.utf_more = 0;
 }
 
-/* Fetches wb.url into the page. Returns 0, or what went wrong. `head` stops after the headers. */
-static const char *fetch(int head)
+static int page_start(struct http *h)
 {
-    for (int hops = 0; hops < 6; hops++) {
-        int secure, port, status = 0, chunked = 0, moved = 0;
-        const char *path = split(&secure, &port);
-        if (!path)
-            return "bad address";
-        int r = link_open(wb.host, port, secure, NULL, 0);
-        if (r != PLAT_OK) {
-            link_close();
-            return r == PLAT_ENOENT ? "no such server" : r == PLAT_ENODEV ? "no network (see wifi)"
-                   : r == PLAT_ETIMEDOUT ? "no answer" : "secure connection failed";
-        }
-        int n = snprintf(wb.request, sizeof wb.request,
-                         "%s %s%.*s HTTP/1.1\r\nHost: %s\r\nUser-Agent: picoos/1 (text browser)\r\n"
-                         "Accept: text/html,text/plain\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-                         head ? "HEAD" : "GET", *path == '/' ? "" : "/", (int)strcspn(path, "#"), path, wb.host);
-        if (n >= (int)sizeof wb.request || link_send(wb.request, (size_t)n) != PLAT_OK) {
-            link_close();
-            return "could not send";
-        }
-        reset_page();
-        wb.plain = 0;
+    int html_page = strstr(h->type, "html") != NULL;
+    wb.plain = wb.pre = h->type[0] && !html_page;
+    wb.bad_type = wb.plain && !http_begins(h->type, "text/") && !strstr(h->type, "json") && !strstr(h->type, "xml");
+    return !wb.bad_type;
+}
 
-        size_t line = 0;
-        int in_body = 0, chunk_state = 0; /* chunked: 0 size, 1 data, 2 end of data */
-        unsigned long left = 0;
-        long got;
-        while (!wb.full && (got = link_recv(wb.raw, sizeof wb.raw, WAIT_MS)) > 0) {
-            for (long i = 0; i < got && !wb.full; i++) {
-                unsigned char c = wb.raw[i];
-                if (!in_body) {
-                    if (c != '\n') {
-                        if (c != '\r' && line + 1 < sizeof wb.head)
-                            wb.head[line++] = (char)c;
-                        continue;
-                    }
-                    wb.head[line] = '\0';
-                    if (!line) {
-                        in_body = 1;
-                    } else if (!status) {
-                        const char *sp = strchr(wb.head, ' ');
-                        for (sp = sp ? sp + 1 : ""; *sp >= '0' && *sp <= '9'; sp++)
-                            status = status * 10 + *sp - '0';
-                    } else if (begins(wb.head, "date: ")) {
-                        clock_sync(wb.head + 6);
-                    } else if (begins(wb.head, "content-type: ")) {
-                        wb.plain = !strstr(wb.head, "html");
-                        if (!begins(wb.head + 14, "text/") && !strstr(wb.head, "html") && !strstr(wb.head, "json") &&
-                            !strstr(wb.head, "xml")) {
-                            link_close();
-                            return "not a text page";
-                        }
-                    } else if (begins(wb.head, "transfer-encoding: ")) {
-                        chunked = strstr(wb.head, "chunked") != NULL;
-                    } else if (begins(wb.head, "location: ") && status / 100 == 3) {
-                        moved = resolve(wb.head + 10);
-                    }
-                    line = 0;
-                    continue;
-                }
-                if (chunked) {
-                    if (chunk_state == 0) {
-                        int h = lower(c);
-                        if (c == '\n') {
-                            chunk_state = left ? 1 : 3;
-                        } else if ((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f')) {
-                            if (!line)
-                                left = left * 16 + (unsigned long)(h <= '9' ? h - '0' : h - 'a' + 10);
-                        } else if (c != '\r') {
-                            line = 1; /* an extension: ignore the rest */
-                        }
-                        continue;
-                    }
-                    if (chunk_state == 2) {
-                        if (c == '\n')
-                            chunk_state = 0, line = 0;
-                        continue;
-                    }
-                    if (chunk_state == 3)
-                        continue;
-                    if (!--left)
-                        chunk_state = 2;
-                }
-                if (wb.plain) {
-                    wb.pre = 1;
-                    if (c != '\r')
-                        utf8(c);
-                } else {
-                    html(c);
-                }
-            }
-            if (chunk_state == 3 || (head && in_body) || (moved && in_body))
-                break;
-            if (plat_poll_byte() == 3)
-                break;
-        }
-        link_close();
-        if (moved)
-            continue;
-        if (!status)
-            return "no answer";
-        if (head)
-            return NULL;
-        close_link();
-        if (status >= 400 && !wb.len)
-            return "the server refused";
-        return NULL;
+static int page_data(struct http *h, const char *s, size_t n)
+{
+    (void)h;
+    for (size_t i = 0; i < n && !wb.full; i++) {
+        if (!wb.plain)
+            html((unsigned char)s[i]);
+        else if (s[i] != '\r')
+            utf8((unsigned char)s[i]);
     }
-    return "too many redirects";
+    return !wb.full;
+}
+
+static const char *run(const char *method, int (*start)(struct http *), int (*data)(struct http *, const char *, size_t))
+{
+    wb.http.method = method;
+    wb.http.wait_ms = 15000;
+    wb.http.start = start;
+    wb.http.data = data;
+    return http_run(&wb.http);
+}
+
+/* Fetches the address into the page. Returns 0, or what went wrong. */
+static const char *fetch(void)
+{
+    reset_page();
+    wb.bad_type = 0;
+    const char *why = run("GET", page_start, page_data);
+    close_link();
+    if (wb.bad_type)
+        return "not a text page (get ADDRESS saves it)";
+    if (wb.len)
+        return NULL; /* cut or not: what came is worth reading */
+    return why ? why : wb.http.status >= 400 ? "the server refused" : NULL;
 }
 
 int web_time(void)
 {
     borrow();
-    snprintf(wb.url, sizeof wb.url, "http://example.com/");
-    return !fetch(1) && plat_time() >= 1000000000LL;
+    snprintf(wb.http.url, URL, "http://example.com/");
+    return !run("HEAD", NULL, NULL) && plat_time() >= 1000000000LL;
+}
+
+static void failed(const char *cmd, const char *why)
+{
+    term_error(1);
+    term_puts(cmd);
+    term_puts(": ");
+    say(why);
+    term_error(0);
 }
 
 /* ---- the pager ---- */
@@ -631,46 +492,29 @@ static int ask(int rows, const char *prompt, char *out, size_t n)
     char seq[24];
     snprintf(seq, sizeof seq, "\x1b[%d;1H\x1b[K", rows);
     term_puts(seq);
-    term_puts(prompt);
-    size_t len = 0;
-    for (;;) {
-        int k = term_key();
-        if (k == KEY_ENTER)
-            break;
-        if (k == KEY_EOF || k == 3 || k == 27 || k == KEY_NONE)
-            return 0;
-        if (k == KEY_BACKSPACE && len) {
-            len--;
-            term_puts("\b \b");
-        } else if (k >= 32 && k < 127 && len + 1 < n) {
-            out[len++] = (char)k;
-            term_putc((char)k);
-        }
-    }
-    out[len] = '\0';
-    return len > 0;
+    return term_line(prompt, out, n, 0) > 0;
 }
 
 static void search_url(const char *words)
 {
     static const char hex[] = "0123456789ABCDEF";
-    size_t n = (size_t)snprintf(wb.url, sizeof wb.url, "https://lite.duckduckgo.com/lite/?q=");
-    for (const unsigned char *p = (const unsigned char *)words; *p && n + 4 < sizeof wb.url; p++) {
+    size_t n = (size_t)snprintf(wb.http.url, URL, "https://lite.duckduckgo.com/lite/?q=");
+    for (const unsigned char *p = (const unsigned char *)words; *p && n + 4 < URL; p++) {
         if ((lower(*p) >= 'a' && lower(*p) <= 'z') || (*p >= '0' && *p <= '9'))
-            wb.url[n++] = (char)*p;
+            wb.http.url[n++] = (char)*p;
         else
-            wb.url[n++] = '%', wb.url[n++] = hex[*p >> 4], wb.url[n++] = hex[*p & 15];
+            wb.http.url[n++] = '%', wb.http.url[n++] = hex[*p >> 4], wb.http.url[n++] = hex[*p & 15];
     }
-    wb.url[n] = '\0';
+    wb.http.url[n] = '\0';
 }
 
 /* An address as typed: without http it gets https; words become a search. */
 static void typed(const char *s)
 {
-    if (begins(s, "http://") || begins(s, "https://"))
-        snprintf(wb.url, sizeof wb.url, "%s", s);
+    if (http_begins(s, "http://") || http_begins(s, "https://"))
+        snprintf(wb.http.url, URL, "%s", s);
     else if (strchr(s, '.') && !strchr(s, ' '))
-        snprintf(wb.url, sizeof wb.url, "https://%s", s);
+        snprintf(wb.http.url, URL, "https://%s", s);
     else
         search_url(s);
 }
@@ -682,6 +526,29 @@ static void remember(const char *url)
         wb.backs--;
     }
     snprintf(wb.back[wb.backs++], URL, "%s", url);
+}
+
+/* For | and >, and for `ask`: the whole text, then where its links go. */
+static void print_page(const char *cmd)
+{
+    const char *why = fetch();
+    if (why) {
+        failed(cmd, why);
+        return;
+    }
+    term_data(wb.text, wb.len);
+    term_putc('\n');
+    memcpy(wb.shown, wb.http.url, URL);
+    for (int i = 0; i < wb.links; i++) {
+        memcpy(wb.http.url, wb.shown, URL);
+        if (!http_join(wb.http.url, wb.urls + wb.link_at[i]))
+            continue;
+        unwrap();
+        char mark[16];
+        snprintf(mark, sizeof mark, "[%d] ", i + 1);
+        term_puts(mark);
+        say(wb.http.url);
+    }
 }
 
 static void browse(void)
@@ -699,15 +566,15 @@ static void browse(void)
         if (load) {
             load = 0;
             term_puts("\x1b[H\x1b[2Jloading ");
-            term_text(wb.url);
+            term_text(wb.http.url);
             term_flush();
-            const char *why = fetch(0);
+            const char *why = fetch();
             if (why) {
                 reset_page();
                 for (const char *p = why; *p; p++)
                     put(*p);
             }
-            snprintf(shown, sizeof wb.shown, "%s", wb.url);
+            snprintf(shown, sizeof wb.shown, "%s", wb.http.url);
             top = 0;
             if (wb.full)
                 snprintf(note, sizeof wb.note, "page cut at 24 KB");
@@ -726,8 +593,8 @@ static void browse(void)
             continue;
         } else if (k == KEY_ENTER && number) {
             if (number <= wb.links) {
-                snprintf(wb.url, sizeof wb.url, "%s", shown);
-                if (resolve(wb.urls + wb.link_at[number - 1])) {
+                snprintf(wb.http.url, URL, "%s", shown);
+                if (http_join(wb.http.url, wb.urls + wb.link_at[number - 1])) {
                     unwrap();
                     remember(shown);
                     load = 1;
@@ -751,7 +618,7 @@ static void browse(void)
             for (int r = 0; r < rows - 2; r++)
                 top = line_before(top, cols);
         } else if (k == 'b' && wb.backs) {
-            memmove(wb.url, wb.back[--wb.backs], URL); /* same struct: snprintf may not */
+            memmove(wb.http.url, wb.back[--wb.backs], URL); /* same struct: snprintf may not */
             load = 1;
         } else if (k == 'g' || k == '/') {
             if (ask(rows, k == 'g' ? "go to: " : "search: ", input, sizeof wb.input)) {
@@ -775,6 +642,14 @@ static void browse(void)
     term_puts("\x1b[?1049l");
 }
 
+/* noinline: this buffer is off the stack again before the text web starts its long way down to TLS */
+__attribute__((noinline)) static int in_browser(const char *words, int searching)
+{
+    char ask[sizeof wb.words + 1]; /* not in the lent RAM: the browser takes that */
+    snprintf(ask, sizeof ask, "%s%s", searching ? "?" : "", words);
+    return plat_browse(ask) == PLAT_OK;
+}
+
 void web_cmd(int argc, char **argv)
 {
     borrow();
@@ -784,44 +659,84 @@ void web_cmd(int argc, char **argv)
     for (int i = 1; i < argc && used < sizeof wb.words; i++)
         used += (size_t)snprintf(words + used, sizeof wb.words - used, "%s%s", i > 1 ? " " : "", argv[i]);
     int searching = !strcmp(argv[0], "search");
+    if (!words[0] && term_captured()) {
+        failed(argv[0], "needs words after it");
+        return;
+    }
     if (!words[0] && !searching)
         if (plat_browse("home") == PLAT_OK) /* the browser ran, in the RAM lent above; without it: the small one here */
             return;
-    if (!words[0]) {
-        term_puts(searching ? "search: " : "web address: ");
-        size_t n = 0;
-        for (;;) {
-            int k = term_key();
-            if (k == KEY_ENTER)
-                break;
-            if (k == KEY_EOF || k == 3 || k == 27) {
-                say("");
-                return;
-            }
-            if (k == KEY_BACKSPACE && n) {
-                n--;
-                term_puts("\b \b");
-            } else if (k >= 32 && k < 127 && n + 1 < sizeof wb.words) {
-                words[n++] = (char)k;
-                term_putc((char)k);
-            }
-        }
-        words[n] = '\0';
-        say("");
-        if (!n)
-            return;
-    }
-    char ask[sizeof wb.words + 1];
-    snprintf(ask, sizeof ask, "%s%s", searching ? "?" : "", words);
-    if (plat_browse(ask) == PLAT_OK)
+    if (!words[0] && term_line(searching ? "search: " : "web address: ", words, sizeof wb.words, 0) <= 0)
         return;
-    if (plat_wifi_state() == PLAT_WIFI_OFF || plat_wifi_state() == PLAT_WIFI_JOINING) {
-        for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++)
-            plat_sleep(100);
-    }
+    if (!term_captured() && in_browser(words, searching))
+        return;
+    http_net_wait();
     if (searching)
         search_url(words);
     else
         typed(words);
-    browse();
+    if (term_captured())
+        print_page(argv[0]);
+    else
+        browse();
+}
+
+/* ---- get ---- */
+
+static int file_start(struct http *h)
+{
+    if (h->status >= 400)
+        return 0;
+    if (wb.path[0])
+        fs_begin(&wb.file, wb.path);
+    return !wb.path[0] || wb.file.err == PLAT_OK;
+}
+
+static int file_data(struct http *h, const char *s, size_t n)
+{
+    (void)h;
+    if (!wb.path[0]) {
+        term_data(s, n);
+        return 1;
+    }
+    fs_put(&wb.file, s, n);
+    if ((wb.got + n) / 65536 != wb.got / 65536 && !term_captured()) {
+        char line[32];
+        snprintf(line, sizeof line, "\r%lu KB", (unsigned long)(wb.got + n) / 1024);
+        term_puts(line);
+        term_flush();
+    }
+    wb.got += n;
+    return wb.file.err == PLAT_OK;
+}
+
+void web_get(const char *address, const char *path)
+{
+    borrow();
+    wb.file.h = -1;
+    snprintf(wb.path, sizeof wb.path, "%s", path ? path : "");
+    snprintf(wb.http.url, URL, "%s%s", http_begins(address, "http://") || http_begins(address, "https://") ? "" : "https://",
+             address);
+    http_net_wait();
+    const char *why = run("GET", file_start, file_data);
+    if (!why && wb.http.status >= 400)
+        why = wb.http.status == 404 ? "not found on the server" : "the server refused";
+    if (!why && wb.path[0] && wb.http.whole && !wb.http.length) /* an empty file calls neither */
+        file_start(&wb.http);
+    if (!why && wb.file.err != PLAT_OK)
+        why = fs_error(wb.file.err);
+    if (why)
+        fs_abort(&wb.file);
+    else if (wb.path[0] && fs_commit(&wb.file) != PLAT_OK)
+        why = fs_error(wb.file.err);
+    if (wb.got >= 65536 && !term_captured())
+        term_puts("\r\x1b[K");
+    if (why) {
+        failed("get", why);
+    } else if (wb.path[0]) {
+        char line[40];
+        term_text(wb.path);
+        snprintf(line, sizeof line, ": %lu bytes\n", (unsigned long)wb.got);
+        term_puts(line);
+    }
 }

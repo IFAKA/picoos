@@ -17,9 +17,37 @@ void term_put(const char *s, size_t n);
 void term_puts(const char *s);
 void term_putc(char c);
 void term_text(const char *s); /* control bytes shown as '?' */
+const char *term_ascii(unsigned u); /* the nearest thing the font has; good until the next call */
+char term_plain(char c);       /* '?' for a control byte; new line and tab stay */
+void term_data(const char *s, size_t n); /* a file's bytes: plain on the screen, untouched in a pipe */
 int term_key(void);            /* flushes, then waits for a key */
+int term_line(const char *prompt, char *to, size_t size, int secret); /* its length, -1 on Esc or ^C, -2 a secret that is too long */
 void term_flush(void);
+/* All text of all commands passes here, so a pipe, a > or `ask` can take any command's. */
+typedef void term_sink(const char *s, size_t n);
+void term_pipe(term_sink *to);    /* the shell's | and >; NULL ends it */
+void term_capture(term_sink *to); /* instead of the screen; NULL ends it */
+int term_captured(void);          /* 0 on the screen, 1 in a pipe, 2 captured */
+void term_raw(const char *s, size_t n); /* past the pipe, to the screen or the capture */
+void term_error(int on);          /* 1: this is an error message, it skips the pipe; 0: over */
+int term_failed(void);            /* was there one? forgets it */
 size_t term_ram(void);
+
+/* pipe.c: what stands after a command, | and > */
+#define PIPE_FAILED (-100)      /* the command said an error, so the file was left as it was */
+const char *pipe_filter(int argc, char **argv); /* adds one after the others; NULL, or what is wrong with it */
+void pipe_drop(void);           /* forgets them, when the line turns out wrong */
+void pipe_start(const char *path, int append); /* path: of >, or NULL for the screen */
+int pipe_end(void);
+int pipe_active(void);
+size_t pipe_ram(void);
+
+/* ask.c: Claude, with the shell as its tool */
+void ask_cmd(int argc, char **argv);
+void ask_begin(void);                    /* | ask: a text comes, */
+void ask_feed(const char *s, size_t n);
+void ask_piped(const char *question);    /* and this is asked about it */
+size_t ask_ram(void);                    /* borrowed, above what the web borrows */
 
 /* clock.c: date, alerts (timers, alarms, calendar) and the apps around them */
 void clock_load(void);
@@ -38,6 +66,7 @@ size_t lang_ram(void);
 
 /* web.c: a text browser. `web [ADDRESS]`, `search WORDS`, `date sync` */
 void web_cmd(int argc, char **argv);
+void web_get(const char *address, const char *path); /* path NULL: to the pipe */
 int web_time(void); /* asks a server for the time; 1 on success */
 size_t web_ram(void);
 
@@ -63,6 +92,7 @@ void fs_abort(fs_writer *w);
 
 long fs_slurp(const char *path, char *buf, size_t n); /* bytes read (cut at n), or error */
 int fs_save(const char *path, const void *data, size_t n);
+int fs_copy(const char *from, const char *to);
 size_t fs_ram(void);
 
 void edit_run(const char *path, const char *shown_name);
@@ -87,6 +117,9 @@ int hints_run(const char *cwd, char *out, size_t n, int *line);
 
 void shell_run(void);
 void shell_exec(const char *line); /* one command line, for scripts */
+enum { SHELL_UNKNOWN, SHELL_ASK, SHELL_SAFE };
+extern const char shell_help[];
+int shell_check(const char *line); /* SAFE: only reads, and no hidden file; UNKNOWN: no command; else ASK */
 size_t shell_ram(void);
 
 #endif

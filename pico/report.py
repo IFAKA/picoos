@@ -25,4 +25,6 @@ for i in range(phnum):
 print("RAM (data+bss+heap min+stacks): %d of %d bytes (%.1f KB of 520 KB)" % (ram, 520 * 1024, ram / 1024))
 print("  " + ", ".join(parts))
 print("flash: program %d bytes; files 2 MB at 1 MB (1 MB usable), Wi-Fi record 4 KB at 3 MB" % (flash_end - 0x10000000))
+if any(p.startswith(".scratch_x ") for p in parts): # the 4 KB stack runs on into this empty bank (ask > web > TLS)
+    sys.exit("something is in scratch X: the stack needs it")
 sys.exit("the program reaches the app at 0xFA000" if flash_end > APP_START else 0)

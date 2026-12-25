@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the real binaries through a pseudo-terminal. Usage: check.py BIN..."""
-import fcntl, http.server, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.server, json, os, pty, re, resource, select, shutil, struct, subprocess, sys, tempfile, termios, threading, time
 
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
 HOME, END, DEL = "\x1b[H", "\x1b[F", "\x1b[3~"
@@ -74,13 +74,20 @@ class OS:
         return self.ed(QUIT * presses, rb"\x1b\[\?1049l(.|\n)*" + PROMPT.pattern)
 
     def close(self):
+        if self.log.endswith(b"ask> \x1b[K") or self.log.endswith(b"ask> "):
+            self.keys(EOL, PROMPT)
         os.write(self.fd, ("exit" + EOL).encode())
         while True:
             data = self.read(10)
             if not data:
                 break
             self.log += data
-        _, status = os.waitpid(self.pid, 0)
+        end, done = time.time() + 5, 0
+        while not done:
+            done, status = os.waitpid(self.pid, os.WNOHANG)
+            assert done or time.time() < end, "does not exit: %r" % self.log[-300:]
+            if not done:
+                time.sleep(0.002)
         os.close(self.fd)
         assert status == 0, "exit status %d: %r" % (status, self.log[-3000:])
 
@@ -93,6 +100,44 @@ def put(path, data):
 def get(path):
     with open(path, "rb") as f:
         return f.read()
+
+
+class serve:
+    """A web server on this Mac: pages by path, or for a POST the next of the answers."""
+    def __init__(self, pages, length=None, answers=()):
+        self.asked, self.keys, left = [], [], list(answers)
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, status, data):
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(length or len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                data = pages.get(self.path.split("?")[0])
+                self.reply(200 if data is not None else 404, data or b"")
+
+            def do_POST(h):
+                self.asked.append(json.loads(h.rfile.read(int(h.headers["Content-Length"]))))
+                self.keys.append(h.headers["x-api-key"])
+                data = left.pop(0)
+                h.reply(400 if b'"error"' in data else 200, data)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d" % self.server.server_port
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def test_commands(sh, root, out):
@@ -134,7 +179,7 @@ def test_errors(sh, root, out):
     for line, message in [
         ("nope", "unknown command"), ("cat missing", "no such file"),
         ('echo "open', "missing closing quote"), ("echo a >", "missing file name"),
-        ("ls > x", "only work with echo"), ("cp a", "needs SRC and DST"),
+        ("ls | nope", "nope"), ("ls |", "needs a command on both sides"), ("ls | edit x", "or ask can stand"), ("edit x | wc", "needs the screen"), ("cp a", "needs SRC and DST"),
         ("rm /", "cannot remove"), ("echo x > " + "n" * 300, "too long"),
         ("mkdir " + "n" * 80, "too long"), ("cd " + "a/" * 200, "too long"),
         ("echo " + "a " * 100, "too many arguments"),
@@ -290,20 +335,204 @@ def test_clock_and_alerts(sh, root, out):
 def test_web(sh, root, out):
     page = (b"<html><head><title>t</title><script>var no;</script></head><body><nav>menu</nav>"
             b"<h1>Caf&eacute; &amp; t\xc3\xa9</h1><p>one <a href=\"two\">next</a></p>")
-    web = http.server.HTTPServer(("127.0.0.1", 0), type("H", (http.server.BaseHTTPRequestHandler,), {
-        "log_message": lambda *a: None,
-        "do_GET": lambda h: (h.send_response(200), h.send_header("Content-Type", "text/html"), h.end_headers(),
-                             h.wfile.write(b"<p>second page</p>" if h.path == "/two" else page))}))
-    threading.Thread(target=web.serve_forever, daemon=True).start()
-    try:
-        shown = sh.keys("web http://127.0.0.1:%d/%s" % (web.server_port, EOL), re.compile(rb"q quit"))
+    with serve({"/": page, "/two": b"<p>second page</p>"}) as web:
+        shown = sh.keys("web %s/%s" % (web.url, EOL), re.compile(rb"q quit"))
         assert "Cafe & te" in shown and "next[1]" in shown and "menu" not in shown and "var no" not in shown, shown
         sh.keys("1" + EOL, re.compile(rb"second page(.|\n)*q quit"))
         sh.keys("b", re.compile(rb"Cafe(.|\n)*q quit"))
         sh.keys("q", PROMPT)
-    finally:
-        web.shutdown()
-        web.server_close()
+
+
+def test_web_in_a_pipe(sh, root, out):
+    with serve({"/": b'<h1>Title</h1><p>one <a href="two">next</a></p>'}) as web:
+        assert sh.cmd("web %s/ | grep next" % web.url).split("\n")[0].startswith("one next")
+        assert "[1] %s/two" % web.url in sh.cmd("web %s/ | more" % web.url)
+
+
+def test_get_keeps_every_byte(sh, root, out):
+    data = bytes(range(256)) * 300
+    with serve({"/a/b.bin": data}) as web:
+        assert "b.bin: %d bytes" % len(data) in sh.cmd("get %s/a/b.bin?x=1" % web.url)
+    assert get(root + "/b.bin") == data
+
+
+def test_get_failed_keeps_the_old_file(sh, root, out):
+    put(root + "/f", b"old")
+    with serve({}) as web:
+        assert "not found on the server" in sh.cmd("get %s/no f" % web.url)
+    assert get(root + "/f") == b"old"
+
+
+def test_get_cut_keeps_the_old_file(sh, root, out):
+    put(root + "/f", b"old")
+    with serve({"/cut": b"half"}, length=100) as web:
+        assert sh.cmd("get %s/cut f" % web.url).startswith("get: ")
+    assert get(root + "/f") == b"old"
+
+
+def test_filters(sh, root, out):
+    put(root + "/f", b"red\nGreen\nblue\ngreen tea\n")
+    for line, want in [
+        ("cat f | grep green", "Green\ngreen tea"), ("cat f | grep -v green", "red\nblue"),
+        ("grep blue f", "blue"), ("cat f | head 2", "red\nGreen"), ("cat f | grep green | head 1", "Green"),
+        ("cat f | more", "red\nGreen\nblue\ngreen tea"), ("echo a \\| b", "a | b"),
+    ]:
+        assert sh.cmd(line) == want, (line, sh.log[-200:])
+    assert re.findall(r"\d+", sh.cmd("cat f | wc")) == ["4", "5", "25"]
+
+
+def test_any_command_to_a_file(sh, root, out):
+    sh.cmd("mkdir docs")
+    sh.cmd("ls > list")
+    assert b"docs" in get(root + "/list")
+    sh.cmd("calc 6*7 >> list")
+    assert get(root + "/list").endswith(b"42\n") and b"docs" in get(root + "/list")
+
+
+def test_failed_command_keeps_the_old_file(sh, root, out):
+    put(root + "/f", b"old")
+    assert "no such file" in sh.cmd("cat missing > f")
+    assert get(root + "/f") == b"old"
+
+
+def test_pipe_onto_its_own_file(sh, root, out):
+    put(root + "/f", b"b\na\n")
+    sh.cmd("cat f | grep a > f")
+    assert get(root + "/f") == b"a\n"
+
+
+def says(text):
+    return {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}
+
+
+def runs(command):
+    return {"stop_reason": "tool_use", "content": [
+        {"type": "thinking", "thinking": "", "signature": "s=="},
+        {"type": "tool_use", "id": "t1", "name": "shell", "input": {"command": command}}]}
+
+
+ASK, SURE = re.compile(rb"ask> "), re.compile(rb"run it\? ")
+
+
+def claude(root, *answers):
+    """A server that gives these answers in turn; web.asked is what it got."""
+    web = serve({}, answers=[a if isinstance(a, bytes) else json.dumps(a).encode() for a in answers])
+    put(root + "/.ask_key", b"test-key\n")
+    put(root + "/.ask_url", web.url.encode() + b"/v1/messages")
+    return web
+
+
+def result(web):
+    return web.asked[-1]["messages"][-1]["content"][0]["content"]
+
+
+def ask_test_key_is_hidden_and_saved(sh, root, out):
+    shown = sh.keys("ask key" + EOL + "test-secret" + EOL, re.compile(rb"key saved"))
+    assert "test-secret" not in shown and get(root + "/.ask_key") == b"test-secret"
+
+
+def ask_test_without_a_key(sh, root, out):
+    assert "ask key" in sh.cmd("ask hello")
+
+
+def ask_test_answers(sh, root, out):
+    with claude(root, says("Hola \u2014 \"se\u00f1or\"\nbye")) as web:
+        assert 'Hola - "senor"\r\nbye' in sh.keys("ask hi there" + EOL, ASK)
+    assert web.asked[0]["model"] == "claude-opus-5-6" and web.keys == ["test-key"]
+    assert web.asked[0]["messages"] == [{"role": "user", "content": "hi there"}]
+
+
+def ask_test_next_question_sends_the_talk(sh, root, out):
+    with claude(root, says("one"), says("two")) as web:
+        sh.keys("ask a" + EOL, ASK)
+        sh.keys("b" + EOL, ASK)
+    assert web.asked[1]["messages"] == [{"role": "user", "content": "a"},
+                                        {"role": "assistant", "content": says("one")["content"]}, {"role": "user", "content": "b"}]
+
+
+def ask_test_reading_runs_at_once(sh, root, out):
+    put(root + "/f", b'say "hi"\n')
+    with claude(root, runs("cat f"), says("done")) as web:
+        shown = sh.keys("ask read f" + EOL, ASK)
+    assert "> cat f" in shown and "run it?" not in shown
+    assert result(web) == 'say "hi"\n' and web.asked[1]["messages"][1]["content"] == runs("cat f")["content"]
+    assert web.asked[1]["system"] == web.asked[0]["system"]
+
+
+def ask_test_yes_writes(sh, root, out):
+    with claude(root, runs('echo "a\nb" > new'), says("done")):
+        sh.keys("ask write" + EOL, SURE)
+        sh.keys("y", ASK)
+    assert get(root + "/new") == b"a\nb\n"
+
+
+def ask_test_asks_first(sh, root, out):
+    """Whatever changes something, reads a hidden file or uses the network waits for a yes."""
+    put(root + "/f", b"keep")
+    risky = ["rm f", "ls > f", "cat /.ask_key", "grep t .ask_key", "cat f | grep e >> f", "web http://127.0.0.1:1/", "cp f g",
+             "get http://127.0.0.1:1/ f"]
+    with claude(root, *[runs(line) for line in risky], says("ok")) as web:
+        sh.keys("ask go" + EOL, SURE)
+        for line in risky[1:]:
+            sh.keys("n", SURE)
+            assert result(web) == "The user said no to this command.", line
+        sh.keys("n", ASK)
+    assert get(root + "/f") == b"keep" and "test-key" not in json.dumps(web.asked)
+
+
+def ask_test_find_leaves_the_key_out(sh, root, out):
+    with claude(root, runs("find test-key"), runs("ls"), says("ok")) as web:
+        sh.keys("ask go" + EOL, ASK)
+    assert not any("test-key" in m["content"][0]["content"] for m in web.asked[2]["messages"][2::2])
+
+
+def ask_test_not_a_command_is_refused(sh, root, out):
+    """The screen's own, itself, and plain words, which could mean anything."""
+    lines = ["edit f", "ask me", "ls | ask me", "delete the file f"]
+    with claude(root, *[runs(line) for line in lines], says("ok")) as web:
+        sh.keys("ask go" + EOL, ASK)
+    for m in web.asked[-1]["messages"][2::2]:
+        said = m["content"][0]["content"]
+        assert "not a command that can run here" in said or "not inside another command" in said, m
+
+
+def ask_test_web_page_keeps_the_talk(sh, root, out):
+    with serve({"/": b"<p>" + b"word " * 9000 + b"</p>"}) as page, \
+            claude(root, runs("web %s/" % page.url), says("read it")) as web:
+        sh.keys("ask read" + EOL, SURE)
+        assert "read it" in sh.keys("y", ASK)
+    assert result(web).startswith("word word") and "cut here" in result(web)
+    assert web.asked[1]["messages"][0] == web.asked[0]["messages"][0]
+
+
+def ask_test_piped_text(sh, root, out):
+    put(root + "/f", b"x [1] \xff caf\xc3\xa9\n")
+    with claude(root, says("ok")) as web:
+        sh.keys("cat f | ask what is it" + EOL, ASK)
+    assert web.asked[0]["messages"] == [{"role": "user", "content": "x [1] ? caf\u00e9\n\n\nwhat is it"}]
+
+
+def ask_test_error_is_shown_and_forgotten(sh, root, out):
+    with claude(root, {"type": "error", "error": {"message": "credit is too low"}}, says("ok")) as web:
+        assert "credit is too low" in sh.keys("cat .ask_url | ask a" + EOL, ASK)
+        sh.keys("b" + EOL, ASK)
+    assert web.asked[1]["messages"] == [{"role": "user", "content": "b"}]
+
+
+def ask_test_long_talk_stops_clean(sh, root, out):
+    with claude(root, *[says("x" * 11000)] * 9) as web:
+        for i in range(9):
+            shown = sh.keys(("ask a" if not i else "b") + EOL, ASK)
+            if "this talk is full" in shown:
+                break
+    assert i > 3 and "this talk is full" in shown and web.asked
+
+
+def ask_test_broken_answers(sh, root, out):
+    for bad in (b"", b"{", b'{"stop_reason":"tool_use","content":[{"type":"tool_use","id"', b"[[[[", b'"\\', b"<html>"):
+        with claude(root, bad):
+            assert "the server gave no answer" in sh.keys("ask a" + EOL, ASK)
+            sh.keys(EOL, PROMPT)
 
 
 def test_do_apps(sh, root, out):
@@ -359,7 +588,7 @@ def test_find(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "link", "find", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "find", "nl"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:
@@ -372,10 +601,11 @@ def check_ram(binary):
 
 
 def main():
-    tests = [v for k, v in globals().items() if k.startswith("test_")]
     failed = 0
     for binary in sys.argv[1:]:
         binary = os.path.abspath(binary)
+        kinds = ("test_", "ask_test_") if "asan" in binary else ("test_",)  # only that build takes a pretend Claude
+        tests = [v for k, v in globals().items() if k.startswith(kinds)]
         for test in tests:
             out = tempfile.mkdtemp(prefix="picoos-")
             root = os.path.join(out, "root")

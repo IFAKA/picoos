@@ -1,13 +1,13 @@
 CC ?= cc
 # the sentence -> action part is the sibling repo ../nl (like ../yt)
-# ../nl next to os, or ../../../nl from a lane in .lanes/os/X
-NL ?= $(firstword $(wildcard ../nl ../../../nl))
+# ../nl next to os, or from a lane in .lanes/os/X or .claude/worktrees/X
+NL ?= $(firstword $(wildcard ../nl ../../../nl ../../../../nl))
 NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
 NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
-SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/link.c src/find.c src/hints.c src/plat_posix.c
-HDR = src/os.h src/plat.h src/keys.h $(NL)/src/nl.h src/link.h
+SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/find.c src/hints.c src/plat_posix.c
+HDR = src/os.h src/plat.h src/keys.h $(NL)/src/nl.h src/link.h src/http.h src/ask_roots.h
 OBJ = $(SRC:src/%.c=build/%.o) $(NL_OBJ)
 
 # TLS for ssh: a local copy of mbedTLS 3.6 (the SDK submodule is not checked out)
@@ -38,13 +38,13 @@ build/%.o: $(NL)/src/%.c $(HDR) Makefile
 # frame limit off: sanitizers inflate stack frames
 build/picoos-asan: $(SRC) $(NL_SRC) $(HDR) $(MBEDLIB) Makefile
 	@mkdir -p build
-	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SRC) $(NL_SRC) $(MBEDLIB) -lm
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -DASK_TEST -o $@ $(SRC) $(NL_SRC) $(MBEDLIB) -lm
 
 run: picoos-mac
 	./picoos-mac
 
 # the real console, font and flash store over a fake screen and flash
-SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/link.c src/find.c src/hints.c src/console.c src/lcd.c src/flashfs.c src/core.c apps/hello/hello.c tests/sim.c
+SIM_SRC = $(NL_SRC) src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/link.c src/find.c src/hints.c src/console.c src/lcd.c src/flashfs.c src/core.c apps/hello/hello.c tests/sim.c
 build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
@@ -53,13 +53,21 @@ build/hidkeys-test: tests/hidkeys.c src/hidkeys.c src/hidkeys.h src/keys.c src/p
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/hidkeys.c src/hidkeys.c src/keys.c
 
+# the parts share nothing, so they run at the same time
+CHECKS = check-keys check-mac check-asan check-sim
 check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test
+	@$(MAKE) --no-print-directory -j4 $(CHECKS)
+check-keys:
 	build/hidkeys-test
-	python3 tests/check.py ./picoos-mac build/picoos-asan
+check-mac:
+	python3 tests/check.py ./picoos-mac
+check-asan:
+	python3 tests/check.py build/picoos-asan
+check-sim:
 	python3 tests/sim.py build/sim/picoos-sim
 
 # the player: github.com/IFAKA/pico-player
-YT ?= ../player
+YT ?= $(firstword $(wildcard ../player ../../../../player))
 PICO_SDK_PATH ?= $(HOME)/pico-sdk
 PICO_TC ?= $(HOME)/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin
 pico:
@@ -79,7 +87,7 @@ hello:
 	$(PICO_TC)/arm-none-eabi-size build/hello.elf
 
 # one file with everything, for people who do not build: build/picoos.uf2
-BROWSER ?= ../browser
+BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))
 release: pico
 	mkdir -p $(BROWSER)/build
 	$(MAKE) -C $(BROWSER) pico PICO_TC=$(PICO_TC) OS=$(CURDIR)
@@ -88,4 +96,4 @@ release: pico
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check clean pico hello release
+.PHONY: all run check $(CHECKS) clean pico hello release

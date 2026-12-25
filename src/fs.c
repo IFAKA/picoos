@@ -168,3 +168,14 @@ int fs_save(const char *path, const void *data, size_t n)
         fs_put(&saver, data, n);
     return fs_commit(&saver);
 }
+
+int fs_copy(const char *from, const char *to)
+{
+    int r = fs_begin(&saver, to);
+    if (r == PLAT_OK)
+        r = fs_append_file(&saver, from);
+    if (r == PLAT_OK)
+        return fs_commit(&saver);
+    fs_abort(&saver);
+    return r;
+}
