@@ -72,7 +72,8 @@ the certificate must end in one of the roots in `roots.c`. SMTP port 587, or `+`
 
 Telegram (`tg.c`, MTProto 2.0 straight to Telegram's servers, no TLS): `tg login` signs in once (your own api id and hash from my.telegram.org, phone, code, the
 2-step password if there is one: it never leaves the Pico, only a proof does), `tg logout` ends it.
-`tg` lists the chats (`tg WORDS` searches; n/p older/newer, / search; opening a chat and writing come next). `src/tg_table.h`, made by `tools/tl.py` from the public
+`tg` lists the chats (`tg WORDS` searches; n/p older/newer, / search). Enter or `tg N` (Nth chat of the list last shown) opens one: its text is a `web` page,
+the line typed stands under it (Enter sends, Esc leaves, Up/Down scroll and load older/newer, Ctrl-U/W erase). A line sent again after no answer keeps its random id, so it arrives once. New messages do not appear by themselves yet, and nothing is marked read. `src/tg_table.h`, made by `tools/tl.py` from the public
 schema, says what every object in an answer holds, so all of it can be stepped over; a newer layer needs a new table and new ids. `tg`'s data stands at `LENT_MAIL`.
 `/.tg` keeps the server, the api id and the account's key: plain bytes, not encrypted. The servers prove themselves with the RSA key in `tg.c`; the one prime it accepts was
 checked on the Mac. If Telegram changes either, `tg` says so and the tables need an update. Time comes from the server, so a wrong clock does not matter. All its data
@@ -120,7 +121,7 @@ stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers 
 - [x] 1 shell + files + editor (host)
 - [x] 2 own small Claude agent (`ask`; tested on the Mac with a pretend Claude, and up to "key not accepted" on the real one; not on the board yet)
 - [x] 2b `mail` (tested with a pretend server; the real servers only up to the certificate; not with a real account, not on the board yet)
-- [ ] 3 Telegram (`tg`): connection (Mac: pretend and real servers) and sign-in and the list of chats (pretend server only) done, not on the board yet; then read, write. After that Teams
+- [ ] 3 Telegram (`tg`): connection (Mac: pretend and real servers) and sign-in, chats, reading and writing (pretend server only) done, not on the board yet; then new messages by themselves and read marks. After that Teams
 - [x] Pico port code: SPI screen, keys over USB serial, files in flash (builds; tested on the Mac sim only)
 - [ ] Pico port on the board: flash it, check screen, keys, save + power off
 - [ ] keyboard plugged into the Pico

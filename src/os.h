@@ -93,6 +93,10 @@ int web_text_byte(unsigned char c);     /* 0: the page is full */
 char *web_text(size_t *len);
 void web_text_cut(size_t len);          /* forgets what is after it */
 void web_text_show(const char *note);
+/* the screen lines of that text: where one ends and the next starts, the one before, and a screen of them from `top` */
+size_t web_line_end(size_t at, int cols, size_t *next);
+size_t web_line_before(size_t top, int cols);
+void web_draw(size_t top, int rows, int cols, const char *note); /* note: the last row; NULL never */
 int web_time(void); /* asks a server for the time; 1 on success */
 size_t web_ram(void);
 
@@ -140,9 +144,10 @@ size_t ssh_ram(void);
 /* share.c: files to and from a phone, over a web page */
 void share_cmd(const char *path, const char *shown_name);
 
-/* tg.c: Telegram: the sign-in and the list of chats */
+/* tg.c: Telegram: the sign-in, the list of chats and one chat */
 void tg_cmd(int argc, char **argv);
 size_t tg_lent(void); /* borrowed while it runs, above the text page of web */
+size_t tg_ram(void);  /* static */
 
 /* hints.c: letters on the things on the screen. out: text to type or a command to run */
 enum { HINT_NONE, HINT_TYPE, HINT_RUN };

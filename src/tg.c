@@ -83,6 +83,9 @@ struct peer {
     uint8_t kind;
 };
 
+static struct peer listed[LISTED]; /* the list last shown: `tg N` is its Nth, though the order has changed since */
+static int listed_n;
+
 struct many { /* a list in an answer: where each of its elements starts */
     int n;
     uint16_t at[MARKS];
@@ -127,6 +130,11 @@ struct tg {
         int id;
         struct peer peer;
     } pages[PAGES], next; /* where each page starts, and the one after this */
+    struct peer chat;    /* the one that is open */
+    char title[40], draft[1001]; /* the line being typed, UTF-8 */
+    size_t draft_len, top;       /* top: where the screen starts in the text */
+    uint64_t random;             /* goes with the draft, so that it arrives once */
+    int first, last, newest, dir, group, broadcast, full; /* first, last: the ids shown; newest: none are after */
     unsigned char work[512], out[PACKET], in[6 * PACKET], plain[12 * PACKET];
 };
 #define t (*(struct tg *)((char *)plat_lent() + LENT_MAIL)) /* the text page of web.c stands below */
@@ -135,6 +143,11 @@ _Static_assert(LENT_MAIL + sizeof(struct tg) <= PLAT_LENT, "tg must fit in the l
 size_t tg_lent(void)
 {
     return sizeof(struct tg);
+}
+
+size_t tg_ram(void)
+{
+    return sizeof listed + sizeof listed_n;
 }
 
 static int fail(const char *why)
@@ -965,6 +978,18 @@ static void explain(void)
         { "PHONE_NUMBER_FLOOD", "too many tries with this number, wait a day" },
         { "PHONE_PASSWORD_FLOOD", "too many tries with this number, wait a day" },
         { "API_ID_INVALID", "Telegram does not know this api id and hash" },
+        { "CHAT_WRITE_FORBIDDEN", "you may not write here" },
+        { "CHAT_SEND_PLAIN_FORBIDDEN", "you may not write here" },
+        { "CHAT_RESTRICTED", "you may not write here" },
+        { "USER_BANNED_IN_CHANNEL", "Telegram does not let you write in groups for now" },
+        { "CHAT_ADMIN_REQUIRED", "only admins may do that" },
+        { "USER_IS_BLOCKED", "they have blocked you" },
+        { "YOU_BLOCKED_USER", "you have blocked them: unblock them in the app" },
+        { "CHANNEL_PRIVATE", "this group or channel is closed to you" },
+        { "INPUT_USER_DEACTIVATED", "that account is deleted" },
+        { "PRIVACY_PREMIUM_REQUIRED", "they take messages only from contacts and Premium" },
+        { "PEER_FLOOD", "Telegram holds you back for now: too many messages to strangers" },
+        { "MESSAGE_TOO_LONG", "the message is too long" },
     };
     unsigned wait;
     if (t.why || !t.error[0])
@@ -974,6 +999,11 @@ static void explain(void)
             t.why = words[i][1];
     if (t.why)
         return;
+    if (sscanf(t.error, "SLOWMODE_WAIT_%u", &wait) == 1) {
+        snprintf(t.text, sizeof t.text, "slow mode: wait %u s", wait);
+        t.why = t.text;
+        return;
+    }
     if (sscanf(t.error, "FLOOD_WAIT_%u", &wait) == 1)
         snprintf(t.text, sizeof t.text, "too many tries, wait %u minutes", wait / 60 + 1);
     else
@@ -1540,7 +1570,7 @@ struct message {
     uint32_t kind, flags, date;
     int id;
     struct peer from, to; /* from: NOBODY when it is not said */
-    const unsigned char *text;
+    const unsigned char *text, *fwd;
     size_t len;
 };
 
@@ -1565,8 +1595,10 @@ static void read_message(struct message *m)
     if (m->flags & 1 << 28)
         get_peer();
     if (!service) {
-        if (m->flags & 4)
-            skip(); /* fwd_from */
+        if (m->flags & 4) {
+            m->fwd = t.p;
+            skip();
+        }
         if (m->flags & 1 << 11)
             get64();
         if (more & 1)
@@ -1851,6 +1883,8 @@ static int load_list(void)
     t.rows = rows;
     t.more = !t.found && kind == 0x71e094f3 && t.dialogs.n >= limit / 2;
     t.sel = 0;
+    memcpy(listed, t.peers, sizeof listed);
+    listed_n = rows;
     return 1;
 }
 
@@ -1906,6 +1940,330 @@ static void note_error(void)
     t.unknown = 0;
 }
 
+/* ---- one chat: its text is a page of web.c, the line being typed stands under it ---- */
+
+enum { LATEST, OLDER, NEWER };
+
+static void ask_history(int limit)
+{
+    begin(0x4423e6c5); /* messages.getHistory */
+    put_peer(&t.chat);
+    put32((uint32_t)(t.dir == OLDER ? t.first : t.dir == NEWER ? t.last : 0));
+    put32(0);
+    put32((uint32_t)(t.dir == NEWER ? -limit : 0));
+    put32((uint32_t)limit);
+    put32(0);
+    put32((uint32_t)(t.dir == NEWER ? t.last : 0));
+    put64(0);
+}
+
+static void say_text(const char *s)
+{
+    while (*s)
+        t.full |= !web_text_byte((unsigned char)*s++);
+}
+
+/* Who forwarded it from, out of the header at m->fwd */
+static void forwarded(const struct message *m, char *to, size_t size)
+{
+    unsigned char *back = t.p;
+    t.p = (unsigned char *)m->fwd;
+    get32();
+    uint32_t flags = get32();
+    struct peer p = { 0 };
+    char name[40] = "";
+    if (flags & 1)
+        p = get_peer();
+    if (flags & 1 << 5)
+        word(name, sizeof name);
+    else if (p.kind)
+        who(&p, name, sizeof name, NULL, 0);
+    snprintf(to, size, name[0] ? "(from %s) " : "(forwarded) ", name);
+    t.p = back;
+}
+
+/* One message as a paragraph, under a line with the day when it is another day than the one before */
+static void paragraph(const struct message *m, char *day)
+{
+    char date[16], head[96], label[ROW], name[40] = "";
+    long long at = clock_local(m->date, date, sizeof date);
+    if (strcmp(date, day)) {
+        snprintf(day, sizeof date, "%s", date);
+        snprintf(head, sizeof head, "-- %s --\n", date);
+        say_text(head);
+    }
+    struct peer from = m->from;
+    if (m->flags & 2)
+        snprintf(name, sizeof name, "me");
+    else if (t.group && from.kind)
+        who(&from, name, sizeof name, NULL, 0);
+    else if (!t.broadcast)
+        snprintf(name, sizeof name, "%s", t.title);
+    snprintf(head, sizeof head, "%02d:%02d %s%s", (int)(at % 86400 / 3600), (int)(at % 3600 / 60), name,
+             !name[0] ? "" : m->kind == 0x7a800e0a ? " " : ": ");
+    say_text(head);
+    if (m->kind == 0x7a800e0a) {
+        action_label(label, sizeof label);
+        say_text(label);
+    } else {
+        if (m->fwd) {
+            forwarded(m, label, sizeof label);
+            say_text(label);
+        }
+        label[0] = '\0';
+        if (m->flags & 1 << 9)
+            media_label(label, sizeof label);
+        say_text(label);
+        if (label[0] && m->len)
+            say_text(" ");
+        screen_text((char *)t.out, sizeof t.out, m->text, m->len, 1); /* t.out is free between two questions */
+        say_text((char *)t.out);
+    }
+    say_text("\n");
+}
+
+/* Writes the messages of the answer into the page, the oldest first. What does not fit is left out at the far end */
+static void page_of(void)
+{
+    int newest = 0, oldest = t.messages.n - 1;
+    for (;;) {
+        char day[16] = "";
+        int first = 0, last = 0;
+        web_text_new();
+        web_text_kind(0);
+        t.full = 0;
+        for (int i = oldest; i >= newest; i--) {
+            struct message m;
+            seek(t.messages.at[i]);
+            read_message(&m);
+            if (m.kind != 0x95ef6f2b && m.kind != 0x7a800e0a)
+                continue;
+            paragraph(&m, day);
+            first = first ? first : m.id;
+            last = m.id;
+        }
+        t.first = first;
+        t.last = last;
+        if (!t.full || oldest <= newest)
+            break;
+        if (t.dir == NEWER)
+            newest++;
+        else
+            oldest--;
+    }
+}
+
+/* Loads the newest messages, or the ones before or after those shown. 0: see t.why or t.error; -1: there are none */
+static int load_history(int dir)
+{
+    t.dir = dir;
+    uint32_t kind = fetch(ask_history, 30);
+    if (!kind)
+        return 0;
+    if (kind == 0x5f206716) { /* messagesSlice */
+        uint32_t flags = get32();
+        get32();
+        if (flags & 1)
+            get32();
+        if (flags & 4)
+            get32();
+        if (flags & 8)
+            skip();
+    } else if (kind == 0xc776ba4e) { /* channelMessages */
+        uint32_t flags = get32();
+        get(8);
+        if (flags & 4)
+            get32();
+    } else if (kind != 0x1d73e7ea)
+        return fail("strange answer");
+    each(&t.messages);
+    each(NULL); /* topics */
+    each(&t.chats);
+    each(&t.users);
+    if (t.bad)
+        return fail(t.unknown ? "Telegram sent something new: picoos needs an update" : "strange answer");
+    if (!t.messages.n && dir != LATEST)
+        return -1;
+    struct peer p = t.chat;
+    uint32_t about = who(&p, t.title, sizeof t.title, NULL, 0);
+    t.group = p.kind == CHAT || (p.kind == CHANNEL && about & 1 << 8);
+    t.broadcast = p.kind == CHANNEL && !t.group;
+    page_of();
+    if (t.bad)
+        return fail("strange answer");
+    t.newest = dir == LATEST || (dir == NEWER && t.messages.n < 2);
+    return 1;
+}
+
+/* The line being typed as it is drawn, "> " first. Returns the rows it takes and where its last one starts */
+static int input_rows(char *to, size_t size, int cols)
+{
+    snprintf(to, size, "> ");
+    screen_text(to + 2, size - 2, (const unsigned char *)t.draft, t.draft_len, 0);
+    return (int)(strlen(to) / (size_t)cols) + 1;
+}
+
+/* Where the last screen of the text starts, for so many rows */
+static size_t end_top(int rows, int cols)
+{
+    size_t top;
+    web_text(&top);
+    while (rows--)
+        top = web_line_before(top, cols);
+    return top;
+}
+
+static int text_rows(void)
+{
+    int rows, cols;
+    plat_screen_size(&rows, &cols);
+    int typing = input_rows((char *)t.out, sizeof t.out, cols);
+    return rows - 1 - (typing < 5 ? typing : 5);
+}
+
+static void show_chat(void)
+{
+    int rows, cols;
+    char status[128];
+    plat_screen_size(&rows, &cols);
+    int height = text_rows(); /* t.out holds the input line now */
+    if (t.note[0])
+        snprintf(status, sizeof status, "%s", t.note);
+    else
+        snprintf(status, sizeof status, "%.24s  Enter send  Esc back", t.title);
+    web_draw(t.top, height + 1, cols, status);
+    const char *s = (const char *)t.out;
+    size_t n = strlen(s), at = n / (size_t)cols + 1 > 5 ? (n / (size_t)cols - 4) * (size_t)cols : 0;
+    for (int row = height + 2; row <= rows; row++, at += (size_t)cols) {
+        go(row, 1);
+        term_put(s + at, n - at < (size_t)cols ? n - at : (size_t)cols);
+    }
+    term_flush();
+}
+
+static void ask_send(int limit)
+{
+    (void)limit;
+    begin(0x545cd15a); /* messages.sendMessage */
+    put32(0);
+    put_peer(&t.chat);
+    put_text(t.draft, t.draft_len);
+    put64(t.random);
+}
+
+/* Sends the line. The number that goes with it stays until the line changes: Telegram takes it only once */
+static int send_line(void)
+{
+    if (!t.random && !randoms(&t.random, 8))
+        return 0;
+    if (!fetch(ask_send, 1) && strcmp(t.error, "RANDOM_ID_DUPLICATE"))
+        return 0;
+    t.error[0] = '\0';
+    t.draft_len = 0;
+    t.random = 0;
+    return 1;
+}
+
+static void erase(int word_too)
+{
+    int letters = 0;
+    while (t.draft_len) {
+        unsigned char c = (unsigned char)t.draft[t.draft_len - 1];
+        if (word_too && c == ' ' && letters)
+            break;
+        letters |= c != ' ';
+        t.draft_len--;
+        if (!word_too && (c & 0xC0) != 0x80)
+            break;
+    }
+    t.random = 0;
+}
+
+/* The chat with p, until Esc. 0: it could not be read; t.why or t.error says why */
+static int open_chat(const struct peer *p)
+{
+    t.chat = *p;
+    t.draft_len = 0;
+    t.random = 0;
+    t.note[0] = '\0';
+    if (load_history(LATEST) <= 0)
+        return 0;
+    int rows, cols;
+    plat_screen_size(&rows, &cols);
+    t.top = end_top(text_rows(), cols);
+    for (;;) {
+        show_chat();
+        t.note[0] = '\0';
+        int k = term_key(), ok = 1, dir = -1, height = text_rows();
+        size_t len, end = end_top(height, cols), next;
+        web_text(&len);
+        if (k == 27 || k == 3 || k == KEY_EOF)
+            break;
+        if (k == KEY_UP) {
+            if (t.top)
+                t.top = web_line_before(t.top, cols);
+            else
+                dir = OLDER;
+        } else if (k == KEY_DOWN) {
+            if (t.top < end) {
+                web_line_end(t.top, cols, &next);
+                t.top = next;
+            } else if (!t.newest)
+                dir = NEWER;
+        } else if (k == KEY_HOME)
+            t.top = 0;
+        else if (k == KEY_END)
+            t.top = end;
+        else if (k == KEY_ENTER) {
+            if (t.draft_len && (ok = send_line()))
+                dir = LATEST;
+        } else if (k == KEY_BACKSPACE)
+            erase(0);
+        else if (k == ('U' & 31)) {
+            t.draft_len = 0;
+            t.random = 0;
+        } else if (k == ('W' & 31))
+            erase(1);
+        else if (k >= 32 && k < 256 && k != 127) {
+            if (t.draft_len < sizeof t.draft - 1) {
+                t.draft[t.draft_len++] = (char)k;
+                t.random = 0;
+            }
+            if (t.top >= end) /* the text stays at its end while the line grows */
+                t.top = end_top(text_rows(), cols);
+        }
+        if (dir >= 0) {
+            int got = load_history(dir);
+            ok = got != 0;
+            if (got > 0)
+                t.top = dir == NEWER ? 0 : end_top(text_rows(), cols);
+            else if (got < 0) {
+                t.newest |= dir == NEWER;
+                snprintf(t.note, sizeof t.note, "no %s messages", dir == OLDER ? "older" : "newer");
+            }
+        }
+        if (!ok && t.error[0] && t.code == 401)
+            return 0; /* ended from another device */
+        if (!ok)
+            note_error();
+    }
+    return 1;
+}
+
+/* `tg N`: the Nth chat of the list that was last shown */
+static void open_number(int n)
+{
+    if (!listed_n && !load_list())
+        return;
+    if (n < 1 || n > listed_n) {
+        fail("no chat with that number: tg shows the list");
+        return;
+    }
+    term_puts("\x1b[?1049h");
+    open_chat(&listed[n - 1]);
+    term_puts("\x1b[?1049l");
+}
+
 /* `tg` and `tg WORDS`, until q */
 static void chats(void)
 {
@@ -1932,8 +2290,12 @@ static void chats(void)
             t.sel++;
         else if ((k == 'k' || k == KEY_UP) && t.sel)
             t.sel--;
-        else if ((k == KEY_ENTER || k == 'l' || k == KEY_RIGHT) && t.rows)
-            snprintf(t.note, sizeof t.note, "reading a chat comes later");
+        else if ((k == KEY_ENTER || k == 'l' || k == KEY_RIGHT) && t.rows) {
+            int was = t.sel;
+            struct peer p = t.peers[t.sel];
+            ok = open_chat(&p) && load_list(); /* the order has changed, maybe */
+            t.sel = was < t.rows ? was : 0;
+        }
         else if (k == 'n' && t.more && t.page + 1 < PAGES) {
             t.pages[t.page + 1] = t.next;
             t.page++;
@@ -1980,12 +2342,17 @@ void tg_cmd(int argc, char **argv)
         t.why = "tg login or tg logout";
     else if (in && known)
         fail("signed in already (tg logout ends it)");
-    else if (in && !t.why)
-        login(); else if (!known)
+    else if (in && !t.why) {
+        listed_n = 0; /* another account's chats */
+        login();
+    } else if (!known)
         fail("not signed in, type: tg login");
     else {
-        if (out)
+        if (out) {
+            listed_n = 0;
             log_out();
+        } else if (argc == 2 && what[0] && strspn(what, "0123456789") == strlen(what))
+            open_number(atoi(what));
         else {
             size_t n = 0;
             for (int i = 1; i < argc && n + 1 < sizeof t.words; i++)

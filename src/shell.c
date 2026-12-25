@@ -324,7 +324,7 @@ const char shell_help[] =
     "music [WORDS]        songs from YouTube Music (n next)\n"
     "apps                 programs in flash\n"
     "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
-    "tg [WORDS]           Telegram chats; WORDS: search\n"
+    "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1  brightness 50\n"
@@ -558,11 +558,11 @@ static void cmd_mem(void)
     size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
     char text[400];
     snprintf(text, sizeof text,
-             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  mail   %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  mail   %u\n  ask    %u\n  tg     %u\n",
+             "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  mail   %u\n  tg     %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  mail   %u\n  ask    %u\n  tg     %u\n",
              (unsigned)shell, (unsigned)term,
              (unsigned)net, (unsigned)ssh, (unsigned)nlram,
-             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find, (unsigned)mail_ram(),
-             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find + mail_ram()), (unsigned)edit, (unsigned)web,
+             (unsigned)clk, (unsigned)lang, (unsigned)files, (unsigned)find, (unsigned)mail_ram(), (unsigned)tg_ram(),
+             (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find + mail_ram() + tg_ram()), (unsigned)edit, (unsigned)web,
              (unsigned)mail_lent(), (unsigned)ask_ram(), (unsigned)tg_lent());
     term_puts(text);
 }

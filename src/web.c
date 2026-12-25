@@ -471,7 +471,7 @@ static void failed(const char *cmd, const char *why)
 /* ---- the pager ---- */
 
 /* Where the screen line starting at `at` ends; *next is where the following one starts. */
-static size_t line_end(size_t at, int cols, size_t *next)
+size_t web_line_end(size_t at, int cols, size_t *next)
 {
     size_t i = at, space = 0;
     for (int col = 0; i < wb.len && wb.text[i] != '\n' && col < cols; col++) {
@@ -492,11 +492,13 @@ static size_t line_end(size_t at, int cols, size_t *next)
     return i;
 }
 
-static size_t line_before(size_t top, int cols)
+size_t web_line_before(size_t top, int cols)
 {
-    size_t at = 0, next;
+    size_t at = top ? top - 1 : 0, next;
+    while (at && wb.text[at - 1] != '\n') /* a screen line starts after a new line: no need to walk from the top */
+        at--;
     while (at < top) {
-        line_end(at, cols, &next);
+        web_line_end(at, cols, &next);
         if (next >= top)
             break;
         at = next;
@@ -504,12 +506,12 @@ static size_t line_before(size_t top, int cols)
     return at;
 }
 
-static void draw(size_t top, int rows, int cols, const char *note)
+void web_draw(size_t top, int rows, int cols, const char *note)
 {
     term_puts("\x1b[?25l\x1b[H\x1b[2J");
     size_t at = top, next;
     for (int r = 0; r < rows - 1 && at < wb.len; r++, at = next) {
-        size_t end = line_end(at, cols, &next);
+        size_t end = web_line_end(at, cols, &next);
         term_put(wb.text + at, end - at);
         term_puts("\r\n");
     }
@@ -613,7 +615,7 @@ static void browse(int loaded)
             if (wb.full)
                 snprintf(note, sizeof wb.note, "page cut at 24 KB");
         }
-        draw(top, rows, cols, note);
+        web_draw(top, rows, cols, note);
         note[0] = '\0';
         int k = term_key();
         size_t next;
@@ -637,15 +639,15 @@ static void browse(int loaded)
                 }
             }
         } else if (k == KEY_DOWN || k == 'j' || k == KEY_ENTER) {
-            line_end(top, cols, &next);
+            web_line_end(top, cols, &next);
             if (next < wb.len)
                 top = next;
         } else if (k == KEY_UP || k == 'k') {
-            top = line_before(top, cols);
+            top = web_line_before(top, cols);
         } else if (k == ' ' || k == 'n' || k == 'l' || k == KEY_RIGHT) {
             size_t at = top;
             for (int r = 0; r < rows - 2 && at < wb.len; r++, at = next)
-                line_end(at, cols, &next);
+                web_line_end(at, cols, &next);
             if (at < wb.len)
                 top = at;
         } else if (k == 'g' || k == KEY_HOME) {
@@ -653,7 +655,7 @@ static void browse(int loaded)
         } else if (k == 'p' || k == 'h' || k == KEY_LEFT || k == 'G' || k == KEY_END) {
             top = k == 'G' || k == KEY_END ? wb.len : top;
             for (int r = 0; r < rows - 2; r++)
-                top = line_before(top, cols);
+                top = web_line_before(top, cols);
         } else if ((k == 'b' || k == 27 || k == KEY_BACKSPACE) && wb.backs) {
             if (!wb.back[wb.backs - 1][0])
                 break; /* back to the mail, which is gone from the page */

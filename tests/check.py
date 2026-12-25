@@ -1191,11 +1191,11 @@ class Talk:
         for text in texts:
             self.say(text)
 
-    def say(self, text="", out=False, sender=0, date=None, media=b"", action=b""):
+    def say(self, text="", out=False, sender=0, date=None, media=b"", action=b"", fwd=""):
         """sender: who, in a group. Each message is a minute after the one before it."""
         number = self.messages[-1][0] + 1 if self.messages else 1
         date = date or 1700000000 + self.id % 1000 * 3600 + number * 60
-        self.messages.append((number, date, text, out, sender, media, action))
+        self.messages.append((number, date, text, out, sender, media, action, fwd))
         return self
 
     def peer(self):
@@ -1216,11 +1216,12 @@ class Talk:
         return ints(0x1c32b11c, flags, 0) + longs(self.id, self.hash) + words(self.name) + b"".join(at) + ints(0x37c1011c, 0)
 
     def message(self, one):
-        number, date, text, out, sender, media, action = one
-        flags = (2 if out else 0) | (1 << 8 if sender else 0) | (1 << 9 if media else 0)
+        number, date, text, out, sender, media, action, fwd = one
+        flags = (2 if out else 0) | (1 << 8 if sender else 0) | (1 << 9 if media else 0) | (4 if fwd else 0)
         head = ints(0x7a800e0a, flags, number) if action else ints(0x95ef6f2b, flags, 0, number)
         who = ints(0x59511722) + longs(sender) if sender else b""
-        return head + who + self.peer() + ints(date) + (action or words(text) + media)
+        passed = ints(0x4e4df4bb, 1 << 5) + words(fwd) + ints(date) if fwd else b""
+        return head + who + self.peer() + passed + ints(date) + (action or words(text) + media)
 
 
 def cards(talks, senders=()):
@@ -1241,6 +1242,7 @@ class telegram:
         self.known, self.signed, self.session, self.shift = {}, set(), None, {"ahead": 7200, "behind": -7200}.get(spoil, 0)
         self.unsaid, self.connections, self.stop = set(), 0, socket.socketpair()
         self.talks, self.people, self.found, self.limits, self.odd, self.drop = [], [], ([], []), [], b"", False  # people: senders in groups
+        self.outbox, self.refuse_send, self.lose_answer = {}, "", 0  # outbox: random id -> text
         self.prime = int.from_bytes(bytes(int(b, 16) for b in re.findall(
             r"0x(\w\w)", re.search(r"dh_prime\[256\] = \{(.*?)\}", open("src/tg.c").read(), re.S)[1])), "big")
         self.servers = {socket.create_server(("127.0.0.1", 0)): dc for dc in (2, 4)}
@@ -1572,6 +1574,33 @@ class telegram:
         tops = [t.message(t.messages[-1]) for t in shown]
         return head + vector(dialogs) + vector(tops) + cards(shown, self.people) + self.odd
 
+    def on_4423e6c5(self, r):  # messages.getHistory: the newest first
+        self.need_sign_in()
+        talk = self.peer_of(r)
+        offset, date, add, limit, top, low = (struct.unpack("<i", r.take(4))[0] for _ in range(6))
+        assert r.long() == 0 and date == 0 and top == 0 and 0 < limit <= 100
+        every = talk.messages[::-1]
+        first = sum(1 for m in every if offset and m[0] >= offset) + add
+        shown = [m for m in every[max(first, 0):max(first + limit, 0)] if m[0] > low]
+        return ints(0x1d73e7ea) + vector([talk.message(m) for m in shown]) + vector([]) + cards([talk], self.people)
+
+    def on_545cd15a(self, r):  # messages.sendMessage
+        self.need_sign_in()
+        assert r.int() == 0
+        talk, text, random = self.peer_of(r), r.text().decode(), r.long()
+        if self.refuse_send:
+            raise refuse(400, self.refuse_send)
+        new = random not in self.outbox
+        if new:
+            self.outbox[random] = text
+            talk.say(text, out=True)
+        if self.lose_answer:  # so many times the line breaks before the answer
+            self.lose_answer -= 1
+            raise EOFError
+        if not new:
+            raise refuse(500, "RANDOM_ID_DUPLICATE")
+        return ints(0x74ae4240) + vector([]) * 3 + ints(self.now(), 0)
+
     def on_11f812d8(self, r):  # contacts.search
         self.need_sign_in()
         self.searched, limit = r.text().decode(), r.int()
@@ -1702,6 +1731,20 @@ def tg_quit(sh):
     sh.keys("q", PROMPT)
 
 
+def tg_chat(sh, keys, draft=""):
+    """Types in a chat (or opens one) and gives the screen after it: the rows of text, the status row, the input rows"""
+    drawn = re.compile(rb"\x1b\[\?25h(\x1b\[\d+;1H[^\x1b]*)*\x1b\[\d+;1H> " + re.escape(draft.encode()) + rb"\Z")
+    last = sh.keys(keys, drawn).rsplit("\x1b[2J", 1)[-1]
+    text, rest = last.split("\x1b[7m")
+    status, typed = rest.split("\x1b[0m")
+    return (re.sub(r"\x1b\[\d+;1H", "", text).replace("\r", "").split("\n")[:-1], status,
+            re.findall(r"\x1b\[\d+;1H([^\x1b]*)", typed))
+
+
+def tg_leave(sh):
+    sh.keys("\x1b", PROMPT)
+
+
 def family():
     """Three chats: a person, a small group and a channel"""
     group = Talk("chat", 20, "Family")
@@ -1759,6 +1802,117 @@ def tg_test_list_time_today(sh, root, out):
         rows = tg_list(sh)
         tg_quit(sh)
     assert rows[0].split()[1] == time.strftime("%H:%M", time.gmtime(now + 7200)), rows
+
+
+def tg_test_chat(sh, root, out):
+    with telegram(root) as server:
+        talk = Talk("chat", 20, "Family")
+        talk.say("dinner at 8?", sender=31).say("yes", out=True).say("late", sender=31, date=1700100000, fwd="Carla")
+        server.talks, server.people = [talk], [Talk("user", 31, "Beto")]
+        rows, status, typed = tg_chat(sh, "tg 1" + EOL)
+        tg_leave(sh)
+    assert [r[6:] if r[:1].isdigit() else r for r in rows] == [
+        "-- 15 Nov --", "Beto: dinner at 8?", "me: yes", "-- 16 Nov --", "Beto: (from Carla) late"], rows
+    assert status.startswith("Family  Enter send") and typed == ["> "], (status, typed)
+
+
+def tg_test_chat_labels_and_control_bytes(sh, root, out):
+    with telegram(root) as server:
+        talk = Talk("user", 30, "Ana")
+        talk.say("look", media=ints(0xe216eb63, 0)).say(media=ints(0x9f84f49e)).say(action=ints(0x94bd38ed))
+        talk.say("a\x1b[31mb\x07c\nnext \u00e9")
+        server.talks = [talk]
+        rows, _, _ = tg_chat(sh, "tg 1" + EOL)
+        tg_leave(sh)
+    text = "\n".join(rows)
+    assert "Ana: [something this Pico cannot show]" in text and "pinned a message" in text, text
+    assert "\x1b" not in text and "\x07" not in text and "next e" in text and "31mb" in text, text
+
+
+def tg_test_chat_number_is_the_list_shown(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()
+        tg_list(sh)
+        tg_quit(sh)
+        server.talks = server.talks[::-1]  # something new has moved the order since
+        _, status, _ = tg_chat(sh, "tg 1" + EOL)
+        tg_leave(sh)
+    assert status.startswith("Ana Ruiz"), status
+
+
+def tg_test_chat_no_such_number(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()
+        shown = sh.keys("tg 4" + EOL, PROMPT)
+    assert "no chat with that number" in shown, shown
+
+
+def tg_test_chat_send(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "adios \u00f1x\x7f", "adios n")
+        rows, _, _ = tg_chat(sh, "\r")
+        tg_leave(sh)
+    assert list(server.outbox.values()) == ["adios \u00f1"] and rows[-1].endswith("me: adios n"), (server.outbox, rows)
+
+
+def tg_test_chat_send_refused(sh, root, out):
+    with telegram(root) as server:
+        server.talks, server.refuse_send = family()[2:], "CHAT_WRITE_FORBIDDEN"
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "hi", "hi")
+        _, status, typed = tg_chat(sh, "\r", "hi")
+        tg_leave(sh)
+    assert status == "you may not write here" and typed == ["> hi"] and not server.outbox, (status, typed)
+
+
+def tg_test_chat_line_broke_while_sending(sh, root, out):
+    with telegram(root) as server:
+        server.talks, server.lose_answer = family()[:1], 1
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "once", "once")
+        rows, _, _ = tg_chat(sh, "\r")
+        tg_leave(sh)
+    assert list(server.outbox.values()) == ["once"] and server.connections == 2, (server.outbox, server.connections)
+    assert sum(r.endswith("me: once") for r in rows) == 1, rows
+
+
+def tg_test_chat_send_again_after_no_answer(sh, root, out):
+    with telegram(root) as server:
+        server.talks, server.lose_answer = family()[:1], 2
+        tg_chat(sh, "tg 1" + EOL)
+        tg_chat(sh, "once", "once")
+        tg_chat(sh, "\r", "once")  # no answer twice: the line stays typed
+        rows, _, _ = tg_chat(sh, "\r")
+        tg_leave(sh)
+    assert list(server.outbox.values()) == ["once"] and sum(r.endswith("me: once") for r in rows) == 1, (server.outbox, rows)
+
+
+def tg_test_chat_older_and_newer(sh, root, out):
+    with telegram(root) as server:
+        server.talks = [Talk("user", 30, "Ana", ["m%02d" % n for n in range(1, 41)])]
+        rows, _, _ = tg_chat(sh, "tg 1" + EOL)
+        assert rows[-1].endswith("m40"), rows
+        rows, _, _ = tg_chat(sh, "\x1b[H")
+        assert rows[1].endswith("m11"), rows
+        rows, _, _ = tg_chat(sh, "\x1b[A")
+        assert rows[-1].endswith("m10") and rows[1].endswith("m01"), rows
+        rows, _, _ = tg_chat(sh, "\x1b[B")
+        tg_leave(sh)
+    assert rows[0].startswith("--") and rows[1].endswith("m11"), rows
+
+
+def tg_test_chat_from_the_list_and_back(sh, root, out):
+    with telegram(root) as server:
+        server.talks = family()[:1]
+        tg_list(sh)
+        tg_chat(sh, "\r")
+        tg_chat(sh, "on my way", "on my way")
+        tg_chat(sh, "\r")
+        rows = tg_keys(sh, "\x1b")
+        tg_quit(sh)
+    assert "on my way" in rows[0] and rows[-1].startswith("Telegram") and len(server.limits) == 2, rows
 
 
 def tg_test_list_line_broke(sh, root, out):
