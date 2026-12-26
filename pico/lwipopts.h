@@ -1,16 +1,24 @@
 /* lwIP settings, after pico-examples. No sockets, no OS threads. */
 #ifndef LWIPOPTS_H
 #define LWIPOPTS_H
+#include <stddef.h>
 
 #define NO_SYS 1
 #define LWIP_SOCKET 0
 #define LWIP_NETCONN 0
-#define MEM_LIBC_MALLOC 0
+/* The data of packets is on the heap, taken when needed: net_malloc() and net_packet_in() (plat_pico.c) hold the limits. The small
+ * pools (timers, connections) stay fixed: lwIP loses a timer for good if there is no memory for it. */
+#define MEM_CUSTOM_ALLOCATOR 1
+#define MEM_CUSTOM_MALLOC net_malloc
+#define MEM_CUSTOM_CALLOC net_calloc
+#define MEM_CUSTOM_FREE net_free
+void *net_malloc(size_t n);
+void *net_calloc(size_t count, size_t n);
+void net_free(void *p);
+#define PBUF_POOL_SIZE 0 /* only the Wi-Fi driver used it; it calls net_packet_in() now (CMakeLists.txt) */
 #define MEM_ALIGNMENT 4
-#define MEM_SIZE 16000 /* 4000 is too little while video arrives */
 #define MEMP_NUM_TCP_SEG 32
 #define MEMP_NUM_ARP_QUEUE 10
-#define PBUF_POOL_SIZE 32
 #define LWIP_ARP 1
 #define LWIP_ETHERNET 1
 #define LWIP_IPV4 1

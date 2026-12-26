@@ -40,6 +40,8 @@ foreach(line ${HOT})
         set_property(SOURCE ${files} APPEND PROPERTY COMPILE_OPTIONS ${level})
     endif()
 endforeach()
+# packets that come in take memory of their own size from the heap (net_packet_in() in plat_pico.c)
+set_property(SOURCE $ENV{PICO_SDK_PATH}/lib/cyw43-driver/src/cyw43_lwip.c APPEND PROPERTY COMPILE_DEFINITIONS pbuf_alloc=net_packet_in)
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR} $ENV{PICO_SDK_PATH}/lib/cyw43-driver/firmware) # lwipopts.h, wifi_fw.h
 target_compile_definitions(picoos PRIVATE
     PICO_FLASH_BANK_STORAGE_OFFSET=0x30C000 # the paired keyboard, 8 KB (src/layout.h)

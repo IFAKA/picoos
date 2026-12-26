@@ -1,5 +1,6 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
  * serial, files in on-board flash. `yt` restarts into the video player (video/). */
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -981,6 +982,61 @@ void *_sbrk(int incr)
         return (void *)-1;
     top += incr;
     return was;
+}
+
+/* The C library calls these two around every use of the heap, one pair inside another at times. The radio's interrupt takes
+ * and gives back memory too, so it must not come in the middle of a malloc of the program: a mutex would wait for ever there. */
+static uint32_t heap_irq;
+static int heap_deep;
+void __malloc_lock(struct _reent *r)
+{
+    uint32_t irq = save_and_disable_interrupts();
+    (void)r;
+    if (!heap_deep++)
+        heap_irq = irq;
+}
+
+void __malloc_unlock(struct _reent *r)
+{
+    (void)r;
+    if (!--heap_deep)
+        restore_interrupts(heap_irq);
+}
+
+/* The memory of lwIP's packets (lwipopts.h), with the limits its fixed blocks had, so a flood of packets cannot take what TLS
+ * needs, and packets that come in leave 16 KB for what goes out. lwIP takes NULL for "full": the packet is lost and sent
+ * again. Always called with the lwIP lock held, so the sum needs no lock of its own. */
+enum { NET_MAX = 64 * 1024, NET_OUT = 16 * 1024 };
+static size_t net_used;
+
+void *net_malloc(size_t n)
+{
+    void *p = net_used + n > NET_MAX ? NULL : malloc(n);
+    if (p)
+        net_used += malloc_usable_size(p);
+    return p;
+}
+
+/* what the Wi-Fi driver calls in place of pbuf_alloc(..., PBUF_POOL) */
+struct pbuf *net_packet_in(pbuf_layer layer, u16_t n, pbuf_type type)
+{
+    struct pbuf *p = net_used + n > NET_MAX - NET_OUT ? NULL : pbuf_alloc(layer, n, PBUF_RAM);
+    (void)type;
+    if (!p)
+        pbuf_free_ooseq_pending = 1; /* lwIP drops what came too early, or the missing packet would never find room */
+    return p;
+}
+
+void *net_calloc(size_t count, size_t n) /* lwIP asks with small, fixed numbers */
+{
+    void *p = net_malloc(count * n);
+    return p ? memset(p, 0, count * n) : NULL;
+}
+
+void net_free(void *p)
+{
+    net_used -= malloc_usable_size(p); /* 0 for NULL */
+    free(p);
 }
 
 _Static_assert(PLAT_LENT <= GUEST_RAM_END - GUEST_RAM, "the lent RAM is the apps' RAM");

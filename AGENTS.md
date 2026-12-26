@@ -133,6 +133,8 @@ RAM budget: 120 KB static for the OS, of the Pico's 520 KB (the rest is for stac
 Guard: `tests/check.py` sums data + bss of the OS object files (not `plat_posix.o`), fails above 120 KB,
 and fails if `mem` disagrees with that sum. `-Wframe-larger-than=1024` guards the stack.
 The 64 KB editor buffer and the 39 KB of the text `web` are not in it: they are borrowed while open.
+The data of network packets is on the heap, taken when needed, 64 KB at most (`net_malloc()` in `plat_pico.c`); lwIP's small pools (timers, connections)
+stay fixed. The radio's interrupt uses the heap too, so the C library's heap lock turns interrupts off (`__malloc_lock()`).
 
 Stack: 4 KB in scratch Y, running on into scratch X (4 KB, kept empty: core 1 is not used; `pico/report.py` fails if something lands there). A command
 stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers out of the frames on that way.
