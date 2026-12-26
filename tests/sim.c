@@ -216,6 +216,8 @@ void sound_volume(int percent) { (void)percent; }
 void sound_stop(void) {}
 int sound_room(void) { return 0; }
 void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
+int sound_aac(const uint8_t *au, int n) { (void)au; (void)n; return 0; }
+int plat_bt_sound_aac(int on) { (void)on; return PLAT_OK; }
 
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
 size_t plat_heap_most(size_t *room) { *room = 0; return 0; }

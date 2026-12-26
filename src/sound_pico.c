@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 
 #include "bt_pico.h"
+#include "plat.h"
 #include "sbcring.h"
 #include "sound.h"
 
@@ -40,6 +41,10 @@ static const uint8_t capabilities[] = {
     AVDTP_SBC_BLOCK_LENGTH_16 << 4 | AVDTP_SBC_SUBBANDS_8 << 2 | AVDTP_SBC_ALLOCATION_METHOD_LOUDNESS,
     2, SBC_BITPOOL
 };
+
+/* MEASURING `bt aac on`: AAC-LC (MPEG-2 and MPEG-4), 44.1 kHz, stereo, variable rate up to 320 kbit/s */
+static const uint8_t aac_capabilities[] = { 0xC0, 0x01, 0x04, 0x84, 0xE2, 0x00 };
+static uint8_t aac_codec[6], aac_seid;
 
 /* Broadcom's own command (handle, 0xFF high or 0 normal). Without it Wi-Fi held the sound back 50-200 ms every second. */
 static const hci_cmd_t acl_priority = { 0xFC57, "H1" };
@@ -87,9 +92,10 @@ static void send(void)
     snd.asked_send = 0;
     if (!snd.streaming || !snd.want)
         return;
-    int n = ring_packet(out->packet, payload(), &stamp);
+    int marker;
+    int n = ring_packet(out->packet, payload(), &stamp, &marker);
     if (n) {
-        if (a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, out->packet, (uint16_t)n) == ERROR_CODE_SUCCESS)
+        if (a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, (uint8_t)marker, stamp, out->packet, (uint16_t)n) == ERROR_CODE_SUCCESS)
             snd.packets++;
         else
             snd.failed++;
@@ -127,6 +133,26 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         ring_bitpool(status);
         snd.bitpool = status;
         printf("sound: bitpool %d\n", status);
+        if (ring_is_aac())
+            lost("they offer no AAC: bt aac off", 0);
+        break;
+    case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_MPEG_AAC_CAPABILITY: {
+        uint8_t types = a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_object_type_bitmap(e);
+        uint32_t rate = a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_bit_rate(e);
+        printf("sound: they take AAC: types 0x%02x, rates 0x%04x, channels 0x%02x, %lu bit/s\n", types,
+               a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_sampling_frequency_bitmap(e),
+               a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_channels_bitmap(e), (unsigned long)rate);
+        if (!ring_is_aac() || !(types & 0xC0))
+            break;
+        avdtp_configuration_mpeg_aac_t want = { types & 0x80 ? AVDTP_AAC_MPEG2_LC : AVDTP_AAC_MPEG4_LC, 44100, 2,
+            rate && rate < 320000 ? rate : 320000, a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_vbr(e), false };
+        status = a2dp_source_set_config_mpeg_aac(a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_a2dp_cid(e),
+            aac_seid, a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_remote_seid(e), &want);
+        printf("sound: asked for AAC (0x%02x)\n", status);
+        break;
+    }
+    case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_MPEG_AAC_CONFIGURATION:
+        printf("sound: they agreed to AAC\n");
         break;
     case A2DP_SUBEVENT_STREAM_ESTABLISHED:
         status = a2dp_subevent_stream_established_get_status(e);
@@ -186,6 +212,10 @@ static void add_service(void)
         capabilities, sizeof capabilities, codec, sizeof codec);
     if (end)
         snd.seid = avdtp_local_seid(end);
+    end = a2dp_source_create_stream_endpoint(AVDTP_AUDIO, AVDTP_CODEC_MPEG_2_4_AAC,
+        aac_capabilities, sizeof aac_capabilities, aac_codec, sizeof aac_codec);
+    if (end)
+        aac_seid = avdtp_local_seid(end);
     sdp_init();
     a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
     sdp_register_service(record);
@@ -270,6 +300,12 @@ void sound_start(void *mem, int size)
     printf("sound: calling %s\n", snd.name);
     step();
     cyw43_arch_lwip_end();
+}
+
+int plat_bt_sound_aac(int on) /* MEASURING */
+{
+    ring_aac(on);
+    return PLAT_OK;
 }
 
 int sound_state(void) { return snd.state; }

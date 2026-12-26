@@ -22,4 +22,7 @@ void sound_stop(void);        /* ends the link properly; before every restart */
 /* core 1 */
 int sound_room(void);         /* samples per channel that fit now; a multiple of 128 */
 void sound_write(const int16_t *lr, int n); /* 44100 Hz, left right left right; n <= sound_room() */
+/* MEASURING: with `bt aac on`, one AAC-LC frame (44.1 kHz stereo, 1024 samples) goes out as it is; sound_room() must
+ * be 1024 or more. au NULL: only asks. 0 = it is off: give samples to sound_write(), which does nothing while on. */
+int sound_aac(const uint8_t *au, int n);
 #endif

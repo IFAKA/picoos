@@ -21,7 +21,7 @@ struct app_label {
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
 #define GUEST_RAM_LOW 0x20028000u /* an app may start this low (`play`): picoos's heap must still be under it */
-#define CORE_CALLS 5             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+#define CORE_CALLS 6             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
 struct core {
@@ -71,6 +71,8 @@ struct core {
        px stays untouched until the next call returns. pixels(NULL, 0) ends it, before any other drawing. */
     void (*window)(int x, int y, int w, int h);
     void (*pixels)(const uint8_t *px, size_t n);
+    /* since 6 */
+    int (*sound_aac)(const uint8_t *au, int n); /* sound.h */
 };
 
 struct guest {

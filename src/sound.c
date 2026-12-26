@@ -11,11 +11,16 @@
 #define LATE_US 400000u      /* what the radio held back is sent late, not left out: the headphones' buffer would never fill again */
 #define DRY_US 100000u       /* when nothing waited: no flood when data comes */
 #define PER_PACKET 15        /* the count in a packet has 4 bits */
+#define AAC_SLOT 704         /* 2 bytes of length, then the frame as it goes out (LATM) */
+#define AAC_SAMPLES 1024
+#define AAC_MOST (AAC_SLOT - 2 - 9) /* of the frame as the file has it */
 
 static struct {
     struct ring_work *work;
     uint8_t *slot;           /* one frame each */
     uint32_t slots;
+    int aac, aac_next;       /* MEASURING */
+    int sent;                /* core 0: bytes of the oldest AAC frame that went out */
     atomic_uint head, tail;  /* frames ever written and taken */
     atomic_int bitpool, gain; /* core 0 sets them, core 1 reads */
     atomic_int loud;         /* ring_loudest() */
@@ -30,7 +35,8 @@ void ring_init(void *mem, int size)
 {
     ring.work = mem;
     ring.slot = (uint8_t *)(ring.work + 1);
-    ring.slots = ((uint32_t)size - sizeof *ring.work) / SBC_FRAME_MAX;
+    ring.aac = ring.aac_next;
+    ring.slots = ((uint32_t)size - sizeof *ring.work) / (ring.aac ? AAC_SLOT : SBC_FRAME_MAX);
     atomic_store(&ring.head, 0);
     atomic_store(&ring.tail, 0);
     atomic_store(&ring.bitpool, SBC_BITPOOL);
@@ -64,7 +70,12 @@ void sound_drop(void)
     ring.played = 0;
     ring.owed = 0;
     ring.running = 0;
+    ring.sent = 0;
 }
+
+void ring_aac(int on) { ring.aac_next = on; }
+int ring_is_aac(void) { return ring.aac; }
+static uint32_t per_slot(void) { return ring.aac ? AAC_SAMPLES : SBC_SAMPLES; }
 
 uint32_t sound_played(void) { return ring.played; }
 
@@ -74,7 +85,7 @@ int sound_room(void)
 {
     uint32_t used = atomic_load_explicit(&ring.head, memory_order_relaxed)
                   - atomic_load_explicit(&ring.tail, memory_order_acquire);
-    return (int)(ring.slots - used) * SBC_SAMPLES;
+    return (int)((ring.slots - used) * per_slot());
 }
 
 void sound_write(const int16_t *lr, int n)
@@ -82,6 +93,8 @@ void sound_write(const int16_t *lr, int n)
     uint32_t head = atomic_load_explicit(&ring.head, memory_order_relaxed);
     int gain = 10000 - atomic_load(&ring.gain);
     struct ring_work *work = ring.work;
+    if (ring.aac)
+        return;
     while (n > 0) {
         int take = SBC_SAMPLES - ring.staged;
         if (take > n)
@@ -108,6 +121,36 @@ void sound_write(const int16_t *lr, int n)
     }
 }
 
+/* An AudioMuxElement with its StreamMuxConfig in it (what A2DP asks for): 45 bits that always say "AAC-LC, 44.1 kHz,
+ * stereo", the length, then the frame, so everything behind the 45 bits stands 5 bits late. */
+int sound_aac(const uint8_t *au, int n)
+{
+    if (!au || !ring.aac)
+        return ring.aac_next;
+    if (n <= 0 || n > AAC_MOST)
+        return 1; /* 23 ms are missing: no such frame at 128 kbit/s */
+    uint32_t head = atomic_load_explicit(&ring.head, memory_order_relaxed);
+    uint8_t *slot = ring.slot + head % ring.slots * AAC_SLOT, *out = slot + 2;
+    memcpy(out, "\x20\x00\x12\x10\x1f", 5);
+    int at = 5, left = 0xE0; /* the top 5 bits of the next byte */
+    for (int rest = n;; rest -= 255) {
+        int b = rest >= 255 ? 255 : rest;
+        out[at++] = (uint8_t)(left | b >> 5);
+        left = (b << 3) & 0xFF;
+        if (b != 255)
+            break;
+    }
+    for (int i = 0; i < n; i++) {
+        out[at++] = (uint8_t)(left | au[i] >> 5);
+        left = (au[i] << 3) & 0xFF;
+    }
+    out[at++] = (uint8_t)left;
+    slot[0] = (uint8_t)at;
+    slot[1] = (uint8_t)(at >> 8);
+    atomic_store_explicit(&ring.head, head + 1, memory_order_release);
+    return 1;
+}
+
 /* ---- core 0 ---- */
 
 int ring_loudest(void) { return atomic_exchange(&ring.loud, 0); }
@@ -126,6 +169,8 @@ static int packet(int max)
     uint32_t tail = atomic_load_explicit(&ring.tail, memory_order_relaxed);
     uint32_t waiting = atomic_load_explicit(&ring.head, memory_order_acquire) - tail;
     int n = 0, size = 1;
+    if (ring.aac)
+        return waiting && ring.owed >= AAC_SAMPLES * UNIT;
     while (n < PER_PACKET && (uint32_t)n < waiting && size + length(frame(tail + n)) <= max)
         size += length(frame(tail + n++));
     return ring.owed >= (uint32_t)n * SBC_SAMPLES * UNIT ? n : 0;
@@ -145,12 +190,29 @@ int ring_due(uint32_t now_us, int max)
     return packet(max);
 }
 
-int ring_packet(uint8_t *out, int max, uint32_t *stamp)
+int ring_packet(uint8_t *out, int max, uint32_t *stamp, int *marker)
 {
     int n = packet(max), size = 1;
+    *marker = 0;
     if (!n)
         return 0;
     uint32_t tail = atomic_load_explicit(&ring.tail, memory_order_relaxed);
+    if (ring.aac) {
+        const uint8_t *slot = ring.slot + tail % ring.slots * AAC_SLOT;
+        int len = slot[0] | slot[1] << 8, take = len - ring.sent > max ? max : len - ring.sent;
+        memcpy(out, slot + 2 + ring.sent, (size_t)take);
+        ring.sent += take;
+        *stamp = ring.stamp;
+        if (ring.sent == len) {
+            *marker = 1;
+            ring.sent = 0;
+            atomic_store_explicit(&ring.tail, tail + 1, memory_order_release);
+            ring.owed -= AAC_SAMPLES * UNIT;
+            ring.played += AAC_SAMPLES;
+            ring.stamp += AAC_SAMPLES;
+        }
+        return take;
+    }
     for (int i = 0; i < n; i++) {
         const uint8_t *f = frame(tail + i);
         memcpy(out + size, f, (size_t)length(f));

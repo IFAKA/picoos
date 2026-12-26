@@ -43,7 +43,8 @@ static const struct core core = {
     fs_slurp, fs_save,
     sound_start, sound_state, sound_name, sound_play, sound_drop, sound_played, sound_poll, sound_volume,
     sound_room, sound_write,
-    lend, plat_core1_start, plat_core1_stop, plat_read_byte, plat_speed, lcd_window, plat_pixels
+    lend, plat_core1_start, plat_core1_stop, plat_read_byte, plat_speed, lcd_window, plat_pixels,
+    sound_aac
 };
 
 static int run_once(const struct guest *app, const char *words)

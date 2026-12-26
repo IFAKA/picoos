@@ -22,6 +22,10 @@ int ring_loudest(void);                      /* of 32767, after the volume: what
 void ring_rest(void);                        /* the clock stops: nothing falls due until the next ring_due() */
 int ring_due(uint32_t now_us, int max);      /* frames that should leave now in a payload of `max` bytes; 0 = wait */
 /* The frames ring_due() counted, after their count byte. Returns the bytes; *stamp: the RTP time of the first. */
-int ring_packet(uint8_t *out, int max, uint32_t *stamp);
+int ring_packet(uint8_t *out, int max, uint32_t *stamp, int *marker);
+/* MEASURING: AAC as it is in place of SBC, from the next ring_init() on. A frame may take several packets; *marker
+ * is 1 on its last one (always 0 for SBC). */
+void ring_aac(int on);
+int ring_is_aac(void); /* what the ring holds now */
 
 #endif

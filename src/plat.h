@@ -108,6 +108,7 @@ int plat_bt_sound_state(char *name, size_t n); /* or PLAT_ENODEV; `name`: theirs
 int plat_bt_sound_pair(void);                  /* starts looking; does not wait */
 void plat_bt_sound_stop(void);
 int plat_bt_sound_forget(void);
+int plat_bt_sound_aac(int on);                  /* MEASURING: send AAC as it is (sound.h); off at start */
 int plat_button(void); /* 1 while the board's white button (BOOTSEL) is held down */
 
 /* One TCP connection, for ssh and the web; share takes it from a listener. */

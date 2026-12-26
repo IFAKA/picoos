@@ -14,7 +14,8 @@ static struct {
 } mem;
 static uint8_t out[2048];
 static int16_t pcm[2 * 128 * 100];
-static uint32_t stamp;
+static int marker;
+    uint32_t stamp;
 
 static void fill(int frames)
 {
@@ -30,7 +31,7 @@ static int play(uint32_t from, uint32_t to, uint32_t step)
 {
     int frames = 0;
     for (uint32_t t = from; t - from <= to - from; t += step)
-        for (int due = ring_due(t, MTU); due && ring_packet(out, MTU, &stamp); due = ring_due(t, MTU))
+        for (int due = ring_due(t, MTU); due && ring_packet(out, MTU, &stamp, &marker); due = ring_due(t, MTU))
             frames += out[0];
     return frames;
 }
@@ -52,9 +53,9 @@ static void test(const char *name)
         assert(ring_due(0, MTU) == 0);      /* nothing is due when the clock starts */
         assert(ring_due(14000, MTU) == 0);  /* 617 samples: not a packet yet */
         assert(ring_due(15000, MTU) == 5);
-        assert(ring_packet(out, MTU, &stamp) == 1 + 5 * 119);
+        assert(ring_packet(out, MTU, &stamp, &marker) == 1 + 5 * 119);
         assert(out[0] == 5 && out[1] == 0x9C && out[1 + 119] == 0x9C && stamp == 0);
-        assert(ring_due(30000, MTU) == 5 && ring_packet(out, MTU, &stamp) && stamp == 5 * 128);
+        assert(ring_due(30000, MTU) == 5 && ring_packet(out, MTU, &stamp, &marker) && stamp == 5 * 128);
     } else if (!strcmp(name, "small_mtu")) {
         fill(20);
         ring_due(0, 250);
@@ -128,7 +129,7 @@ static void test(const char *name)
         sound_write(pcm, 10 * 128);
         ring_due(0, MTU);
         ring_due(100000, MTU);
-        assert(ring_packet(out, MTU, &stamp) == 1 + 7 * (13 + 2 * 35) && out[3] == 35);
+        assert(ring_packet(out, MTU, &stamp, &marker) == 1 + 7 * (13 + 2 * 35) && out[3] == 35);
     } else {
         fprintf(stderr, "no test %s\n", name);
         exit(2);
@@ -149,11 +150,11 @@ int main(int argc, char **argv)
             n = fread(pcm, 4, 1000, in);
             sound_write(pcm, (int)n);
             while (ring_due(t += 10000, MTU))
-                fwrite(out + 1, 1, (size_t)ring_packet(out, MTU, &stamp) - 1, to);
+                fwrite(out + 1, 1, (size_t)ring_packet(out, MTU, &stamp, &marker) - 1, to);
         } while (n);
         for (int i = 0; i < 10; i++)
             while (ring_due(t += 10000, MTU))
-                fwrite(out + 1, 1, (size_t)ring_packet(out, MTU, &stamp) - 1, to);
+                fwrite(out + 1, 1, (size_t)ring_packet(out, MTU, &stamp, &marker) - 1, to);
         return fclose(to) != 0;
     }
     test(argc > 1 ? argv[1] : "");
