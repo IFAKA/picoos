@@ -30,7 +30,10 @@ back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` ru
 Sound over Bluetooth: `bt sound` (`off`) pairs headphones or a speaker (nearest audio device; saved in BTstack's flash bank, tag `PSND`; the keyboard's key
 and theirs never replace each other). `play` plays songs and videos' sound on them: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
 tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source; needs `pico_btstack_sbc_encoder`). No play or volume keys from
-the headphones. `may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Debug lines on USB start with `sound:`.
+the headphones. A video's sound goes to them as the AAC it is (A2DP, `sound_aac()`; no decoding), by itself; songs, and headphones without AAC,
+get SBC (`bt aac off` turns it off until the next start). While a video plays the processor runs at 200 MHz (rated 150) and the video's download
+takes 16 KB of the decoder's idle memory (`film.h`). Itag 139's 22 kHz core sent as it is played at double speed on the earbuds: do not retry.
+`may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Debug lines on USB start with `sound:`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
 other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt, the editor, `play`'s search box and the browser's address and find lines (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
