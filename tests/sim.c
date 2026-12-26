@@ -20,6 +20,7 @@
 #include "keys.h"
 #include "lcd.h"
 #include "os.h"
+#include "sound.h"
 
 static uint8_t *flash;
 static uint8_t screen[LCD_H][LCD_W][2];
@@ -160,6 +161,19 @@ int plat_bt_sound_state(char *name, size_t n)
 int plat_bt_sound_pair(void) { sound = PLAT_BT_LOOKING; return PLAT_OK; }
 void plat_bt_sound_stop(void) { sound = PLAT_BT_NONE; }
 int plat_bt_sound_forget(void) { sound = PLAT_BT_NONE; unsetenv("SIM_BT_SOUND_SAVED"); return PLAT_OK; }
+
+/* sound.h: no headphones on the Mac. */
+void sound_start(void *mem, int size) { (void)mem; (void)size; }
+int sound_state(void) { return SOUND_NONE; }
+const char *sound_name(void) { return ""; }
+void sound_play(int on) { (void)on; }
+void sound_drop(void) {}
+uint32_t sound_played(void) { return 0; }
+void sound_poll(void) {}
+void sound_volume(int percent) { (void)percent; }
+void sound_stop(void) {}
+int sound_room(void) { return 0; }
+void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }

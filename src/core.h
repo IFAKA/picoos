@@ -14,7 +14,7 @@
 #define GUEST_SIZE 0x6000u
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
-#define CORE_CALLS 3             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+#define CORE_CALLS 4             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
 struct core {
@@ -42,6 +42,17 @@ struct core {
     /* since 3 */
     long (*load)(const char *path, char *p, size_t n); /* a whole file: bytes read (cut at n), or PLAT_E... */
     int (*save)(const char *path, const void *p, size_t n);
+    /* since 4: headphones (sound.h, the same meanings). The Mac has none: sound_state() is SOUND_NONE. */
+    void (*sound_start)(void *mem, int size);
+    int (*sound_state)(void);
+    const char *(*sound_name)(void);
+    void (*sound_play)(int on);
+    void (*sound_drop)(void);
+    uint32_t (*sound_played)(void);
+    void (*sound_poll)(void);
+    void (*sound_volume)(int percent);
+    int (*sound_room)(void);
+    void (*sound_write)(const int16_t *lr, int n);
 };
 
 struct guest {

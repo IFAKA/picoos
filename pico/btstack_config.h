@@ -3,7 +3,7 @@
 #define ENABLE_PRINTF_HEXDUMP /* the SDK does not compile without it */
 #define HCI_OUTGOING_PRE_BUFFER_SIZE 4
 #define MAX_NR_HCI_CONNECTIONS 2  /* keyboard and headphones */
-#ifdef BT_SMALL /* the player: hardly any RAM left; it also sends sound (sound_pico.c) */
+#ifdef BT_SMALL /* the player: hardly any RAM left */
 #define HCI_ACL_PAYLOAD_SIZE 1024
 #define MAX_NR_HID_HOST_CONNECTIONS 1
 #define MAX_NR_L2CAP_CHANNELS 8 /* keys 2, sound 2, service questions both ways */
@@ -13,8 +13,10 @@
 #else
 #define HCI_ACL_PAYLOAD_SIZE (1691+4)
 #define MAX_NR_HID_HOST_CONNECTIONS 2
-#define MAX_NR_L2CAP_CHANNELS 6
-#define MAX_NR_L2CAP_SERVICES 3
+#define MAX_NR_L2CAP_CHANNELS 8 /* keys 2, sound 2, service questions both ways */
+#define MAX_NR_L2CAP_SERVICES 4
+#define MAX_NR_AVDTP_STREAM_ENDPOINTS 1
+#define MAX_NR_AVDTP_CONNECTIONS 1
 #endif
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
 #define MAX_NR_SERVICE_RECORD_ITEMS 1
