@@ -73,7 +73,11 @@ void sound_drop(void)
     ring.sent = 0;
 }
 
-void ring_aac(int on) { ring.aac_next = on; }
+/* Videos send their AAC as it is unless `bt aac off` or the headphones have none; songs are made here, so always SBC.
+ * The player says which it is before it calls the headphones: sound_aac(NULL, 1) a video, sound_aac(NULL, 2) songs. */
+static int aac_off, aac_refused;
+void ring_aac(int on) { aac_off = !on; ring.aac_next = on; }
+void ring_no_aac(void) { aac_refused = 1; ring.aac_next = 0; }
 int ring_is_aac(void) { return ring.aac; }
 static uint32_t per_slot(void) { return ring.aac ? AAC_SAMPLES : SBC_SAMPLES; }
 
@@ -125,6 +129,8 @@ void sound_write(const int16_t *lr, int n)
  * stereo", the length, then the frame, so everything behind the 45 bits stands 5 bits late. */
 int sound_aac(const uint8_t *au, int n)
 {
+    if (!au && (n == 1 || n == 2))
+        ring.aac_next = n == 1 && !aac_off && !aac_refused;
     if (!au || !ring.aac)
         return ring.aac_next;
     if (n <= 0 || n > AAC_MOST)

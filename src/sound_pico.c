@@ -133,8 +133,10 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         ring_bitpool(status);
         snd.bitpool = status;
         printf("sound: bitpool %d\n", status);
-        if (ring_is_aac())
-            lost("they offer no AAC: bt aac off", 0);
+        if (ring_is_aac()) {
+            ring_no_aac();
+            lost("they offer no AAC: calling again without it", 0);
+        }
         break;
     case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_MPEG_AAC_CAPABILITY: {
         uint8_t types = a2dp_subevent_signaling_media_codec_mpeg_aac_capability_get_object_type_bitmap(e);

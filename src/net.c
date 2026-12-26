@@ -407,7 +407,7 @@ void net_bt(int argc, char **argv)
     } else if (argc == 3 && !strcmp(argv[1], "aac") && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off"))) {
         int on = argv[2][1] == 'n'; /* MEASURING: not saved, off again after a restart */
         plat_bt_sound_aac(on);
-        term_puts(on ? "bt: videos send AAC as it is (not music)\n" : "bt: sound as SBC again\n");
+        term_puts(on ? "bt: videos send AAC as it is (the usual)\n" : "bt: videos send SBC until the next start\n");
     } else if (argc >= 2 && !strcmp(argv[1], "sound")) {
         bt_sound(argc, argv);
     } else if (argc == 2 && !strcmp(argv[1], "off")) {
