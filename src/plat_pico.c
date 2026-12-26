@@ -1,5 +1,6 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
  * serial, files in on-board flash. `play` is an app inside picoos (core.h). */
+#include <wctype.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <string.h>
@@ -1111,4 +1112,10 @@ int main(void)
     bt_boot();
     for (;;)
         shell_run();
+}
+
+/* newlib's sscanf asks this about the input, and its own brings 28 KB of Unicode tables; every format here is ASCII */
+int iswspace(wint_t c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
 }
