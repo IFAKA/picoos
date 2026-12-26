@@ -717,6 +717,11 @@ static void cmd_pins(void)
         return;
     }
     join_words(words, sizeof words);
+    if (plat_app_inside(APP_PLAYER)) {
+        if (plat_app_run(APP_PLAYER, words) != PLAT_OK)
+            term_puts("pins: could not start\n");
+        return;
+    }
     plat_search(words); /* returns only where there is no player */
     term_puts("pins: no player on the board (picoos install)\n");
 }

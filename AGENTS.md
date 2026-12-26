@@ -47,6 +47,11 @@ Sound with no terminal: `picoos sound` (`off`) = a launchd agent running `kbd.py
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same 3x3 picture grid and player as `yt` (covers; moving redraws only the two cells). A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see the player's `ytsearch.h`); the grid and its keys are all in the player (`music_key()` in `stream.c`).
 Pictures: `pins [WORDS]` = Pinterest, no account, in the player (`pins.h`): a 3x2 grid (hjkl, f open, a/; page, / new search, q out), then one picture (hjkl pan, f/d zoom, a/; previous/next, s back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows the view at once. `pins` marks its words with \x03.
+The video app (player repo's `video.c`, `make video`, built by `make pico`, installed only with `YT_ELF=build/video.elf`): `yt`, `pins`, `music` without
+headphones and the browser's video links run inside picoos from the player's slot, with no restart. Its RAM starts at 0x2002D800 (`RAM_AT` in `app.ld`);
+it borrows the RAM of nl, run, find, ssh (`lend`, `__lend_start__` in the linker script CMake makes) and core 1 (`core1_start`; flash writes hold it,
+`get_flash_safety_helper()`). Not in it: queue, album, artist, radio of `music` without headphones; pins' picture file is 64 KB at most (136 KB in the
+player). Without it, the player as before.
 With headphones saved (`bt sound`), `music` is instead an app inside picoos (the player repo's `music.c`, flash 0x3E0000, 124 KB at the top of the
 browser's slot; `make music`, built with `make pico`): the same grid and keys, sound on the headphones, and nothing restarts or reconnects. No browsing while a
 song plays (`b` stops it); list and queue are gone when it ends; `update` does not carry it yet. With no headphones: the player, as below. `yt`, `pins`: always the player.
