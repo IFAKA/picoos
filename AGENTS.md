@@ -46,7 +46,7 @@ the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the playe
 Sound with no terminal: `picoos sound` (`off`) = a launchd agent running `kbd.py listen`; it leaves the port to a `picoos` in a terminal (`~/.cache/picoos/lock`) and restarts itself when `kbd.py` changes.
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same 3x3 picture grid and player as `yt` (covers; moving redraws only the two cells). A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see the player's `ytsearch.h`); the grid and its keys are all in the player (`music_key()` in `stream.c`).
-Pictures: `pins [WORDS]` = Pinterest, no account, in the player (`pins.h`): a 3x2 grid (hjkl, f open, a/; page, / new search, q out), then one picture (hjkl pan, f/d zoom, a/; previous/next, s back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows the view at once. `pins` marks its words with \x03.
+Pictures: `pins [WORDS]` = Pinterest, no account, in the player (`pins.h`): a 3x2 grid (hjkl, f open, a/; page, / new search, q out), then one picture (hjkl pan, f/d zoom, a/; previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows the view at once. `pins` marks its words with \x03.
 The video app (player repo's `video.c`, `make video`, built by `make pico`, `picoos install` loads it in place of the old player): `yt`, `pins`, `music` without
 headphones and the browser's video links run inside picoos from the player's slot, with no restart. Its RAM starts at 0x2002D800 (`RAM_AT` in `app.ld`);
 it borrows the RAM of nl, run, find, ssh (`lend`, `__lend_start__` in the linker script CMake makes) and core 1 (`core1_start`; flash writes hold it,
@@ -60,6 +60,8 @@ In the grid: `s a r t` songs/albums/artists/playlists, a number opens, `n`/`p` p
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
 Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each file, directory (under the current one), URL, IP and `name@host` on screen; small letter types it, Shift opens/pings/cds (`name@host` is only typed).
+
+Look, wording and keys: `DESIGN.md` (colours `src/ui.h`, the bottom bar `term_bar`); a new screen follows it.
 
 Keys, the same in every full-screen app (picoos, browser, player; the editor only types): `hjkl` or arrows move, `n`/`p` next/previous, `b` back, `/` search,
 `f`/`d` zoom a picture or map, `q` quit, Esc cancels or leaves. In a page: `space` a page, `g` top (`gg` in the browser), `G` end, `o` address.
