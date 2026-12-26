@@ -1666,7 +1666,12 @@ static int settled(int b, int e, struct plan *plan)
         return done;
     /* lines and words of a file */
     if ((k = has(b, e, "how many|how long is|count|number of")) >= 0 && has(k, e, "words|lines|letters|characters|bytes|word|line|files|file|things") >= 0) {
-        if (find_name(k, e, 'f', name, NULL) || (has(k, e, "files|things") < 0 && it(k, e, name, NULL) == 'f')) {
+        char place[WORDS_KEEP];
+        snprintf(place, sizeof place, "%s", t.about->place);
+        t.about->place[0] = '\0'; /* lines are in a file: "in it" is not the last folder here */
+        int file = find_name(k, e, 'f', name, NULL) || (has(k, e, "files|things") < 0 && it(k, e, name, NULL) == 'f');
+        snprintf(t.about->place, sizeof t.about->place, "%s", place);
+        if (file) {
             strcpy(line, "wc");
             put_name(line, name);
             return 1;

@@ -205,3 +205,4 @@ write report of today in new.txt and show it => echo report of today > new.txt ;
 write notes are here in new.txt => echo notes are here > new.txt
 save the calendar to zz.txt and show me how many lines are in it => cal > zz.txt ; wc zz.txt
 set a timer for 9 minutes and tell me the time => timer 9m ; date
+make a folder called old and save the calendar to zz.txt and show me how many lines are in it => mkdir old ; cal > zz.txt ; wc zz.txt
