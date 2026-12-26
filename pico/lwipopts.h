@@ -30,6 +30,9 @@ void net_free(void *p);
 #define SO_REUSE 1 /* share can listen again at once */
 #define TCP_MSS 1460
 #define TCP_WND (16 * TCP_MSS) /* video arrives faster */
+/* lwIP sends a lost request or lost data again only after its clock says so: ticks of 500 ms, seconds in all, and a
+ * video stood still that long. With the radio shared with Bluetooth such losses happen, so the clock runs 2.5x as fast */
+#define TCP_TMR_INTERVAL 100
 #define TCP_SND_BUF (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_DHCP 1
