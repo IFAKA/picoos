@@ -213,11 +213,9 @@ uint32_t sound_played(void) { return 0; }
 void sound_poll(void) {}
 void sound_volume(int percent) { (void)percent; }
 void sound_stop(void) {}
-void sound_rest(void) {}
 int sound_room(void) { return 0; }
 void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 
-int plat_app_inside(int slot) { (void)slot; return 0; }
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
 void *plat_lend(size_t *n) { *n = 0; return NULL; }
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes) { (void)fn; (void)stack; (void)bytes; return 0; }
@@ -330,43 +328,28 @@ void plat_tcp_unlisten(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
 #endif
-/* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */
+/* SIM_APP=1: slot 1 holds an app named `hello`; starting any that is not apps/hello prints the words and ends the run. */
 extern const struct guest app_head; /* apps/hello: the app that runs inside, there with SIM_GUEST=1 */
 size_t plat_ram_free(void) { return 0; }
 void *plat_lent(void) { static _Alignas(16) char ram[PLAT_LENT]; return ram; }
 int plat_app(int slot, struct app_label *out)
 {
-    if (slot == APP_SLOTS) {
-        if (getenv("SIM_GUEST"))
-            *out = app_head.label;
-        return getenv("SIM_GUEST") != NULL;
-    }
-    if (slot == APP_MUSIC) { /* SIM_MUSIC=1: `music` is in its slot */
-        static const struct app_label music = { APP_MAGIC, "music", "songs on the headphones" };
-        if (getenv("SIM_MUSIC"))
-            *out = music;
-        return getenv("SIM_MUSIC") != NULL;
-    }
-    static _Alignas(4) char flash_slot[256];
     static const struct app_label label = { APP_MAGIC, "hello", "example app" };
-    memcpy(flash_slot + 64, &label, sizeof label);
-    const struct app_label *l = slot == 1 && getenv("SIM_APP") ? app_label_in(flash_slot, sizeof flash_slot) : NULL;
-    if (l)
-        *out = *l;
-    return l != NULL;
+    if (slot == APP_GUEST && getenv("SIM_GUEST"))
+        *out = app_head.label;
+    else if (slot == APP_BROWSER && getenv("SIM_APP"))
+        *out = label;
+    else
+        return 0;
+    return 1;
 }
 int plat_app_run(int slot, const char *words)
 {
-    if (slot == APP_SLOTS)
+    if (slot == APP_GUEST)
         return core_run(&app_head, words);
     printf("[app %d: %s]\n", slot, words);
     dump();
     exit(0);
-}
-int plat_browse_video(const char *url, const char *page, unsigned long skip, long y)
-{
-    (void)url; (void)page; (void)skip; (void)y;
-    return PLAT_ENODEV;
 }
 int plat_browse(const char *what)
 {
@@ -374,13 +357,6 @@ int plat_browse(const char *what)
     return PLAT_ENODEV;
 }
 
-int plat_video(const char *url)
-{
-    (void)url;
-    return PLAT_ENODEV;
-}
-void plat_queue_clear(void) { }
-void plat_search(const char *query) { (void)query; }
 void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
 #ifdef SIM_NET
 /* real time on top of the pretend one, so that network time limits end */

@@ -63,11 +63,11 @@ def test_apps(flash):
     assert re.findall(r"keys (\d+)", out) == ["0", "3", "3", "4"], out
     out = run(flash, "apps\rhello\r")[1]
     assert "no apps on the board" in out and "unknown command" in out, out
-    # `music` runs inside picoos when headphones are saved and it is in its slot; else it is the player's, as yt is
-    out = run(flash, "music daft punk\r", SIM_MUSIC="1", SIM_BT_SOUND_SAVED="1")[1]
-    assert "[app 3: \x02daft punk]" in out, out  # \x02 marks a music search, as for the player
-    assert "[app 3" not in run(flash, "music daft punk\r", SIM_MUSIC="1")[1]
-    assert "[app 3" not in run(flash, "yt daft punk\r", SIM_MUSIC="1", SIM_BT_SOUND_SAVED="1")[1]
+    # `play`, `yt`, `music` and `pins` are one app; a mark in front says which search, a shared link is made plain
+    for line, words in (("play daft punk", "daft punk"), ("yt daft punk", "daft punk"), ("music daft punk", "\x02daft punk"),
+                        ("pins cats", "\x03cats"), ("play https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")):
+        out = run(flash, line + "\r", SIM_WIFI="1")[1]
+        assert "[app 0: %s]" % words in out, (line, out)
 
 
 def test_screen(flash):

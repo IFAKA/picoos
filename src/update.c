@@ -1,9 +1,10 @@
-/* See update.h. A download is a 256-byte header and the program. The player and the browser go straight into their
+/* See update.h. A download is a 256-byte header and the program. play and the browser go straight into their
  * slots, the first sector last, so half of one is "not there". picoos goes where the files are not (the spare
  * snapshot), and stage0 swaps it in at the next start (swap.c). All its data is in the lent RAM. */
 #include <stdio.h>
 #include <string.h>
 
+#include "layout.h"
 #include "mbedtls/private/sha256.h"
 
 #include "http.h"
@@ -30,10 +31,10 @@ struct head {
 };
 _Static_assert(sizeof(struct head) == 256, "the header is 256 bytes");
 
-enum { OS, PLAYER, BROWSER, KINDS };
-static const char *const names[KINDS] = { "picoos", "player", "browser" };
-static const uint32_t places[KINDS] = { PROG_AT, 0x310000u, 0x3A8000u };
-static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, 0x3A8000u - 0x310000u, 0x3E0000u - 0x3A8000u }; /* above the browser: `music` (layout.h) */
+enum { OS, PLAY, BROWSER, KINDS };
+static const char *const names[KINDS] = { "picoos", "play", "browser" };
+static const uint32_t places[KINDS] = { PROG_AT, PLAY_AT, BROWSER_AT };
+static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, BROWSER_AT - PLAY_AT, BROWSER_END - BROWSER_AT };
 
 struct work {
     struct http http;

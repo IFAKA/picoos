@@ -1,4 +1,4 @@
-/* The links a phone shares -> the plain link the player takes (src/ytlink.h). */
+/* The links a phone shares -> the plain link `play` takes (src/ytlink.h). */
 #include "ytlink.h"
 
 static int bad;

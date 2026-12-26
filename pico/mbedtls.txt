@@ -1,5 +1,5 @@
-# The parts of Mbed TLS 4.1 that picoos and the player compile, one path a line (read by Makefile, pico/CMakeLists.txt,
-# tests/armbench.sh and the player's CMakeLists.txt). A path that ends in / is a header folder. Settings: src/ssh_mbedtls.h.
+# The parts of Mbed TLS 4.1 that picoos compiles, one path a line (read by Makefile, pico/CMakeLists.txt,
+# tests/armbench.sh). A path that ends in / is a header folder. Settings: src/ssh_mbedtls.h.
 include/
 library/
 tf-psa-crypto/include/

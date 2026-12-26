@@ -2,7 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "picoapp.h"
+#include "core.h"
+#include "ytlink.h"
 #include "nl.h"
 #include "http.h"
 #include "os.h"
@@ -347,7 +348,8 @@ const char shell_help[] =
     "bt sound [off]       pair headphones or a speaker\n"
     "                     (or hold the white button 3 s)\n"
     "ping HOST            check the network\n"
-    "yt [WORDS|LINK]      YouTube search or link (q stops)\n"
+    "play [WORDS|LINK]    YouTube search or link (q stops)\n"
+    "yt [WORDS|LINK]      the same\n"
     "pins [WORDS]         Pinterest pictures, zoom, pan\n"
     "music [WORDS]        YouTube Music songs (n next)\n"
     "apps                 programs in flash\n"
@@ -385,7 +387,7 @@ static const char help_short[] =
     "Write   edit FILE  note [TEXT]  COMMAND > FILE\n"
     "Web     web ADDRESS  search WORDS  get ADDRESS\n"
     "Talk    mail  tg  ssh NAME@HOST  share\n"
-    "Watch   yt WORDS  music WORDS  pins WORDS\n"
+    "Watch   play WORDS  music WORDS  pins WORDS\n"
     "Time    date  timer 10m  alarm 7:30  cal  stopwatch\n"
     "Ask     ask WORDS (Claude), or say what you want\n"
     "Device  wifi NAME  bt  bt sound  brightness 50\n"
@@ -683,77 +685,35 @@ static void join_words(char *to, size_t n) /* the words typed after the command,
     }
 }
 
-static void video(int music) /* `yt` and `music`: the search box, the grid and the playing are all in the player */
+/* `play`, `yt`, `music` and `pins` are one app inside picoos (the player repo's play.c): the search box, the grid and the
+ * playing are all there. A first byte of \x02 marks a music search, \x03 pictures. */
+static void play(const char *name, char mark)
 {
     const char *url = sh.argc == 2 ? sh.argv[1] : "";
-    const char *name = music ? "music" : "yt";
-    int link = !strncmp(url, "https://", 8), err = PLAT_ENOENT;
-    char words[96] = "\x02"; /* marks a music search; plat_search takes no more */
+    char words[128] = { mark };
     if (plat_wifi_state() == PLAT_ENODEV) {
         term_puts(name);
         term_puts(": needs the Pico\n");
         return;
     }
-    if (music)
-        plat_queue_clear(); /* a new `music` starts with an empty queue */
-    struct app_label l;
-    char phones[32];
-    if (music && !link && plat_app(APP_MUSIC, &l) && plat_bt_sound_state(phones, sizeof phones) > PLAT_BT_NONE) {
-        join_words(words, sizeof words); /* on the headphones it runs inside picoos: nothing restarts or reconnects */
-        if (plat_app_run(APP_MUSIC, words) == PLAT_OK)
-            return;
-        words[1] = '\0';
-    }
-    if (plat_app_inside(APP_PLAYER)) { /* the video runs inside picoos: nothing restarts or reconnects */
-        char typed[96] = "\x02";
-        typed[music] = '\0';
-        join_words(typed, sizeof typed);
-        if (plat_app_run(APP_PLAYER, link ? url : typed) != PLAT_OK)
-            term_puts("yt: could not start\n");
-        return;
-    }
-    if (sh.argc > 1) { /* with nothing to search yet, the player asks while Wi-Fi joins */
-        for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
-            plat_sleep(100);
-        if (plat_wifi_state() != PLAT_WIFI_UP) {
+    if (mark != '\x03' && !strncmp(url, "https://", 8)) {
+        if (!ytlink(url, words, sizeof words)) {
             term_puts(name);
-            term_puts(": not connected (type: wifi)\n");
+            term_puts(": not a YouTube video link\n");
             return;
         }
+    } else
+        join_words(words, 96); /* the app's search takes no more */
+    int err = plat_app_run(APP_PLAY, words);
+    if (err != PLAT_OK) {
+        term_puts(name);
+        term_puts(err == PLAT_ENOENT ? ": not on the board (picoos install)\n" : ": could not start\n");
     }
-    if (link) {
-        term_puts("opening the video...\n");
-        term_flush();
-        err = plat_video(url);
-    } else {
-        words[music] = '\0';
-        join_words(words, sizeof words);
-        plat_search(words);
-    }
-    term_puts(name); /* still here: it could not start */
-    term_puts(err == PLAT_ENOENT ? ": no player on the board (picoos install)\n"
-              : err == PLAT_EINVAL ? ": not a YouTube video link\n" : ": could not start\n");
 }
-
-/* Pinterest pictures: the search, the grid and the zoom are all in the player (its pins.h). \x03 marks the words. */
-static void cmd_pins(void)
-{
-    char words[96] = "\x03"; /* plat_search takes no more */
-    if (plat_wifi_state() == PLAT_ENODEV) {
-        term_puts("pins: needs the Pico\n");
-        return;
-    }
-    join_words(words, sizeof words);
-    if (plat_app_inside(APP_PLAYER)) {
-        if (plat_app_run(APP_PLAYER, words) != PLAT_OK)
-            term_puts("pins: could not start\n");
-        return;
-    }
-    plat_search(words); /* returns only where there is no player */
-    term_puts("pins: no player on the board (picoos install)\n");
-}
-static void cmd_yt(void) { video(0); }
-static void cmd_music(void) { video(1); }
+static void cmd_play(void) { play("play", '\0'); }
+static void cmd_yt(void) { play("yt", '\0'); }
+static void cmd_music(void) { play("music", '\x02'); }
+static void cmd_pins(void) { play("pins", '\x03'); }
 
 static void run_line(void);
 
@@ -1167,7 +1127,7 @@ static const struct {
     { "cp", cmd_cp, ' ' }, { "mv", cmd_mv, ' ' }, { "rm", cmd_rm, ' ' },
     { "mkdir", cmd_mkdir, ' ' }, { "edit", cmd_edit, '!' }, { "clear", cmd_clear, '!' },
     { "mem", cmd_mem, '-' }, { "wifi", cmd_wifi, '1' }, { "bt", cmd_bt, '!' }, { "ping", cmd_ping, ' ' },
-    { "yt", cmd_yt, '!' }, { "music", cmd_music, '!' }, { "pins", cmd_pins, '!' }, { "ssh", cmd_ssh, '!' }, { "tg", cmd_tg, '!' },
+    { "play", cmd_play, '!' }, { "yt", cmd_yt, '!' }, { "music", cmd_music, '!' }, { "pins", cmd_pins, '!' }, { "ssh", cmd_ssh, '!' }, { "tg", cmd_tg, '!' },
     { "do", cmd_do, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },

@@ -123,21 +123,15 @@ void plat_tcp_unlisten(void);
 int plat_random(void *p, size_t n);
 int plat_poll_byte(void); /* one byte typed, or -1 at once */
 
-/* Plays a video from its https:// link. Starts
- * the video player in place of the OS, so it returns only on failure. */
-int plat_video(const char *url);
-
 /* Runs the browser on an address, on words ("?words": always a search) or on "home", its start page.
  * PLAT_OK when it was closed, or an error when it is not installed. */
 int plat_browse(const char *what);
-/* plat_video for the browser: afterwards the browser opens again on that page, at byte skip and line y. */
-int plat_browse_video(const char *url, const char *page, unsigned long skip, long y);
 
-/* The app in flash slot 0 (the player: a program of its own, picoapp.h), 1 (the browser) or 2: those run inside picoos (core.h).
- * 1 and its label, or 0. */
-#define PLAT_APPS (APP_SLOTS + 2)
-#define APP_PLAYER 0 /* `yt`: the player, or the video app inside picoos, in the same slot */
-int plat_app_inside(int slot);                 /* 1: what is there runs inside picoos */
+/* The apps in flash, each runs inside picoos (core.h). */
+#define APP_PLAY 0    /* the player repo's play.c */
+#define APP_BROWSER 1
+#define APP_GUEST 2   /* the example */
+#define PLAT_APPS 3
 int plat_app_memory(uintptr_t from);           /* the heap ends at `from` from now; 0 = it is already past it */
 void *plat_lend(size_t *n);                    /* core.h's lend */
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes);
@@ -145,17 +139,10 @@ void plat_core1_stop(void);
 int plat_read_byte(int timeout_ms);
 void plat_speed(int fast);
 void plat_pixels(const uint8_t *px, size_t n); /* after lcd_window; core.h's pixels */
-#define APP_MUSIC (APP_SLOTS + 1) /* `music` with headphones: inside picoos; with none it is the player's */
 struct app_label;
-int plat_app(int slot, struct app_label *out);
-/* Starts it with the typed words, in place of the OS: then it returns only when it cannot. One that runs inside: PLAT_OK when it ends. */
+int plat_app(int slot, struct app_label *out); /* 1 and its label, or 0: nothing there */
+/* Runs it with the typed words: PLAT_OK when it ends, PLAT_ENOENT when there is none. */
 int plat_app_run(int slot, const char *words);
-
-/* Forgets the songs waiting in the player's queue. */
-void plat_queue_clear(void);
-/* Starts the player on a search: words for YouTube, after \x02 for YouTube Music, after \x03 for pictures; with no words it
- * asks for them. Returns only when it cannot. */
-void plat_search(const char *query);
 
 /* One small record (up to 240 bytes) kept across power-off, outside the files,
  * so no command can show it. Saving 0 bytes forgets it. */

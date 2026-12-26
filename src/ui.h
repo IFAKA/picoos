@@ -1,4 +1,4 @@
-/* The only colours (DESIGN.md), RGB565, for everything that draws pixels: the console, the browser, the player. */
+/* The only colours (DESIGN.md), RGB565, for everything that draws pixels: the console, the browser, `play`. */
 #ifndef UI_H
 #define UI_H
 

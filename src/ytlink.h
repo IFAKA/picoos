@@ -1,4 +1,4 @@
-/* A YouTube link, as a phone shares it, made into the one form the player takes. No Mac and no network. */
+/* A YouTube link, as a phone shares it, made into the one form `play` takes. No Mac and no network. */
 #include <stdio.h>
 #include <string.h>
 

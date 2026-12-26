@@ -3,7 +3,7 @@
 
   picoos           type on the Pico, here in this terminal (waits for the board; Ctrl-] quits)
   picoos install   put the OS on the board (replaces the program on it, e.g. a game)
-  picoos update    get the newest code of the OS, the player and the words model from GitHub, then install it
+  picoos update    get the newest code of the OS, `play` and the words model from GitHub, then install it
   picoos sound     play the Pico's sound also with no terminal open, from every login on (`picoos sound off` ends that)
   picoos help      this text
 
@@ -62,7 +62,7 @@ def git(folder, *args):
 
 
 def heads():
-    """The version of the code here: the newest commit of the player and of the OS."""
+    """The version of the code here: the newest commit of the player repo and of the OS."""
     return " ".join(git(folder, "rev-parse", "HEAD") or "?" for folder in (YT, HERE))
 
 
@@ -174,7 +174,7 @@ def listen():
                     if not data:
                         raise OSError("the port closed")
                     video.watch(data, port)
-            except OSError:  # the cable, or a restart between the OS and the player
+            except OSError:  # the cable, or the board restarted
                 if port is not None:
                     os.close(port)
                     port = None
@@ -228,23 +228,17 @@ def install():
             time.sleep(0.5)
         else:
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
-    # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
-    yt = os.environ.get("YT") or os.path.join(HERE, "../player")  # the folder `make pico` built
-    video = os.path.join(HERE, "build/video.elf")  # `yt` inside picoos; without it, the old player that restarts
-    elf = os.environ.get("YT_ELF") or (video if os.path.isfile(video) else os.path.join(yt, "build/ytplay.elf"))
-    subprocess.run(["picotool", "load", "-u", "-v", elf], check=True)
+    # `play` first, as an .elf
+    subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/play.elf")], check=True)
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
-    if os.path.isfile(os.path.join(HERE, "build/music.elf")):  # after the browser: it is in the top of its slot
-        subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/music.elf")], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
     # no half-done update (src/swap.h) may go on over what is loaded here
     subprocess.run(["picotool", "erase", "-r", "0x10308000", "0x10309000"], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)
     # last, with -x: picotool can only start what stands at the very start of the flash
     subprocess.run(["picotool", "load", "-u", "-v", "-x", os.path.join(HERE, "build/pico/stage0.uf2")], check=True)
-    if not os.environ.get("YT_ELF"):  # remember what is on the board now
-        save_state(installed=heads())
+    save_state(installed=heads())  # remember what is on the board now
     for _ in range(60):
         if glob.glob(PORTS):
             break
@@ -262,9 +256,7 @@ class Sound:
 
     def load(self, info):
         """`info` is what yt-dlp said about the sound, one line of JSON."""
-        kept = self.kept
         self.stop()
-        self.kept = kept  # Tab can come before the sound is found
         if not shutil.which("mpv"):
             print("\r\npicoos: no sound (mpv is not installed)", end="\r\n")
             return
@@ -308,10 +300,6 @@ class Sound:
         where = self.ask("get_property", "audio-pts")  # what is heard now; time-pos moves in 0.25 s steps
         if where is None:
             return  # still loading: the next report will find it
-        if self.join is not None:  # the Pico starts the song again and has to catch up first
-            if seconds < self.join - 12:
-                return
-            self.join, self.kept = None, False
         drift = where["data"] - seconds  # > 0: the sound is ahead of the picture
         # smoothed, so one late report does not count. Jump, never change mpv's speed: that moves its position by up to seconds
         self.drift = self.drift + (drift - self.drift) * 0.5 if self.playing else drift
@@ -344,13 +332,11 @@ class Sound:
         if self.fetch and self.fetch.poll() and not self.told:
             print("\r\npicoos: no sound (the download of it failed)", end="\r\n")
             self.told = True
-        if self.playing and not self.kept and time.monotonic() - self.heard > 1.5:
+        if self.playing and time.monotonic() - self.heard > 1.5:
             self.ask("set_property", "pause", True)
             self.playing = False
 
     volume = 100
-    kept = False  # the Pico shows a list: play on without it
-    join = None  # where the sound was when the Pico came back
     playing = told = False
     drift = 0.0
     heard = moved = 0.0
@@ -375,11 +361,8 @@ class Video:
     SND = re.compile(rb"\x1b\]7777;(snd|alt);([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
     TIME = re.compile(rb"\x1b\]7777;t;(\d{1,9})\x07")
     PAUSE = b"\x1b]7777;p\x07"
-    KEEP = b"\x1b]7777;keep\x07"  # Tab: the Pico goes to its list, the music plays on
-    STOP = b"\x1b]7777;stop\x07"  # the list was left
     WAIT = b"\x1b]7777;wait\x07"  # the first picture is ready: may it start?
     waiting = False  # told it to hold the picture until the sound is ready
-    back = False
     VOLUME = re.compile(rb"\x1b\]7777;v;([+-])\x07")
     LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
@@ -392,38 +375,17 @@ class Video:
             self.sound.pause()
             self.seen = self.seen.split(self.PAUSE)[-1]
         if times := list(self.TIME.finditer(self.seen)):
-            if not self.back:
-                self.sound.at(int(times[-1][1]) / 1000)
+            self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
-            if self.back:  # the player is up again on the same song: tell it where the sound is
-                self.back = False
-                where = self.sound.ask("get_property", "time-pos")
-                if where:
-                    self.sound.join = int(where["data"])
-                    write_all(port, b"@%d\n" % self.sound.join)
-                else:
-                    self.sound.kept = False  # it ended meanwhile
-                    self.sound.stop()
         while found := self.VOLUME.search(self.seen):
             self.seen = self.seen[:found.start()] + self.seen[found.end():]
             self.sound.louder(5 if found[1] == b"+" else -5)
-        if self.KEEP in self.seen:
-            self.seen = self.seen.split(self.KEEP)[-1]
-            self.sound.kept = True
-        if self.STOP in self.seen:
-            self.seen = self.seen.split(self.STOP)[-1]
-            if self.sound.kept:
-                self.stop()
         while found := self.SND.search(self.seen):
             self.seen = self.seen[found.end():]
             kind, link = found[1], found[2]
             if kind == b"alt" and any(link[-11:] in known for known in self.links):  # the video's id: we have it
                 continue
-            if link in self.links and self.sound.kept:  # the song that is playing: do not start it over
-                self.back = True
-                continue
             self.stop()
-            self.back = False
             if self.LINK.fullmatch(link):
                 self.links = (self.links if kind == b"alt" else frozenset()) | {link}
                 self.launch(link.decode())
@@ -444,7 +406,7 @@ class Video:
 
     def go(self, port):
         """The picture waits for the sound: start it once that is ready, or will not come."""
-        if self.waiting and port is not None and (self.back or not self.run and not self.sound.loading()):
+        if self.waiting and port is not None and not self.run and not self.sound.loading():
             self.waiting = False
             write_all(port, b"\x1b[97~")
 
@@ -465,16 +427,15 @@ class Video:
             self.sound.load(links[0])
 
     def gone(self):
-        """The board restarted. Once a video has started, that means it is over."""
+        """The port closed (the cable, or the board restarted). Once a video has started, that means it is over."""
         self.waiting = False
-        if self.sound.heard and not self.sound.kept:
+        if self.sound.heard:
             self.sound.stop()
-            self.links = frozenset()  # if it was only the cable, the player names the song again
+            self.links = frozenset()  # if it was only the cable, `play` names the video again
 
     links = frozenset()  # the links that mean the song now playing
 
     def stop(self):
-        self.sound.kept, self.sound.join = False, None
         self.sound.stop()
         if self.run and self.run.poll() is None:
             os.killpg(self.run.pid, signal.SIGINT)
@@ -491,7 +452,7 @@ def open_port(name):
 
 
 def update():
-    if not os.path.isdir(YT):  # the player moved to its own repo
+    if not os.path.isdir(YT):  # `play` is in its own repo
         subprocess.run(["git", "clone", "https://github.com/IFAKA/pico-player.git", YT], check=True)
     for folder in (YT, os.path.join(HERE, "../nl"), HERE):
         print("updating " + os.path.basename(os.path.realpath(folder)))
@@ -557,7 +518,7 @@ def main():
                     if not data or b"\x1d" in data:
                         break
                     write_all(port, data)
-            except OSError:  # the Pico restarts between the OS and the video player
+            except OSError:  # the cable, or the board restarted
                 os.close(port)
                 port = None
                 video.gone()

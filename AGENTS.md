@@ -10,17 +10,17 @@ Put it on the board: `picoos install` (builds, restarts the Pico and loads it). 
 `cp` of the `.uf2`. `make pico` only builds. From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).
 Wiring: GP18 SCK, GP19 MOSI, GP17 CS, GP20 DC, GP21 RST, GP22 backlight.
 Wi-Fi (2.4 GHz only): `wifi NAME`, `wifi`, `wifi off`, `ping HOST`; logic in `net.c`.
-Joining: `pico/wifi_fast.h` (also in the player) tries the last router, channel and address
-(flash 0x30F000) first; picoos writes them, the player only reads.
+Joining: `pico/wifi_fast.h` tries the last router, channel and address
+(flash 0x30F000) first; picoos writes them.
 Corner of the Pico's screen (`corner()` in `net.c`, looked at while waiting for a key): `wifi`/`bt` connected, `..` on its way, `!`
 failed; it hides 3 s after all is connected.
 Bluetooth keyboard (Classic, one remembered, US layout): `bt` pairs or reconnects, `bt pair` another one, `bt off` forgets.
 `src/bt_pico.c` (BTstack; pairing is refused unless `bt` asked for it) and `src/hidkeys.c` (reports -> terminal bytes, tested
-on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). In picoos, the apps inside it (the browser too) and the player, which builds the same `bt_pico.c` and connects again at each start. The
+on the Mac by `tests/hidkeys.c`). The pairing is at 0x30C000 (8 KB). It works in picoos and in the apps inside it. The
 No other keyboard is needed: with none saved and nothing typed, picoos runs `bt pair` by itself at the start until one connects (a key over USB stops it
 and stays for the prompt). Holding the board's white button (BOOTSEL) 3 s, at the prompt or while `bt` waits, pairs a new one (the old one stays saved until
 then); a saved one that has not come 20 s after the start gets a line saying so. The button is read with the flash let go, from RAM (`plat_button()`). The
-Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in both `wifi_fw.h` (picoos, player), so install them together.
+Wi-Fi firmware must be the `wb` one (with Bluetooth); its size stands in `pico/wifi_fw.h`.
 SSH: `ssh NAME@HOST [PORT]` (`~.` on a new line ends it), `ssh key` prints the Pico's public key. Own small client in
 `ssh.c` (curve25519, ECDSA P-256 host keys, aes128-ctr, hmac-sha2-256; primitives of Mbed TLS 4.1, settings in `ssh_mbedtls.h`, its files in `pico/mbedtls.txt`). Known
 servers: `/.ssh_hosts`; private key, not encrypted: `/.ssh_key`.
@@ -28,34 +28,35 @@ Over SSH the Pico's screen is the terminal: TERM `vt220` (in every Linux terminf
 no alternate screen, `?1049` still works for programs that send it). `console.c` does its sequences and the usual xterm ones; `?` answers (`6n`, `c`) go
 back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` runs the console alone (tests `test_term_*` in `tests/sim.py`, with a fuzz one).
 Sound over Bluetooth: `bt sound` (`off`) pairs headphones or a speaker (nearest audio device; saved in BTstack's flash bank, tag `PSND`; the keyboard's key
-and theirs never replace each other). The player and the `music` app play: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
+and theirs never replace each other). `play` plays songs on them: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
 tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source; needs `pico_btstack_sbc_encoder`). No play or volume keys from
 the headphones. `may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Debug lines on USB start with `sound:`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
-other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt, the editor, the player's search box and the browser's address and find lines (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
+other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt, the editor, `play`'s search box and the browser's address and find lines (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.
 One character = one column in the prompt, editor, pager and `mail`
 (`term_next`, `term_back`, `term_columns` in `term.c`).
 
-Video: `yt` asks what to search (or `yt WORDS`; a number picks one, n and p turn pages, / a new search), `yt "LINK"` plays a link; alone, `yt` / `music` restart at once and the player asks while Wi-Fi joins; Esc while loading gives the words back; (links as a phone shares them: `ytlink.h`; q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s; the player shows its state, time and keys on screen). Typed through `picoos`. The Pico itself downloads and plays it
-(144p H.264, whole video; sound on the Mac with mpv, held to the time the player reports twice a second) as it arrives: nothing is saved, core 0 fetches into a 24 KB ring, core 1 decodes; a Mac on the cable adds only the sound. The player (repo pico-player, `../player`) is
-a second program at 3.1 MB of flash, because it needs almost all the RAM; picoos restarts into it. The program must stay under 768 KB; there sits the Wi-Fi firmware, one copy for
-both programs (`pico/wifi_fw.h`), up to 1 MB (`pico/report.py`); the link to play and
-the way back are at 0x301000 and 0x302000 (`src/layout.h`, the same in the player's `store.h`).
-
+Video, songs, pictures: one app, `play` (repo pico-player, `../player`: `play.c`, `video.h`, `music.h`, `pins.h`), inside picoos, in flash at 0x310000 (608 KB,
+`src/layout.h`); `make play`, built by `make pico`. `yt`, `music` and `pins` are short ways into it. Nothing restarts or reconnects. Its RAM starts at 0x2002D800
+(`PLAY_RAM`); it borrows the RAM of nl, run, find, ssh (`lend`) and core 1 (`core1_start`; flash writes hold it, `get_flash_safety_helper()`). Songs and videos
+never play together, so they share one block of it (`mem` in `play.c`).
+Video: `play` or `yt` asks what to search (or with WORDS; a number picks one, n and p turn pages, / a new search), `play "LINK"` plays a link (as a phone shares
+them: `ytlink.h`); Esc while loading gives the words back; q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s. Typed through
+`picoos`. The Pico itself downloads and plays it (144p H.264, whole video; sound on the Mac with mpv, held to the time `play` reports twice a second) as it
+arrives: nothing is saved, core 0 fetches into an 8 KB ring, core 1 decodes; a Mac on the cable adds only the sound. No video sound on headphones.
 Sound with no terminal: `picoos sound` (`off`) = a launchd agent running `kbd.py listen`; it leaves the port to a `picoos` in a terminal (`~/.cache/picoos/lock`) and restarts itself when `kbd.py` changes.
 
-Music: `music [WORDS]` = YouTube Music songs, no account: the same 3x3 picture grid and player as `yt` (covers; moving redraws only the two cells). A song's picture is its cover (144x144), so the player shows it over the title and artist, at 96 MHz; `n` next, `/` new search. Its query is marked with a leading \x02 (kinds and albums: see the player's `ytsearch.h`); the grid and its keys are all in the player (`music_key()` in `stream.c`).
-Pictures: `pins [WORDS]` = Pinterest, no account, in the player (`pins.h`): a 3x2 grid (hjkl, f open, a/; page, / new search, q out), then one picture (hjkl pan, f/d zoom, a/; previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows the view at once. `pins` marks its words with \x03.
-The video app (player repo's `video.c`, `make video`, built by `make pico`, `picoos install` loads it in place of the old player): `yt`, `pins`, `music` without
-headphones and the browser's video links run inside picoos from the player's slot, with no restart. Its RAM starts at 0x2002D800 (`RAM_AT` in `app.ld`);
-it borrows the RAM of nl, run, find, ssh (`lend`, `__lend_start__` in the linker script CMake makes) and core 1 (`core1_start`; flash writes hold it,
-`get_flash_safety_helper()`). Not in it: queue, album, artist, radio of `music` without headphones; pins' picture file is 64 KB at most (136 KB in the
-player). Without it, the player as before.
-With headphones saved (`bt sound`), `music` is instead an app inside picoos (the player repo's `music.c`, flash 0x3E0000, 124 KB at the top of the
-browser's slot; `make music`, built with `make pico`): the same grid and keys, sound on the headphones, and nothing restarts or reconnects. No browsing while a
-song plays (`b` stops it); list and queue are gone when it ends; `update` does not carry it yet. With no headphones, `yt` and `pins`: the video app (above); `music` there has no queue, album or radio.
-In the grid: `s a r t` songs/albums/artists/playlists, a number opens, `n`/`p` page, `b` back, `q` out (the sound stops), `o`/`i` = the `>` song's album/artist, `e`/`w` = queue it / play it next (a new `music` empties the queue). `hjkl` (or arrows) move, Enter opens or plays. In the player: Tab shows the grid with the music playing on (stops after that song), `p` previous, `r` repeat, `s` shuffle, `-`/`=` volume, `a`/`i` album/artist. When an album or playlist ends, its radio plays on, then the last song's (`radio()` in the player's `stream.c`).
+Music: `music [WORDS]` = YouTube Music songs, no account: the same 3x3 picture grid as `yt` (covers; moving redraws only the two cells). Its query is marked with
+a leading \x02 (kinds and albums: `ytsearch.h`). With headphones saved (`bt sound`) the song plays on them, its cover over the title and artist; else it plays as a
+video does, its sound on the Mac, with no queue, album, artist or radio.
+In the grid: `s a r t` songs/albums/artists/playlists, a number opens, `n`/`p` page, `b` back, `q` out, `o`/`i` = the `>` song's album/artist, `e`/`w` = queue it /
+play it next (a new `music` empties the queue). `hjkl` (or arrows) move, Enter opens or plays. While a song plays: `n` next, `p` previous, `r` repeat, `s`
+shuffle, `-`/`=` volume, `a`/`i` album/artist, `b` back to the list (the sound stops). When an album or playlist ends, its radio plays on, then the last song's
+(`radio()` in `music.h`).
+Pictures: `pins [WORDS]` = Pinterest, no account (`pins.h`): a 3x2 grid (hjkl, f open, a/; page, / new search, q out), then one picture (hjkl pan, f/d zoom, a/;
+previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows
+the view at once. A picture's file may be 136 KB at most. `pins` marks its words with \x03.
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
@@ -70,7 +71,7 @@ Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each 
 
 Look, wording and keys: `DESIGN.md` (colours `src/ui.h`, the bottom bar `term_bar`); a new screen follows it.
 
-Keys, the same in every full-screen app (picoos, browser, player; the editor only types): `hjkl` or arrows move, `n`/`p` next/previous, `b` back, `/` search,
+Keys, the same in every full-screen app (picoos, browser, `play`; the editor only types): `hjkl` or arrows move, `n`/`p` next/previous, `b` back, `/` search,
 `f`/`d` zoom a picture or map, `q` quit, Esc cancels or leaves. In a page: `space` a page, `g` top (`gg` in the browser), `G` end, `o` address.
 
 Pipes (`pipe.c`): the output of any command that does not need the whole screen goes to `> FILE`, `>> FILE` or `| grep [-v] WORD`, `head [N]`, `wc`,
@@ -108,24 +109,24 @@ checked on the Mac. If Telegram changes either, `tg` says so and the tables need
 sits in the lent RAM and is wiped at the end. Packed (gzip) answers go through `inflate.c`, own code, the only unpacker in picoos.
 Only in the asan build `/.tg_server` (a line per server: `HOST PORT DC KEY`) names other servers, for the pretend ones in `tests/check.py`; the sign-in was tested only with those.
 
-Update (`update.c`, `swap.c`, `pico/stage0.c`): `update [FILE]` installs a new picoos, player and browser with no computer. Flash: stage0 in the first 4 KB
+Update (`update.c`, `swap.c`, `pico/stage0.c`): `update [FILE]` installs a new picoos, `play` and browser with no computer. Flash: stage0 in the first 4 KB
 (an update never writes it), picoos from 0x1000, the record, marks and spare sector of a swap at 0x308000-0x30AFFF. picoos is staged in the file snapshot not in use;
 stage0 swaps it in, sector by sector, safe against a power cut; at the first start `y` keeps it, anything else (also a power cut) brings the old one back. No file
-is saved before the answer. Player and browser go straight into their slots, first sector last. Files: from the address in `/.update` (https), else the branch
+is saved before the answer. `play` and browser go straight into their slots, first sector last. Files: from the address in `/.update` (https), else the branch
 `builds` of this repo (`.github/workflows/build.yml`, never run yet; `make update-files` makes them). The Wi-Fi firmware is never updated: a build for another one is
 refused. On the Mac the flash is the file `/.flash`. Tests: `tests/swap.c` (power cuts), `update_test_*`. A board with the old layout needs one `picoos install`.
 
 Desktop apps (all run on the Pico alone): `date`, `tz`, `brightness`, `timer`, `alarm`, `cal`, `stopwatch` (`clock.c`; alerts in
-`/.alarms` ring over any picoos app, not in the player (`yt`, `music`)); `note`; `calc`, `run FILE` (`lang.c`: print, input,
+`/.alarms` ring over any picoos app, not in `play`); `note`; `calc`, `run FILE` (`lang.c`: print, input,
 if/else/end, while/end, func/end, run "cmd", sleep, clear, stop); `web ADDRESS`, `search WORDS` (`web.c`: text pager, no
 JavaScript, certificates not checked, page cut at 24 KB). With the browser installed (repo `../browser`, flash 0x3A8000)
 both open it instead, inside picoos. The clock is lost at power off and sets itself once Wi-Fi is up (NTP, `time.cloudflare.com`, at each start and once a day, `plat_net_time()`), in the zone `tz N`
 gave (hours from UTC); `tz N eu` adds the hour of Europe's summer time by itself. A date typed by hand stays until the next start. `date sync` asks a web server instead.
 
 Apps inside picoos (`src/core.h`, example `apps/hello/hello.c`, `make hello`, linked by `apps/app.ld`): picoos stays, so keyboard, Wi-Fi and
-screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or, the browser, at 0x3A8000 (348 KB; `SLOT` in `app.ld`), with its data
+screen keep working; the app calls them through `struct core` (calls are only added at the end), runs from flash at 0xFA000 (24 KB, one app) or at their own slots (`play` 0x310000, the browser 0x3A8000, 348 KB; `SLOT` in `app.ld`), with its data
 in the top 256 KB of RAM (the editor and the text `web` borrow the same RAM while open, `plat_lent()`; the heap stops below it), on picoos's 4 KB stack. HTTPS for an app is `link.c` (the app brings the
-certificate roots). A video opened in the browser restarts into the player; `browse_back()` then opens the same page again. The browser keeps `/.bookmarks` and `/.web_history` (`load`, `save` in `struct core`). Only the player is still a program of its own that picoos restarts into.
+certificate roots). A video link in the browser leaves it, runs `play` and opens the same page again (`browse_video` in `core.c`). The browser keeps `/.bookmarks` and `/.web_history` (`load`, `save` in `struct core`).
 
 Share (`share.c`): `share [PATH]` (one file or directory) serves a small web page on port 80 to a phone on the same Wi-Fi: download, upload (several files), a text
 box (`/shared.txt`). A fresh 6-digit code, then a cookie; 5 wrong codes, q/Esc/^C or 10 minutes without a request end it. **Plain http: others on that Wi-Fi with a

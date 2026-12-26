@@ -8,13 +8,19 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "link.h"
-#include "picoapp.h"
+
+#define APP_MAGIC "PICOAPP1"
+struct app_label {
+    char magic[12]; /* APP_MAGIC */
+    char names[24]; /* the words that start it, one space between */
+    char help[28];
+};
 
 #define GUEST_AT 0xFA000u        /* flash: 24 KB between the Wi-Fi firmware and the files (apps/app.ld has the same numbers) */
 #define GUEST_SIZE 0x6000u
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
-#define GUEST_RAM_LOW 0x20028000u /* an app may start this low (the video): picoos's heap must still be under it */
+#define GUEST_RAM_LOW 0x20028000u /* an app may start this low (`play`): picoos's heap must still be under it */
 #define CORE_CALLS 5             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */

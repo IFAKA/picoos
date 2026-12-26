@@ -1,7 +1,7 @@
 # picoos: a small computer on a Raspberry Pi Pico 2 W that plays YouTube
 
 A text-only operating system for the **Raspberry Pi Pico 2 W** (RP2350, 520 KB RAM) with a 2.4" **ILI9341** 320x240 SPI
-screen: shell, files, editor, Wi-Fi, an SSH client, and a **YouTube video player**. The Pico downloads the video over
+screen: shell, files, editor, Wi-Fi, an SSH client, and `play`: **YouTube videos, songs and Pinterest pictures**. The Pico downloads the video over
 Wi-Fi and decodes **H.264** itself, at the stock 150 MHz. No overclock.
 
 Hobby project, not connected to or approved by YouTube or Google. Playing videos this way may break YouTube's
@@ -12,14 +12,15 @@ yt "https://youtu.be/aqz-KE-bpKQ"
 music daft punk
 ```
 
-## What the video player does
+## What `play` does
 
 - Plays the whole video while it downloads. Nothing is saved.
 - 144p H.264. Test videos on the board ran at about 24 and 30 pictures per second.
 - The Pico finds the video's address itself. A computer on the USB cable is still needed for the keyboard and the
-  sound: it fetches the sound with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and plays it with [mpv](https://mpv.io),
-  in step with the Pico's picture. The Pico has no sound. It plays while `picoos` is open;
+  video sound: it fetches the sound with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and plays it with [mpv](https://mpv.io),
+  in step with the Pico's picture. It plays while `picoos` is open;
   `picoos sound` makes it play with no terminal open too (`picoos sound off` ends that).
+- `music` plays songs on Bluetooth headphones (`bt sound` pairs them). Video sound on headphones does not work.
 - YouTube may refuse some videos (HTTP 403).
 - Measured: 371 seconds of one video with 0 decoder errors.
 
@@ -31,10 +32,10 @@ music daft punk
 
 | Trick | Why |
 |---|---|
-| 24 KB ring buffer, only read bytes are acknowledged | the whole video never has to fit in memory |
+| 8 KB ring buffer, only read bytes are acknowledged | the whole video never has to fit in memory |
 | One core decodes, the other does Wi-Fi and the screen (DMA) | neither waits for the other |
-| Decoder tables cut down, picture memory reserved before Wi-Fi starts | free memory is in pieces after TLS |
-| The player is a second program in flash | it needs almost all the RAM, so picoos restarts into it |
+| Decoder tables cut down | every KB goes to the pictures |
+| Songs and videos share one block of RAM; `play` borrows what the shell leaves idle | they never run at the same time |
 
 ## Hardware
 
@@ -65,7 +66,7 @@ unpacked (a git clone lacks files that the release has).
 
 ```bash
 git clone https://github.com/IFAKA/picoos
-git clone https://github.com/IFAKA/pico-player player   # the video player, next to picoos
+git clone https://github.com/IFAKA/pico-player player   # `play`, next to picoos
 git clone https://github.com/IFAKA/pico-nl nl           # typed sentences, next to picoos
 cd picoos
 make pico PICO_SDK_PATH=~/pico-sdk PICO_TC=/path/to/toolchain/bin PICO_MBEDTLS_PATH=/path/to/mbedtls
@@ -81,8 +82,8 @@ Try the OS without a board: `make run`. Tests: `make check`.
 | Folder | Content |
 |---|---|
 | `src/` | the OS: shell, editor, files, console, network, SSH |
-| [pico-player](https://github.com/IFAKA/pico-player) (`../player`) | the player: HTTPS stream, MP4 reader, H.264 decoder, screen. `make pico` builds it from there |
-| `kbd.py` | the computer side: keyboard over USB, video address |
+| [pico-player](https://github.com/IFAKA/pico-player) (`../player`) | `play`: HTTPS stream, MP4 reader, H.264 decoder, screen. `make pico` builds it from there |
+| `kbd.py` | the computer side: keyboard over USB, video sound |
 
 ## License
 

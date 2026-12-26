@@ -1,5 +1,5 @@
 /* The Pico 2 W: ILI9341 on SPI0, keys and a copy of the output over USB
- * serial, files in on-board flash. `yt` restarts into the video player (video/). */
+ * serial, files in on-board flash. `play` is an app inside picoos (core.h). */
 #include <malloc.h>
 #include <stdio.h>
 #include <string.h>
@@ -44,7 +44,6 @@
 #include "pico_lcd.h"
 #include "layout.h"
 #include "core.h"
-#include "ytlink.h"
 
 /* wiring, as in console-core/pico/pins.h */
 #define PIN_CS 17
@@ -865,7 +864,7 @@ int plat_key_ready(int ms)
     return pending >= 0;
 }
 
-/* The always-on timer: it should keep counting while the video player runs (not checked on the board). */
+/* The always-on timer: it should keep counting across a restart (not checked on the board). */
 long long plat_time(void)
 {
     struct timespec t = { 0, 0 };
@@ -924,20 +923,6 @@ void plat_screen_size(int *rows, int *cols)
     *cols = CON_COLS;
 }
 
-/* ---- yt: the player is a program of its own, it needs almost all the RAM ---- */
-
-static void jump_to(uint32_t program)
-{
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + program);
-    for (int i = 0; i < 2; i++) {
-        nvic_hw->icer[i] = ~0u;
-        nvic_hw->icpr[i] = ~0u;
-    }
-    scb_hw->vtor = XIP_BASE + program;
-    __asm volatile("msr msplim, %0\n msr msp, %1\n bx %2" :: "r"(0), "r"(v[0]), "r"(v[1]));
-}
-
-/* The player (it has the TLS and the memory) searches: note "SRC1", the page digit, the words ("" or only a mark: it asks for them). */
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
 void plat_restart(void)
 {
@@ -950,85 +935,8 @@ void plat_restart(void)
     watchdog_reboot(0, 0, 1);
 }
 
-static int put_note(const uint8_t *note)
-{
-    flash_op op = { URL_AT, NULL };
-    if (flash_safe_execute(run_flash_op, &op, 1000) != PICO_OK)
-        return PLAT_EIO;
-    for (uint32_t i = 0; i < FFS_SECTOR; i += FFS_PAGE) {
-        flash_op page = { URL_AT + i, note + i };
-        if (flash_safe_execute(run_flash_op, &page, 1000) != PICO_OK)
-            return PLAT_EIO;
-    }
-    return PLAT_OK;
-}
-
-void plat_queue_clear(void)
-{
-    flash_op gone = { QUE_AT, NULL };
-    if (!memcmp(IN_FLASH(QUE_AT), "QUE1", 4))
-        flash_safe_execute(run_flash_op, &gone, 1000);
-}
-
-static const struct guest *guest_there(int slot);
-
-/* what plat_search and plat_video leave for the player; never both at once: each ends in a restart or an error */
-static uint8_t note[FFS_SECTOR];
-
-void plat_search(const char *query)
-{
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    if (guest_there(0) || v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96)
-        return;
-    memset(note, 0, sizeof note);
-    memcpy(note, "SRC1", 4);
-    note[4] = '0'; /* the first page */
-    strcpy((char *)note + 5, query);
-    if (put_note(note) != PLAT_OK)
-        return;
-    watchdog_hw->scratch[0] = PLAY_MAGIC;
-    plat_restart();
-    for (;;)
-        tight_loop_contents();
-}
-
-int plat_video(const char *url)
-{
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    if (guest_there(0) || v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
-        return PLAT_ENOENT;
-    memset(note, 0, sizeof note);
-    memcpy(note, "URL1", 4); /* then the address and zeros */
-    if (!ytlink(url, (char *)note + 4, sizeof note - 5)) /* the player asks YouTube for the address itself */
-        return PLAT_EINVAL;
-    stdio_put_string("\033]7777;snd;", 11, false, false); /* if a computer listens, it plays the sound; no answer is awaited */
-    stdio_put_string((char *)note + 4, (int)strlen((char *)note + 4), false, false);
-    stdio_put_string("\a", 1, false, false);
-    if (put_note(note) != PLAT_OK)
-        return PLAT_EIO;
-    /* no list to come back to */
-    flash_op gone = { RET_AT, NULL };
-    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK)
-        return PLAT_EIO;
-    watchdog_hw->scratch[0] = PLAY_MAGIC;
-    plat_restart();
-    for (;;)
-        tight_loop_contents();
-}
-
-#define APP_JUMP 0x61707000u /* in watchdog scratch 0: start the player with the words at ARGS_AT */
-
-static const uint32_t app_at[PLAT_APPS] = { PLAYER_AT, BROWSER_AT, GUEST_AT, MUSIC_AT };
-static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAYER_AT, MUSIC_AT - BROWSER_AT, GUEST_SIZE, BROWSER_END - MUSIC_AT };
-
-/* The label of the player, if it can start: its stack is in RAM, its entry in its slot. */
-static const struct app_label *player_there(void)
-{
-    const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    if (v[0] - 0x20000000u > 0x82000u || v[1] - (XIP_BASE + PLAYER_AT) >= app_size[0])
-        return NULL;
-    return app_label_in(v, app_size[0]);
-}
+static const uint32_t app_at[PLAT_APPS] = { PLAY_AT, BROWSER_AT, GUEST_AT };
+static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAY_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
 
 /* The C library's setjmp (core.c) asks for it; the real one brings the C++ unwinder, 4 KB of RAM. */
 void __aeabi_unwind_cpp_pr0(void);
@@ -1180,96 +1088,27 @@ static const struct guest *guest_there(int slot)
 int plat_app(int slot, struct app_label *out)
 {
     const struct guest *g = guest_there(slot);
-    const struct app_label *l = g ? &g->label : slot == 0 ? player_there() : NULL;
-    if (l)
-        *out = *l;
-    return l != NULL;
-}
-
-int plat_app_inside(int slot)
-{
-    return guest_there(slot) != NULL;
+    if (g)
+        *out = g->label;
+    return g != NULL;
 }
 
 int plat_app_run(int slot, const char *words)
 {
-    static uint8_t page[FFS_PAGE];
-    if (slot || guest_there(0))
-        return guest_there(slot) ? core_run(guest_there(slot), words) : PLAT_ENOENT;
-    if (!player_there() || strlen(words) >= sizeof page - 4)
-        return PLAT_ENOENT;
-    memset(page, 0, sizeof page);
-    memcpy(page, "ARG1", 4);
-    strcpy((char *)page + 4, words);
-    flash_op gone = { ARGS_AT, NULL }, put = { ARGS_AT, page };
-    if (flash_safe_execute(run_flash_op, &gone, 1000) != PICO_OK ||
-        flash_safe_execute(run_flash_op, &put, 1000) != PICO_OK)
-        return PLAT_EIO;
-    watchdog_hw->scratch[0] = APP_JUMP;
-    plat_restart();
-    for (;;)
-        tight_loop_contents();
+    const struct guest *g = guest_there(slot);
+    return g ? core_run(g, words) : PLAT_ENOENT;
 }
 
 int plat_browse(const char *what)
 {
-    return plat_app_run(1, what);
-}
-
-static union { struct page_note note; uint8_t bytes[3 * FFS_PAGE]; } opened;
-_Static_assert(sizeof(struct page_note) <= sizeof opened.bytes, "the note fits");
-
-int plat_browse_video(const char *url, const char *page, unsigned long skip, long y)
-{
-    if (strlen(page) >= sizeof opened.note.url)
-        return PLAT_EIO;
-    memset(&opened, 0, sizeof opened);
-    memcpy(opened.note.magic, "BRW1", 4);
-    opened.note.skip = skip;
-    opened.note.y = y;
-    strcpy(opened.note.url, page);
-    flash_op op = { PAGE_AT, NULL };
-    int err = flash_safe_execute(run_flash_op, &op, 1000);
-    for (uint32_t i = 0; !err && i < sizeof opened.bytes; i += FFS_PAGE) {
-        flash_op part = { PAGE_AT + i, opened.bytes + i };
-        err = flash_safe_execute(run_flash_op, &part, 1000);
-    }
-    if (err)
-        return PLAT_EIO;
-    watchdog_hw->scratch[2] = BROWSE_MAGIC;
-    err = plat_video(url);
-    watchdog_hw->scratch[2] = 0;
-    return err;
-}
-
-/* The video is over: the browser again, on "\x02SKIP Y ADDRESS". */
-static void browse_back(void)
-{
-    const struct page_note *n = (const struct page_note *)IN_FLASH(PAGE_AT);
-    if (!memcmp(n->magic, "BRW1", 4) && memchr(n->url, 0, sizeof n->url)) {
-        snprintf((char *)opened.bytes, sizeof opened.bytes, "\x02%lu %ld %s", n->skip, n->y, n->url);
-        plat_browse((const char *)opened.bytes);
-    }
+    return plat_app_run(APP_BROWSER, what);
 }
 
 int main(void)
 {
-    if (watchdog_hw->scratch[0] == APP_JUMP) {
-        watchdog_hw->scratch[0] = 0;
-        if (player_there())
-            jump_to(PLAYER_AT);
-    }
-    if (watchdog_hw->scratch[0] == PLAY_MAGIC) {
-        watchdog_hw->scratch[0] = 0;
-        jump_to(PLAYER_AT);
-    }
-    int back = watchdog_hw->scratch[2] == BROWSE_MAGIC;
-    watchdog_hw->scratch[2] = 0;
     plat_init(NULL);
     net_boot();
     bt_boot();
-    if (back)
-        browse_back();
     for (;;)
         shell_run();
 }

@@ -2905,20 +2905,20 @@ def update_test_from_a_file(sh, root, out):
     assert flash_at(root, 0x1000, len(NEW)) == NEW
 
 
-PLAYER = dict(new=b"player " * 2000, kind=1, load=0x10310000)
+PLAY = dict(new=b"play " * 2000, kind=1, load=0x10310000)
 
 
-def update_test_player_goes_into_its_slot(sh, root, out):
+def update_test_play_goes_into_its_slot(sh, root, out):
     chip(root)
-    with published(root, picoos=release(b"old picoos " * 900), player=release(**PLAYER)):
+    with published(root, picoos=release(b"old picoos " * 900), play=release(**PLAY)):
         sh.keys("update" + EOL, INSTALL)
         sh.keys("y", PROMPT)
-    assert flash_at(root, 0x310000, len(PLAYER["new"])) == PLAYER["new"]
+    assert flash_at(root, 0x310000, len(PLAY["new"])) == PLAY["new"]
 
 
-def update_test_broken_player_is_not_there(sh, root, out):
+def update_test_broken_play_is_not_there(sh, root, out):
     chip(root)
-    with published(root, picoos=release(), player=release(**PLAYER)[:-100]):
+    with published(root, picoos=release(), play=release(**PLAY)[:-100]):
         sh.keys("update" + EOL, INSTALL)
         assert "run update again" in sh.keys("y", PROMPT)
     assert flash_at(root, 0x310000, 4096) == b"\xff" * 4096

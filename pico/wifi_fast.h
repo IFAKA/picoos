@@ -1,4 +1,4 @@
-/* A faster Wi-Fi join, the same file in picoos (src/), the player and the browser (pico/). The router, channel and
+/* A faster Wi-Fi join, in picoos and the browser (pico/). The router, channel and
  * address of the last join are kept at 0x30F000, apart from the saved name and password. The first join after a start
  * uses them: no search for the router (0.7 s) and no new address from scratch (2.5 s). Any later join is a full one,
  * so a changed router is found by the program's own retry. */

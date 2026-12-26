@@ -446,7 +446,6 @@ void bt_bye(void)
     hid_host_disconnect(bt.cid);
     cyw43_arch_lwip_end();
     for (int i = 0; i < 50 && bt.state == PLAT_BT_UP; i++) {
-        cyw43_arch_poll();
         busy_wait_ms(10);
     }
 }

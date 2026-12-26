@@ -102,39 +102,27 @@ check-asan:
 check-sim:
 	python3 tests/sim.py build/sim/picoos-sim
 
-# the player: github.com/IFAKA/pico-player
+# `play`, `yt`, `music`, `pins`: github.com/IFAKA/pico-player
 YT ?= $(firstword $(wildcard ../player ../../../../player))
 PICO_SDK_PATH ?= $(HOME)/pico-sdk
 PICO_TC ?= $(HOME)/toolchains/arm-gnu-14.3/arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi/bin
 pico:
-	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S $(YT) -B $(YT)/build -G Ninja \
-		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DOS=$(CURDIR)
-	cmake --build $(YT)/build
 	PICO_SDK_PATH=$(PICO_SDK_PATH) PICO_TOOLCHAIN_PATH=$(PICO_TC) PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake -S pico -B build/pico -G Ninja -DNL=$(abspath $(NL)) \
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico
 	python3 pico/report.py build/pico/picoos.elf
-	@$(MAKE) --no-print-directory music video
+	@$(MAKE) --no-print-directory play
 
-# `music` on the headphones: the player repo's music.c as an app inside picoos, at MUSIC_AT (src/layout.h)
-music:
+# the player repo's play.c and decoder as an app inside picoos, at PLAY_AT (src/layout.h). It takes the RAM from PLAY_RAM on.
+PLAY_RAM ?= 0x2002D800
+play:
 	@mkdir -p build
-	rm -f build/music.elf
-	if [ -f "$(YT)/music.c" ]; then $(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O2 -std=gnu11 \
-		-ffunction-sections -fdata-sections -w -Isrc -I$(YT) -nostartfiles --specs=nano.specs -T apps/app.ld \
-		-Wl,--defsym,SLOT=0x103E0000,--defsym,SLOT_SIZE=0x1F000,--gc-sections -o build/music.elf $(YT)/music.c src/roots.c -lm \
-		&& $(PICO_TC)/arm-none-eabi-size build/music.elf; fi
-
-# `yt` as an app inside picoos, in the player's slot (its video.c and decoder). It takes the RAM from VIDEO_RAM on.
-VIDEO_RAM ?= 0x2002D800
-video:
-	@mkdir -p build
-	rm -f build/video.elf
-	if [ -f "$(YT)/video.c" ]; then $(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O3 -std=gnu11 \
+	rm -f build/play.elf
+	$(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O3 -std=gnu11 \
 		-ffunction-sections -fdata-sections -w -DARMV8 -DDISABLE_MULTI -DPICO_BUILD -Isrc -I$(YT) -I$(YT)/dec -nostartfiles --specs=nano.specs \
-		-T apps/app.ld -Wl,--defsym,SLOT=0x10310000,--defsym,SLOT_SIZE=0x98000,--defsym,RAM_AT=$(VIDEO_RAM),--gc-sections \
-		-o build/video.elf $(YT)/video.c $(YT)/ithread_stub.c $(YT)/dec/*.c src/roots.c -lm \
-		&& $(PICO_TC)/arm-none-eabi-size build/video.elf; fi
+		-T apps/app.ld -Wl,--defsym,SLOT=0x10310000,--defsym,SLOT_SIZE=0x98000,--defsym,RAM_AT=$(PLAY_RAM),--gc-sections \
+		-o build/play.elf $(YT)/play.c $(YT)/ithread_stub.c $(YT)/dec/*.c src/roots.c -lm
+	$(PICO_TC)/arm-none-eabi-size build/play.elf
 
 # the example app: it runs inside picoos (src/core.h). `picoos install` puts it on the board
 hello:
@@ -145,7 +133,7 @@ hello:
 
 # build/update/*.bin: what `update` on the Pico fetches
 update-files: browser
-	python3 pico/update_files.py build/update build/pico/picoos.elf $(YT)/build/ytplay.elf $(BROWSER)/build/pico/browser.elf
+	python3 pico/update_files.py build/update build/pico/picoos.elf build/play.elf $(BROWSER)/build/pico/browser.elf
 
 # one file with everything, for people who do not build: build/picoos.uf2
 BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))
@@ -153,7 +141,8 @@ BROWSER ?= $(firstword $(wildcard ../browser ../../../../browser))
 browser: pico
 	if [ -d "$(BROWSER)" ]; then mkdir -p $(BROWSER)/build && $(MAKE) -C $(BROWSER) pico PICO_TC=$(PICO_TC) OS=$(CURDIR); fi
 release: browser
-	python3 pico/release.py build/picoos.uf2 build/pico/stage0.uf2 build/pico/picoos.uf2 $(YT)/build/ytplay.uf2 $(BROWSER)/build/pico/browser.uf2
+	picotool uf2 convert build/play.elf build/play.uf2 --family rp2350-arm-s > /dev/null
+	python3 pico/release.py build/picoos.uf2 build/pico/stage0.uf2 build/pico/picoos.uf2 build/play.uf2 $(BROWSER)/build/pico/browser.uf2
 
 clean:
 	rm -rf build picoos-mac

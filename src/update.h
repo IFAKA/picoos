@@ -1,4 +1,4 @@
-/* update.c: a new picoos, player and browser, fetched by the Pico itself. */
+/* update.c: a new picoos, play and browser, fetched by the Pico itself. */
 #ifndef PICOOS_UPDATE_H
 #define PICOOS_UPDATE_H
 #include "swap.h"

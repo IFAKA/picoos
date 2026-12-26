@@ -1,6 +1,6 @@
 # picoos design system
 
-One look for picoos, its apps, the browser and the player. If a screen needs something not here, change this file first.
+One look for picoos, its apps, the browser and `play`. If a screen needs something not here, change this file first.
 
 ## The idea
 The screen is the content. All the rest is one bar.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Joins the UF2 files of stage0, picoos, the player and the browser into one to drag onto the board.
+"""Joins the UF2 files of stage0, picoos, play and the browser into one to drag onto the board.
 It also empties the update record, so that nothing from before is swapped into the new programs.
-Usage: release.py OUT.uf2 stage0.uf2 picoos.uf2 player.uf2 browser.uf2"""
+Usage: release.py OUT.uf2 stage0.uf2 picoos.uf2 play.uf2 browser.uf2"""
 import struct, sys
 
 ABSOLUTE = 0xE48BFF57  # the one block the SDK adds for the RP2350-E10 erratum: kept once, from the first file

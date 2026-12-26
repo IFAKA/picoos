@@ -1,6 +1,5 @@
 /* sound.h on the radio: an A2DP source (BTstack) that sends the ring of sound.c to the headphones `bt sound` paired.
- * Only the player builds it. BTstack moves when cyw43 is polled (the player's build) or from its interrupt; calls from
- * the program take the lwIP lock. No volume or play keys from the headphones (AVRCP): 12 KB of flash more. */
+ * BTstack moves from cyw43's interrupt; calls from the program take the lwIP lock. No volume or play keys from the headphones (AVRCP): 12 KB of flash more. */
 #include <stdio.h>
 
 #include "btstack.h"
@@ -280,16 +279,9 @@ void sound_play(int on)
 
 void sound_poll(void)
 {
-    cyw43_arch_poll(); /* does nothing when BTstack runs from the interrupt */
     cyw43_arch_lwip_begin();
     step();
     cyw43_arch_lwip_end();
-}
-
-void sound_rest(void)
-{
-    sound_play(0);
-    snd.mem = NULL;
 }
 
 void sound_stop(void)
@@ -298,10 +290,8 @@ void sound_stop(void)
         cyw43_arch_lwip_begin();
         a2dp_source_disconnect(snd.cid);
         cyw43_arch_lwip_end();
-        for (int i = 0; i < 50 && snd.cid; i++) {
-            cyw43_arch_poll();
+        for (int i = 0; i < 50 && snd.cid; i++)
             busy_wait_ms(10);
-        }
     }
     snd.cid = 0;
     snd.open = snd.streaming = snd.asked_start = snd.asked_send = snd.asked_stream = snd.urgent = snd.want = 0;

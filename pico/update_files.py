@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The files `update` fetches: a 256-byte header (struct head in src/update.c) and the program's bytes.
-Usage: update_files.py OUTDIR picoos.elf [player.elf] [browser.elf]; a missing player or browser is left out."""
+Usage: update_files.py OUTDIR picoos.elf [play.elf] [browser.elf]; a missing play or browser is left out."""
 import hashlib, os, struct, subprocess, sys
 
 XIP, FW_AT = 0x10000000, 0x100C0000
 # kind, where it starts, where its room ends
-PROGRAMS = {"picoos": (0, 0x10001000, FW_AT), "player": (1, 0x10310000, 0x103A8000), "browser": (2, 0x103A8000, 0x103E0000)}
+PROGRAMS = {"picoos": (0, 0x10001000, FW_AT), "play": (1, 0x10310000, 0x103A8000), "browser": (2, 0x103A8000, 0x103FF000)}
 
 
 def pack(kind, version, program, fw, load):

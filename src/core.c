@@ -8,6 +8,7 @@
 #include "lcd.h"
 #include "os.h"
 #include "sound.h"
+#include "ytlink.h"
 
 static int borrowed;
 
@@ -17,12 +18,13 @@ static jmp_buf out;
 static char video[128], resume[1024];
 static int browse_video(const char *url, const char *page, unsigned long skip, long y)
 {
-    if (!plat_app_inside(APP_PLAYER))
-        return plat_browse_video(url, page, skip, y);
-    if (strlen(url) >= sizeof video ||
-        (size_t)snprintf(resume, sizeof resume, "\x02%lu %ld %s", skip, y, page) >= sizeof resume)
+    struct app_label l;
+    if (!plat_app(APP_PLAY, &l))
+        return PLAT_ENOENT;
+    if (!ytlink(url, video, sizeof video))
+        return PLAT_EINVAL;
+    if ((size_t)snprintf(resume, sizeof resume, "\x02%lu %ld %s", skip, y, page) >= sizeof resume)
         return PLAT_EIO;
-    strcpy(video, url);
     longjmp(out, 1);
 }
 static void *lend(size_t *n)
@@ -79,7 +81,7 @@ int core_run(const struct guest *app, const char *words)
 {
     int r;
     while ((r = run_once(app, words)) == 1) {
-        plat_app_run(APP_PLAYER, video);
+        plat_app_run(APP_PLAY, video);
         words = resume;
     }
     return r;
