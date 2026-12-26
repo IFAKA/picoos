@@ -1060,11 +1060,23 @@ void *net_malloc(size_t n)
     return p;
 }
 
+/* MEASURING why a video's download pauses: what came in, what found no room, and the longest time with nothing */
+unsigned net_count_in, net_count_drop, net_count_gap, net_count_most;
+static unsigned net_count_at;
+
 /* what the Wi-Fi driver calls in place of pbuf_alloc(..., PBUF_POOL) */
 struct pbuf *net_packet_in(pbuf_layer layer, u16_t n, pbuf_type type)
 {
     struct pbuf *p = net_used + n > NET_MAX - NET_OUT ? NULL : pbuf_alloc(layer, n, PBUF_RAM);
     (void)type;
+    unsigned now = to_ms_since_boot(get_absolute_time()); /* MEASURING */
+    if (net_count_at && now - net_count_at > net_count_gap)
+        net_count_gap = now - net_count_at;
+    net_count_at = now;
+    net_count_in++;
+    net_count_drop += !p;
+    if (net_used > net_count_most)
+        net_count_most = net_used;
     if (!p)
         pbuf_free_ooseq_pending = 1; /* lwIP drops what came too early, or the missing packet would never find room */
     return p;

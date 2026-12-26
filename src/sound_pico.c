@@ -262,6 +262,9 @@ static void step(void)
         printf("sound: %s, %u packets sent (%u failed), loudest %d of 32767, %u s played\n", snd.streaming ? "streaming" : "not streaming",
                (unsigned)snd.packets, (unsigned)snd.failed, ring_loudest(), (unsigned)(sound_played() / 44100));
         snd.packets = snd.failed = 0;
+        extern unsigned net_count_in, net_count_drop, net_count_gap, net_count_most; /* MEASURING, plat_pico.c */
+        printf("net: in %u dropped %u gap %u heap %u\n", net_count_in, net_count_drop, net_count_gap, net_count_most);
+        net_count_in = net_count_drop = net_count_gap = net_count_most = 0;
     }
 }
 
