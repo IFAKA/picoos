@@ -1785,7 +1785,7 @@ def tg_test_list(sh, root, out):
         tg_quit(sh)
     assert [r.split() for r in rows[:3]] == [["1*", "16", "Nov", "Ana", "Ruiz", "see", "you"], ["2", "15", "Nov", "Family", "Beto:", "dinner", "at", "8"],
                                              ["3", "16", "Nov", "News", "rain", "today"]], rows
-    assert len(rows) == 4 and rows[3].startswith("Telegram") and server.limits == [23], (rows, server.limits)
+    assert len(rows) == 4 and rows[3].startswith("Chats") and server.limits == [23], (rows, server.limits)
 
 
 def tg_test_list_names_and_labels(sh, root, out):
@@ -1956,7 +1956,7 @@ def tg_test_chat_from_the_list_and_back(sh, root, out):
         tg_chat(sh, "\r")
         rows = tg_keys(sh, "\x1b")
         tg_quit(sh)
-    assert "on my way" in rows[0] and rows[-1].startswith("Telegram") and len(server.limits) == 2, rows
+    assert "on my way" in rows[0] and rows[-1].startswith("Chats") and len(server.limits) == 2, rows
 
 
 def tg_test_chat_marks_read(sh, root, out):
