@@ -114,9 +114,10 @@ pico:
 	@$(MAKE) --no-print-directory play
 
 # the player repo's play.c and decoder as an app inside picoos, at PLAY_AT (src/layout.h). It takes the RAM from PLAY_RAM on.
-PLAY_RAM ?= 0x2002D800
+PLAY_RAM ?= 0x2002C800
 play:
 	@mkdir -p build
+	@rm -f build/video.elf build/music.elf  # the programs play replaced: an old kbd.py would still load them
 	rm -f build/play.elf
 	$(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O3 -std=gnu11 \
 		-ffunction-sections -fdata-sections -w -DARMV8 -DDISABLE_MULTI -DPICO_BUILD -Isrc -I$(YT) -I$(YT)/dec -nostartfiles --specs=nano.specs \

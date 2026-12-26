@@ -959,6 +959,7 @@ void *_sbrk(int incr)
 
 int plat_app_memory(uintptr_t from)
 {
+    malloc_trim(0); /* or the heap stays as high as a big page once took it */
     if (from < GUEST_RAM_LOW || from > GUEST_RAM || (uintptr_t)sbrk(0) > from)
         return 0;
     heap_end = from;

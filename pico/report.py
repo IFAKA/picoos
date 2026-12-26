@@ -18,6 +18,16 @@ def flash_span(elf):
             spans.append((paddr, paddr + filesz))
     return min(s[0] for s in spans), max(s[1] for s in spans)
 
+def symbol(name):
+    for s in sections:
+        if s[1] == 2:  # the symbol table; its link is the string table
+            text = sections[s[6]][4]
+            for at in range(s[4], s[4] + s[5], 16):
+                n, value = struct.unpack_from("<II", data, at)
+                if data[text + n:data.index(b"\0", text + n)] == name:
+                    return value
+
+
 data = open(sys.argv[1], "rb").read()
 shoff = struct.unpack_from("<I", data, 32)[0]
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 46)
@@ -37,6 +47,11 @@ stage0_start, stage0_end = flash_span(stage0)
 print("RAM (data+bss+heap min+stacks): %d of %d bytes (%.1f KB of 520 KB)" % (ram, 520 * 1024, ram / 1024))
 print("  " + ", ".join(parts))
 print("flash: stage0 %d of 4096 bytes, program %d bytes; files 2 MB at 1 MB (1 MB usable), Wi-Fi record 4 KB at 3 MB" % (stage0_end - stage0_start, flash_end - 0x10000000))
+# `play`'s decoder needs 115392 bytes for a real 144p video: its own 56 KB (ARENA, the player's play.c) and what picoos lends
+lent = symbol(b"__lend_end__") - symbol(b"__lend_start__")
+print("lent to apps: %d bytes" % lent)
+if lent < 115392 - 56 * 1024:
+    sys.exit("picoos lends too little: `play` would say \"not enough memory\" on real videos")
 if any(p.startswith(".scratch_x ") for p in parts): # the 4 KB stack runs on into this empty bank (ask > web > TLS)
     sys.exit("something is in scratch X: the stack needs it")
 if b"__pre_init_runtime_init_post_clock_resets" in stage0 and b"__pre_init_runtime_init_clocks" not in stage0:

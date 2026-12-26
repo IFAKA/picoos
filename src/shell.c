@@ -707,7 +707,7 @@ static void play(const char *name, char mark)
     int err = plat_app_run(APP_PLAY, words);
     if (err != PLAT_OK) {
         term_puts(name);
-        term_puts(err == PLAT_ENOENT ? ": not on the board (picoos install)\n" : ": could not start\n");
+        term_puts(err == PLAT_ENOENT ? ": not on the board (update or picoos install)\n" : ": could not start\n");
     }
 }
 static void cmd_play(void) { play("play", '\0'); }

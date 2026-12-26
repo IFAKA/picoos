@@ -457,7 +457,7 @@ def update():
     for folder in (YT, os.path.join(HERE, "../nl"), HERE):
         print("updating " + os.path.basename(os.path.realpath(folder)))
         subprocess.run(["git", "-C", folder, "pull", "--ff-only"], check=True)
-    install()
+    os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), "install"])  # the pulled install, not this one
 
 
 def main():
