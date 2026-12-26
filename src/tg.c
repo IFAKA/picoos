@@ -348,7 +348,7 @@ static int receive(unsigned char *p, size_t n, unsigned start)
         long got = plat_tcp_recv(p, n, 250);
         if (got < 0)
             return fail("Telegram closed the connection");
-        if (!t.view && plat_poll_byte() == 3) /* in a view the keys are its own */
+        if (!t.view && term_stop_key(1)) /* in a view the keys are its own */
             return fail("stopped");
         if (!got && plat_millis() - start > SLOW_MS)
             return fail("no answer");
@@ -1058,7 +1058,7 @@ static int stretch(unsigned char out[64], const unsigned char key[32], const uns
         mbedtls_sha512_finish(&c, u);
         for (int i = 0; i < 64; i++)
             out[i] ^= u[i];
-        if (round % 1000 == 0 && plat_poll_byte() == 3)
+        if (round % 1000 == 0 && term_stop_key(1))
             fail("stopped");
     }
     mbedtls_sha512_free(&c);

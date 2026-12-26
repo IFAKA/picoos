@@ -239,6 +239,20 @@ int term_key_ready(int ms)
     return plat_key_ready(ms);
 }
 
+int term_stop_key(int q)
+{
+    int c = plat_poll_byte();
+    if (c != 27)
+        return c == 3 || (q && c == 'q'); /* other keys are dropped */
+    if (!plat_key_ready(50))
+        return 1; /* Esc alone */
+    c = plat_poll_byte(); /* an arrow starts like Esc, with more right behind: read past it */
+    if (c == '[' || c == 'O')
+        while (plat_key_ready(50) && (c = plat_poll_byte()) >= 0 && !(c >= 0x40 && c <= 0x7E && c != '['))
+            ;
+    return 0;
+}
+
 int term_key_or(int (*idle)(void))
 {
     term_flush();

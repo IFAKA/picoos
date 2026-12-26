@@ -219,6 +219,41 @@ def test_apostrophe(sh, root, out):
     assert get(root + "/notes.txt") == b"don't forget\n"
 
 
+def test_tab(sh, root, out):
+    for name in "notes.txt", "news", "my file", ".hidden", "año", "añejo", "Ana's":
+        put(root + "/" + name, name.encode() + b"\n")
+    os.mkdir(root + "/docs")
+    put(root + "/docs/plan", b"the plan\n")
+
+    def typed(line):
+        return sh.cmd(line).split("\n")[-1]
+
+
+    assert typed("cat no\t") == "notes.txt"
+    assert typed("cat do\tpl\t") == "the plan"  # into a directory
+    assert typed("cat /docs/pl\t") == "the plan"
+    assert typed("cat my\t") == "my file"  # the space is escaped
+    assert typed('cat "my\t') == "my file"  # or the quote closed
+    assert typed("cat An\t") == "Ana's"
+    assert typed("cat a\tej\t") == "añejo"  # as far as they agree: añ
+    assert typed("ech\t done") == "done"  # a command
+    assert typed("echo x | gre\t x") == "x"
+    listed = sh.cmd("cat n\t" + BS * 9)
+    assert "news" in listed and "notes.txt" in listed and ".hidden" not in listed, listed
+    assert typed("cat zz\t") == "cat: zz: no such file or directory"
+
+
+def test_stop_loading(sh, root, out):
+    silent = socket.create_server(("127.0.0.1", 0))  # takes the call, never answers
+    url = "http://127.0.0.1:%d/" % silent.getsockname()[1]
+    for key in "q", "\x1b", "\x03":
+        sh.keys("get %s%s" % (url, EOL), re.compile(rb""))
+        time.sleep(0.3)
+        sh.keys(UP + "x", re.compile(rb""))  # an arrow is not Esc, a letter is not q
+        assert "stopped" in sh.keys(key, PROMPT), repr(key)
+    silent.close()
+
+
 def test_do_words(sh, root, out):
     sh.cmd("echo hi > notes")
     assert "> ls" in sh.cmd("do show my files")

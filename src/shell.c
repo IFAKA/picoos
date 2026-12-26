@@ -27,9 +27,18 @@ static struct {
     int quit;
 } sh;
 
+/* Tab (complete(), below the commands) */
+static struct {
+    const char *begin; /* what is typed of the name */
+    size_t n;
+    int count, dir, print;
+    char same[OS_NAME_MAX]; /* what all the names that begin so share */
+    char word[OS_PATH_MAX]; /* the word before the cursor, without quotes and backslashes */
+} tab;
+
 size_t shell_ram(void)
 {
-    return sizeof sh;
+    return sizeof sh + sizeof tab;
 }
 
 /* ---- line editing ---- */
@@ -73,6 +82,8 @@ static size_t word_left(const char *s, size_t at)
     while (at && s[at - 1] != ' ') at--;
     return at;
 }
+
+static void complete(size_t *len, size_t *cur); /* Tab; below the commands */
 
 /* Returns 1 with a line, 0 at end of input. */
 static int read_line(void)
@@ -152,9 +163,11 @@ static int read_line(void)
             len = cur = strlen(src);
             memcpy(sh.line, src, len + 1);
             overflow = 0;
+        } else if (k == '\t') {
+            complete(&len, &cur);
         } else {
             char typed[3];
-            size_t n = term_typed(k == '\t' ? ' ' : k, typed);
+            size_t n = term_typed(k, typed);
             if (len + n >= OS_LINE_MAX) {
                 overflow = 1;
                 continue;
@@ -343,7 +356,7 @@ const char shell_help[] =
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
-    "timer 10m [TEXT]     also 30s, 1h30m\n"
+    "timer 10m [TEXT]     30s, 1h30m; remove: alarm rm N\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
     "cal [add YYYY-MM-DD HH:MM TEXT]\n"
     "stopwatch            space lap, q stop\n"
@@ -381,7 +394,8 @@ static const char help_short[] =
     "\n"
     "Keys    Ctrl-O   letters on files, links, IPs\n"
     "        Alt+n a e i o u y / 1   ñ á é í ó ú ü ¿ ¡\n"
-    "        Ctrl-C   stops; q or Esc leaves\n"
+    "        Ctrl-C   stops; q/Esc leave (editor: Ctrl-Q)\n"
+    "        Tab      completes a name\n"
     "        Shift+Up/Down  read what scrolled away\n"
     "\n"
     "help mail  how one command works\n"
@@ -1169,6 +1183,129 @@ static int find_command(const char *name, size_t n)
     while (i < COMMANDS && (strlen(commands[i].name) != n || memcmp(name, commands[i].name, n)))
         i++;
     return i < COMMANDS ? i : -1;
+}
+
+/* ---- Tab ---- */
+
+static void tab_name(const char *name, int dir)
+{
+    if (strncmp(name, tab.begin, tab.n) || (name[0] == '.' && !tab.n))
+        return;
+    if (tab.print) {
+        term_text(name);
+        term_puts(dir ? "/  " : "  ");
+    } else if (!tab.count++) {
+        snprintf(tab.same, sizeof tab.same, "%s", name);
+        tab.dir = dir;
+    } else {
+        size_t i = 0;
+        while (tab.same[i] && tab.same[i] == name[i])
+            i++;
+        while (i && (tab.same[i] & 0xC0) == 0x80) /* not half a letter */
+            i--;
+        tab.same[i] = '\0';
+    }
+}
+
+static void tab_file(const char *name, const plat_info *info, void *ctx)
+{
+    (void)ctx;
+    tab_name(name, info->type == PLAT_DIR);
+}
+
+/* The first word of a command is completed to a command, any other to a file or directory */
+static void tab_names(int first)
+{
+    static const char *const filters[] = { "grep", "head", "wc", "more" };
+    if (first) {
+        for (int i = 0; i < COMMANDS; i++)
+            tab_name(commands[i].name, 0);
+        for (int i = 0; i < 4; i++)
+            tab_name(filters[i], 0);
+    } else {
+        plat_list(sh.path, tab_file, NULL);
+    }
+}
+
+/* The word before the cursor grows as far as the names that begin so agree; when that adds nothing, they are listed */
+static void complete(size_t *len, size_t *cur)
+{
+    char quote = 0;
+    int words = 0, in = 0;
+    size_t w = 0;
+    for (size_t i = 0; i < *cur; i++) { /* as parse() splits */
+        char c = sh.line[i];
+        int apostrophe = c == '\'' && i && in_word(sh.line[i - 1]);
+        if (quote && c == quote && !(apostrophe && in_word(sh.line[i + 1]))) {
+            quote = 0;
+            continue;
+        }
+        if (!quote && (c == ' ' || c == '>' || c == '|')) {
+            words = c == '|' ? 0 : words + (in || c == '>');
+            in = 0;
+            w = 0;
+            continue;
+        }
+        in = 1;
+        if (!quote && (c == '"' || (c == '\'' && !apostrophe))) {
+            quote = c;
+            continue;
+        }
+        if (!quote && c == '\\' && i + 1 < *cur)
+            c = sh.line[++i];
+        if (w + 1 < sizeof tab.word)
+            tab.word[w++] = c;
+    }
+    tab.word[w] = '\0';
+    char *slash = strrchr(tab.word, '/');
+    int first = !words && !slash;
+    tab.begin = slash ? slash + 1 : tab.word;
+    tab.n = strlen(tab.begin);
+    if (first && !tab.n)
+        return;
+    if (slash) {
+        char kept = slash[1];
+        slash[1] = '\0';
+        int r = fs_resolve(sh.cwd, tab.word, sh.path);
+        slash[1] = kept;
+        if (r != PLAT_OK)
+            return;
+    } else {
+        memcpy(sh.path, sh.cwd, sizeof sh.path);
+    }
+    tab.count = tab.print = 0;
+    tab_names(first);
+    if (!tab.count)
+        return;
+    char add[2 * OS_NAME_MAX + 3];
+    size_t n = 0, same = strlen(tab.same);
+    for (size_t i = tab.n; i < same; i++) {
+        char c = tab.same[i];
+        if (!quote && (strchr(" \"\\|>", c) || (c == '\'' && !(i && in_word(tab.same[i - 1])))))
+            add[n++] = '\\';
+        add[n++] = c;
+    }
+    if (tab.count == 1) {
+        if (tab.dir)
+            add[n++] = '/';
+        else {
+            if (quote)
+                add[n++] = quote;
+            add[n++] = ' ';
+        }
+    }
+    if (n && *len + n < OS_LINE_MAX) {
+        memmove(sh.line + *cur + n, sh.line + *cur, *len - *cur + 1);
+        memcpy(sh.line + *cur, add, n);
+        *cur += n;
+        *len += n;
+    } else if (!n) {
+        show_line(sh.line, *len, *len);
+        term_putc('\n');
+        tab.print = 1;
+        tab_names(first);
+        term_putc('\n');
+    }
 }
 
 static int is_filter(const char *name) /* with a file after it, it can come first */

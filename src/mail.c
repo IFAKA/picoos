@@ -127,6 +127,8 @@ static const char *dial(const char *server, int port, int secure)
     return r == PLAT_OK ? NULL : http_why(r);
 }
 
+static char sending;
+
 /* One byte from the server, or -1 and m.why. */
 static int get(void)
 {
@@ -134,7 +136,7 @@ static int get(void)
         long n = 0;
         m.at = m.got = 0;
         for (int waited = 0; !n; waited += 250) {
-            if (plat_poll_byte() == 3)
+            if (sending ? plat_poll_byte() == 3 : term_stop_key(1)) /* a mail on its way: only ^C */
                 return m.why = "stopped", -1;
             if (waited >= WAIT_MS)
                 return m.why = "no answer", -1;
@@ -1589,7 +1591,9 @@ APART static const char *offer(void)
     http_net_wait();
     if (plat_time() < 1000000000LL)
         web_time(); /* or the message has no date */
+    sending = 1;
     why = send_draft();
+    sending = 0;
     term_puts("\r\x1b[K");
     if (why)
         return why;

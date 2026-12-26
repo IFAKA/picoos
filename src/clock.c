@@ -297,8 +297,7 @@ static void list(int only_timers)
         term_putc('\n');
         any = 1;
     }
-    if (!any)
-        say("nothing set");
+    say(any ? "alarm rm N removes one" : "nothing set");
 }
 
 /* "90", "10m", "1h30m": seconds (a bare number is minutes), or -1 */
@@ -467,7 +466,7 @@ void clock_cmd(int argc, char **argv)
         if (argc == 1)
             list(1);
         else if (s < 0)
-            say("timer: use timer 10m, 30s or 1h30m");
+            say("timer: use timer 10m, 30s or 1h30m; remove: alarm rm N");
         else
             add(now + s, TIMER, argc, argv, 2);
     } else if (!strcmp(cmd, "alarm")) {
@@ -475,7 +474,7 @@ void clock_cmd(int argc, char **argv)
         if (argc == 1)
             list(0);
         else if (!parse_time(argv[1], &secs))
-            say("alarm: use alarm 07:30 wake up");
+            say("alarm: use alarm 07:30 wake up; remove: alarm rm N");
         else if (now < SET_FROM)
             say("alarm: set the date first (date)");
         else

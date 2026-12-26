@@ -611,6 +611,7 @@ static void browse(int loaded)
             load = 0;
             term_puts("\x1b[H\x1b[2Jloading ");
             term_text(wb.http.url);
+            term_puts("\nq or Esc stops");
             term_flush();
             const char *why = fetch();
             if (why) {

@@ -63,6 +63,9 @@ Scroll back (Pico screen only; `console.c`, `term_key_or`): Shift+Up/Down (or Pa
 `back N`; any other key or new text returns. At every place that waits for a key in the normal screen (prompt, `ask>`, a y/n question, `more`); not while a command runs, in
 full-screen apps or in ssh; `clear` forgets the lines.
 
+Tab at the prompt (`complete()` in `shell.c`): a command for the first word (also after `|`), else a file or directory, escaped or quoted as needed; when several share nothing
+more, they are listed. While `web`, `get`, `mail`, `tg` or a search loads, q or Esc stops it (`term_stop_key`; `ask` takes Esc, a mail being sent only ^C).
+
 Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each file, directory (under the current one), URL, IP and `name@host` on screen; small letter types it, Shift opens/pings/cds (`name@host` is only typed).
 
 Look, wording and keys: `DESIGN.md` (colours `src/ui.h`, the bottom bar `term_bar`); a new screen follows it.

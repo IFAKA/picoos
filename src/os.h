@@ -33,6 +33,8 @@ int term_key(void);            /* flushes, then waits for a key */
 int term_key_or(int (*idle)(void)); /* the same; idle runs while no key comes and no alarm rings, 1 from it = KEY_NONE (it printed) */
 int term_line(const char *prompt, char *to, size_t size, int secret); /* its length, -1 on Esc or ^C, -2 a secret that is too long */
 void term_flush(void);
+/* While something loads: was it asked to stop? ^C, Esc, and with `q` also the key q. */
+int term_stop_key(int q);
 int term_key_ready(int ms); /* plat_key_ready, with all that was printed sent first: for loops that wait and tell */
 /* All text of all commands passes here, so a pipe, a > or `ask` can take any command's. */
 typedef void term_sink(const char *s, size_t n);

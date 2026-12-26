@@ -125,9 +125,9 @@ static const char *receive(struct http *h, int *moved)
     int chunked = 0, waited = 0;
     unsigned long left = 0;
     for (;;) {
-        if (plat_poll_byte() == 3)
+        if (term_stop_key(*h->method != 'P')) /* not q while Claude thinks: the next line may be typed already */
             return "stopped";
-        long got = link_recv(h->raw, sizeof h->raw, 250); /* short, so that ^C is seen */
+        long got = link_recv(h->raw, sizeof h->raw, 250); /* short, so that a key to stop is seen */
         if (got == 0 && (waited += 250) < h->wait_ms)
             continue;
         if (got <= 0) {

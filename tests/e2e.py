@@ -203,7 +203,8 @@ def shell_typos(p):
     p.step("a long question", "clear\rask " + "and then " * 17 + "why\r")
     p.step("history up", "clear\recho one\recho two\r" + UP + UP)
     p.step("ctrl-c drops the line", CC)
-    p.step("tab does what", "clear\recho x > notes\rcat no\t")
+    p.step("tab completes", "clear\recho x > notes\recho y > news\rcat no\t")
+    p.step("tab, two begin so: listed", CC + "clear\rcat n\t")
     p.step("escape at the prompt", CC + "clear\rhalf typed" + ESC)
     p.step("ctrl-l", CC + "clear\recho a\r\x0c")
     p.step("ctrl-d with text and without", CC + "clear\rab\x04")
@@ -304,9 +305,12 @@ def web(p):
     p.step("get a file", "clear\rget %s/\r" % url)
     silent = socket.create_server(("127.0.0.1", 0))  # takes the call, never answers
     p.step("slow server, loading", "clear\rweb http://127.0.0.1:%d/\r" % silent.getsockname()[1])
-    p.step("slow: q", "q")
-    p.step("slow: escape", ESC)
-    p.step("slow: ctrl-c", CC)
+    p.step("slow: q stops", "q")
+    p.step("leave", "q")
+    p.step("slow again", "clear\rweb http://127.0.0.1:%d/\r" % silent.getsockname()[1])
+    p.step("an arrow does not stop", UP)
+    p.step("slow: escape stops", ESC)
+    p.step("leave 2", "q")
     silent.close()
 
 
