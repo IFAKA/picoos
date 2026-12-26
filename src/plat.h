@@ -138,6 +138,9 @@ int plat_app_memory(uintptr_t from);           /* the heap ends at `from` from n
 void *plat_lend(size_t *n);                    /* core.h's lend */
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes);
 void plat_core1_stop(void);
+int plat_read_byte(int timeout_ms);
+void plat_speed(int fast);
+void plat_pixels(const uint8_t *px, size_t n); /* after lcd_window; core.h's pixels */
 #define APP_MUSIC (APP_SLOTS + 1) /* `music` with headphones: inside picoos; with none it is the player's */
 struct app_label;
 int plat_app(int slot, struct app_label *out);

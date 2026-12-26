@@ -7,6 +7,16 @@
 #include "os.h"
 #include "sound.h"
 
+static int borrowed;
+static void *lend(size_t *n)
+{
+    *n = 0;
+    if (lang_running())
+        return NULL;
+    borrowed = 1;
+    return plat_lend(n);
+}
+
 static const struct core core = {
     CORE_CALLS, plat_write, plat_read_key, plat_key_ready, plat_millis, plat_sleep, plat_wifi_state, plat_bt_now,
     plat_tcp_open, plat_tcp_send, plat_tcp_recv, plat_tcp_close, plat_ram_free,
@@ -14,17 +24,13 @@ static const struct core core = {
     fs_slurp, fs_save,
     sound_start, sound_state, sound_name, sound_play, sound_drop, sound_played, sound_poll, sound_volume,
     sound_room, sound_write,
-    plat_lend, plat_core1_start, plat_core1_stop
+    lend, plat_core1_start, plat_core1_stop, plat_read_byte, plat_speed, lcd_window, plat_pixels
 };
 
 int core_run(const struct guest *app, const char *words)
 {
     uintptr_t from = (uintptr_t)app->data; /* NULL on the Mac, which has no such limit */
     int low = from && from < GUEST_RAM;
-    if (low && lang_running()) { /* the app may borrow the script's memory */
-        term_puts("not from a program\n");
-        return PLAT_OK;
-    }
     if (low && !plat_app_memory(from)) {
         term_puts("not enough memory left: restart the Pico, then try again\n");
         return PLAT_OK;
@@ -38,9 +44,11 @@ int core_run(const struct guest *app, const char *words)
     plat_core1_stop();
     link_close();
     sound_stop();
+    plat_speed(0);
     size_t lent;
-    void *p = plat_lend(&lent);
-    if (lent)
+    void *p = borrowed ? plat_lend(&lent) : NULL;
+    borrowed = 0;
+    if (p)
         memset(p, 0, lent); /* as at boot: its owners expect zeroes */
     if (low)
         plat_app_memory(GUEST_RAM);

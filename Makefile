@@ -117,6 +117,17 @@ music:
 		-Wl,--defsym,SLOT=0x103E0000,--defsym,SLOT_SIZE=0x1F000,--gc-sections -o build/music.elf $(YT)/music.c src/roots.c -lm \
 		&& $(PICO_TC)/arm-none-eabi-size build/music.elf; fi
 
+# `yt` as an app inside picoos, in the player's slot (its video.c and decoder). It takes the RAM from VIDEO_RAM on.
+VIDEO_RAM ?= 0x2002D800
+video:
+	@mkdir -p build
+	rm -f build/video.elf
+	$(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O3 -std=gnu11 \
+		-ffunction-sections -fdata-sections -w -DARMV8 -DDISABLE_MULTI -DPICO_BUILD -Isrc -I$(YT) -I$(YT)/dec -nostartfiles --specs=nano.specs \
+		-T apps/app.ld -Wl,--defsym,SLOT=0x10310000,--defsym,SLOT_SIZE=0x98000,--defsym,RAM_AT=$(VIDEO_RAM),--gc-sections \
+		-o build/video.elf $(YT)/video.c $(YT)/ithread_stub.c $(YT)/dec/*.c src/roots.c -lm
+	$(PICO_TC)/arm-none-eabi-size build/video.elf
+
 # the example app: it runs inside picoos (src/core.h). `picoos install` puts it on the board
 hello:
 	@mkdir -p build

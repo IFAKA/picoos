@@ -59,6 +59,12 @@ struct core {
     /* The second core. fn must not return; it may stand still in __wfe. picoos stops it when the app ends, and holds it while flash is written. */
     int (*core1_start)(void (*fn)(void), uint32_t *stack, size_t bytes);
     void (*core1_stop)(void);
+    int (*read_byte)(int timeout_ms); /* what was typed or what the computer sent, byte by byte; -1: nothing */
+    void (*speed)(int fast);          /* 150 MHz in place of 125 while a video plays; picoos puts it back */
+    /* pixels in the background: a window of the screen, then its pixels in pieces. pixels() waits for the piece before,
+       px stays untouched until the next call returns. pixels(NULL, 0) ends it, before any other drawing. */
+    void (*window)(int x, int y, int w, int h);
+    void (*pixels)(const uint8_t *px, size_t n);
 };
 
 struct guest {

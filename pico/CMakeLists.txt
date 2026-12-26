@@ -48,7 +48,7 @@ target_compile_definitions(picoos PRIVATE
     PICO_MALLOC_PANIC=0              # a full heap is an error message, not a crash
     PICO_STACK_SIZE=0x1000           # all of scratch Y
     PICO_CORE1_STACK_SIZE=0          # an app brings core 1's stack (core.h)
-    PICO_FLASH_ASSUME_CORE1_SAFE=1)  # while an app runs core 1, it is a lockout victim and flash writes hold it
+    )  # flash writes and core 1: get_flash_safety_helper() in plat_pico.c
 target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
     pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic pico_btstack_cyw43
     pico_btstack_sbc_encoder pico_multicore) # sound.c: an app plays to headphones; multicore: the video's second core
@@ -61,7 +61,7 @@ if(found EQUAL -1)
 endif()
 string(REPLACE "${BSS_ALL}" ". = ALIGN(8);
         __lend_start__ = .;
-        */nl.c.o(.bss*) */lang.c.o(.bss*) */find.c.o(.bss*) */ssh.c.o(.bss*)
+        */nl.c.o(.bss*) */lang.c.o(.bss*) */find.c.o(.bss*) */ssh.c.o(.bss*) */pipe.c.o(.bss*) */plat_pico.c.o(.bss.note)
         . = ALIGN(8);
         __lend_end__ = .;
         ${BSS_ALL}" MAIN_LD "${MAIN_LD}")

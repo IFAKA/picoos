@@ -2,7 +2,7 @@
 
 #define MADCTL 0x60 /* landscape; same value and short init that work on this module in console-core */
 
-static void window(int x, int y, int w, int h)
+static void area(int x, int y, int w, int h)
 {
     uint8_t c[4] = { (uint8_t)(x >> 8), (uint8_t)x, (uint8_t)((x + w - 1) >> 8), (uint8_t)(x + w - 1) };
     uint8_t r[4] = { (uint8_t)(y >> 8), (uint8_t)y, (uint8_t)((y + h - 1) >> 8), (uint8_t)(y + h - 1) };
@@ -10,9 +10,15 @@ static void window(int x, int y, int w, int h)
     lcd_io_cmd(0x2B, r, 4);
 }
 
+void lcd_window(int x, int y, int w, int h)
+{
+    area(x, y, w, h);
+    lcd_io_cmd(0x2C, 0, 0); /* what follows, with data/command high, is pixels */
+}
+
 void lcd_blit(int x, int y, int w, int h, const uint8_t *px)
 {
-    window(x, y, w, h);
+    area(x, y, w, h);
     lcd_io_cmd(0x2C, px, (size_t)w * (size_t)h * 2);
 }
 

@@ -109,6 +109,27 @@ void pico_lcd_wait(void)
     gpio_put(PIN_CS, 1);
 }
 
+void plat_pixels(const uint8_t *px, size_t n)
+{
+    if (!px) {
+        pico_lcd_wait();
+        return;
+    }
+    dma_channel_wait_for_finish_blocking((uint)dma);
+    pico_lcd_start(px, n);
+}
+
+static int fast;
+void plat_speed(int on)
+{
+    if (!on == !fast)
+        return;
+    fast = on;
+    set_sys_clock_khz(on ? 150000 : 125000, true);
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, clock_get_hz(clk_sys), clock_get_hz(clk_sys));
+    spi_set_baudrate(spi0, on ? 75000000 : 62500000);
+}
+
 static void dma_setup(void)
 {
     dma = dma_claim_unused_channel(true);
@@ -124,6 +145,29 @@ typedef struct {
     uint32_t off;
     const uint8_t *page; /* NULL: erase */
 } flash_op;
+
+/* While an app runs core 1, a flash write holds that core: it runs from flash. This takes the SDK's place for every
+ * flash_safe_execute, BTstack's too. */
+static volatile int core1_on;
+static uint32_t flash_irq;
+static bool flash_core_init(bool init) { (void)init; return true; }
+static int flash_enter(uint32_t ms)
+{
+    if (core1_on && !multicore_lockout_start_timeout_us(ms * 1000ull))
+        return PICO_ERROR_TIMEOUT;
+    flash_irq = save_and_disable_interrupts();
+    return PICO_OK;
+}
+static int flash_exit(uint32_t ms)
+{
+    restore_interrupts(flash_irq);
+    return !core1_on || multicore_lockout_end_timeout_us(ms * 1000ull) ? PICO_OK : PICO_ERROR_TIMEOUT;
+}
+flash_safety_helper_t *get_flash_safety_helper(void)
+{
+    static flash_safety_helper_t helper = { flash_core_init, flash_enter, flash_exit };
+    return &helper;
+}
 
 static void run_flash_op(void *arg) /* interrupts are off here */
 {
@@ -168,7 +212,7 @@ static int __no_inline_not_in_flash_func(button_down)(void)
     return down;
 }
 
-int plat_button(void) { return button_down(); }
+int plat_button(void) { return !core1_on && button_down(); } /* core 1 would lose its program */
 
 /* ---- plat.h ---- */
 
@@ -783,6 +827,14 @@ int plat_poll_byte(void)
 
 /* ---- keys ---- */
 
+static int read_byte(int timeout_ms);
+int plat_read_byte(int timeout_ms)
+{
+    if (timeout_ms <= 0 && !plat_key_ready(0))
+        return -1;
+    return read_byte(timeout_ms);
+}
+
 static int read_byte(int timeout_ms)
 {
     int c;
@@ -1008,7 +1060,6 @@ void *plat_lend(size_t *n)
 }
 
 static void (*core1_app)(void);
-static int core1_on;
 
 static void core1_first(void)
 {
@@ -1023,15 +1074,18 @@ int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes)
     plat_core1_stop();
     core1_app = fn;
     multicore_launch_core1_with_stack(core1_first, stack, bytes);
+    while (!multicore_lockout_victim_is_initialized(1))
+        tight_loop_contents();
     core1_on = 1;
     return 1;
 }
 
 void plat_core1_stop(void)
 {
-    if (core1_on)
+    if (core1_on) {
+        core1_on = 0;
         multicore_reset_core1();
-    core1_on = 0;
+    }
 }
 
 /* The C library calls these two around every use of the heap, one pair inside another at times. The radio's interrupt takes

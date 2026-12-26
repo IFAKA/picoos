@@ -1,7 +1,8 @@
 /* An app that runs inside picoos. The addresses are GUEST_AT and GUEST_RAM in src/core.h; the browser
    gives its own slot with -Wl,--defsym,SLOT=...,--defsym,SLOT_SIZE=... */
 MEMORY { FLASH (rx) : ORIGIN = DEFINED(SLOT) ? SLOT : 0x100FA000, LENGTH = DEFINED(SLOT_SIZE) ? SLOT_SIZE : 24K
-         RAM (rwx) : ORIGIN = 0x20040000, LENGTH = 256K }
+         /* the video starts lower and takes more: -Wl,--defsym,RAM_AT=... (GUEST_RAM_LOW at the lowest) */
+         RAM (rwx) : ORIGIN = DEFINED(RAM_AT) ? RAM_AT : 0x20040000, LENGTH = DEFINED(RAM_AT) ? 0x20080000 - RAM_AT : 256K }
 ENTRY(app_head)
 SECTIONS {
     .text : { KEEP(*(.head)) *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
