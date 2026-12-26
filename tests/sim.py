@@ -89,6 +89,28 @@ def test_screen(flash):
     png(wide, SCREEN.replace("screen", "font"))
 
 
+UP_LINES, DOWN_LINES = "\x1b[5~", "\x1b[6~"  # or Shift+Up, Shift+Down
+
+
+def test_scroll_back(flash):
+    """What left the top can be read again; any other key, or new text, shows the present."""
+    for i in range(3):
+        run(flash, "".join("echo line %d >> f\r" % n for n in range(i * 25, i * 25 + 25)))
+    live = run(flash, "cat f\r")[3]
+    back = run(flash, "cat f\r" + UP_LINES)[3]
+    assert cells(back) != cells(live)
+    png(back, SCREEN.replace("screen", "scrolled"))
+    assert cells(run(flash, "cat f\r" + UP_LINES + DOWN_LINES)[3]) == cells(live)
+    assert cells(run(flash, "cat f\r\x1b[1;2A\x1b[1;2A\x1b[1;2B\x1b[1;2B")[3]) == cells(live), "Shift and arrows"
+    typed = run(flash, "cat f\r" + UP_LINES * 3 + "x")[3]
+    assert cells(typed) == cells(run(flash, "cat f\rx")[3])
+    # no further than what there is; `clear` forgets it; a full-screen program does not scroll
+    assert cells(run(flash, "cat f\r" + UP_LINES * 20)[3]) == cells(run(flash, "cat f\r" + UP_LINES * 9)[3])
+    cleared = "cat f\rclear\r"
+    assert cells(run(flash, cleared + UP_LINES)[3]) == cells(run(flash, cleared)[3])
+    assert cells(run(flash, "cat f\redit f\r" + UP_LINES)[3]) == cells(run(flash, "cat f\redit f\r")[3])
+
+
 def test_bt(flash):
     out = run(flash, "bt\rbt\rbt off\r", SIM_BT="1")[1]
     for text in ("hold its pairing key", "found Fake Keyboard", "001234", "connected", "keyboard forgotten"):

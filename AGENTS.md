@@ -59,6 +59,10 @@ In the grid: `s a r t` songs/albums/artists/playlists, a number opens, `n`/`p` p
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
 
+Scroll back (Pico screen only; `console.c`, `term_key_or`): Shift+Up/Down (or PageUp/PageDown) half a screen, over the last 120 lines that left the top (6 KB); the corner says
+`back N`; any other key or new text returns. At every place that waits for a key in the normal screen (prompt, `ask>`, a y/n question, `more`); not while a command runs, in
+full-screen apps or in ssh; `clear` forgets the lines.
+
 Hints (`hints.c`, Pico screen only): Ctrl-O at the prompt puts a letter on each file, directory (under the current one), URL, IP and `name@host` on screen; small letter types it, Shift opens/pings/cds (`name@host` is only typed).
 
 Look, wording and keys: `DESIGN.md` (colours `src/ui.h`, the bottom bar `term_bar`); a new screen follows it.
@@ -82,7 +86,7 @@ counts as read then), `mail reply N`, `mail new [ADDRESS]`, `mail login` once. `
 `mail thread N` shows the whole talk of message N, oldest first, with your own answers: inbox and Sent, the newest 24 of each, read from the newest on, so
 what does not fit in 24 KB is the oldest (it says so). Gmail finds it by its thread number, other servers by the id of the first message. The copy of older
 text under an answer is hidden (`copy_starts()`: `>` lines at the end, Outlook's block, "On ... wrote:" in HTML); `mail N` still shows all of a message. A message is written in
-`/mail.txt` (To, Cc, Subject lines, an empty line, the text); after the editor, or with `mail send`, it is shown whole and goes only after `y`.
+`/mail.txt` (To, Cc, Subject lines, an empty line, the text); after the editor, or with `mail send`, it is shown whole and goes only after `y`; with 10 quoted lines or more, the Subject and the other lines stand once more by the question.
 `ask` can read mail (it asks y/n each time, and web pages ask again after it) but `shell_check()` refuses every form that sends or signs in, so it can only
 write `/mail.txt`. Account: `/.mail`, 4 lines (address, password, IMAP server, SMTP server), plain bytes, not encrypted; certificates are checked before the
 password goes out. Its data sits in the lent RAM above the text `web` (`LENT_MAIL`, 40 KB up) and below the talk of `ask` (`LENT_ASK`, 48 KB up).

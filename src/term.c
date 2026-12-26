@@ -252,9 +252,14 @@ int term_key_or(int (*idle)(void))
             continue;
         }
         int k = plat_read_key();
-        if (!ringing || k == KEY_EOF)
-            return k;
-        alerts_dismiss(); /* that key only closes the banner */
+        if (ringing && k != KEY_EOF) {
+            alerts_dismiss(); /* that key only closes the banner */
+            continue;
+        }
+        if ((k == KEY_PAGE_UP || k == KEY_PAGE_DOWN) && plat_scroll(k == KEY_PAGE_UP ? 1 : -1))
+            continue; /* else: a full-screen program, or the Mac */
+        plat_scroll(0);
+        return k;
     }
 }
 

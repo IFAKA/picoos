@@ -18,6 +18,7 @@ import check  # the pretend web, mail, Claude and Telegram servers
 
 OUT = os.path.join("build", "e2e")
 UP, DOWN, RIGHT, LEFT = "\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"
+BACK, ON = "\x1b[1;2A", "\x1b[1;2B"  # Shift+Up, Shift+Down (PageUp, PageDown too)
 ESC, ENTER, BS, CC, CO, CQ, CS = "\x1b", "\r", "\x7f", "\x03", "\x0f", "\x11", "\x13"
 NET = {"SIM_WIFI": "home:secret-1"}
 GLYPHS = "ñÑáéíóúü¿¡─│┌┐└┘├┤┬┴┼█░·…←↑→↓"
@@ -91,6 +92,12 @@ class Pico:
         for f in (".ppm", ".txt"):
             if os.path.exists(self.shots + f):
                 os.remove(self.shots + f)
+        try:
+            self.proc.wait(0.3 if keys.endswith("exit\r") else 0)  # it may be on its way out
+            self.report.write("(the program ended, status %s)\n" % self.proc.returncode)
+            return ""
+        except subprocess.TimeoutExpired:
+            pass
         os.kill(self.proc.pid, signal.SIGUSR1)  # our own child
         end = time.time() + 5
         while not os.path.exists(self.shots + ".txt"):
@@ -151,6 +158,7 @@ def first_start(p):
     p.step("a key over USB", "x", "bt: stopped")
     p.step("erase it, ask for help", BS + "help\r")
     p.step("help all", "help all\r")
+    p.step("help all, scrolled back", BACK * 5)
     p.step("help for one word", "clear\rhelp edit\r")
     p.step("help wifi", "help wifi\r")
     p.step("help unknown", "help frobnicate\r")
@@ -219,6 +227,9 @@ def files(p):
     p.step("a long listing", "clear\rls\r")
     p.put("long", "\n".join("line %d" % i for i in range(1, 61)))
     p.step("a long file", "clear\rcat long\r")
+    p.step("that file again, scrolled back", BACK)
+    p.step("further", BACK + BACK)
+    p.step("forward again", ON + ON + ON)
     p.step("a note", "clear\rnote buy milk\rnote\r")
 
 
@@ -320,6 +331,7 @@ def mail(p):
             p.step("a wrong word", "clear\rmail inbox\r")
             p.step("reply opens the editor", "clear\rmail reply 1\r")
             p.step("type and save and quit", "ok, eight\r" + CS + CQ)
+            p.step("scroll back at the question", BACK)
             p.step("say no", "n")
             p.step("new", "clear\rmail new ana@y.org\r")
             p.step("quit without typing", CQ)
@@ -382,6 +394,7 @@ def ask(p):
         p.step("wants to write", "write a file\r", r"run it\? ")
         p.step("say no", "n", "ask> ")
         p.step("a long answer", "fifty lines\r")
+        p.step("its start", BACK + BACK)
         p.step("leave with q?", "q")
         p.step("leave with escape", BS + ESC)
     p.step("server gone", "clear\rask hello\r")

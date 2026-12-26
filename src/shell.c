@@ -8,7 +8,7 @@
 #include "os.h"
 #include "update.h"
 
-#define ARGS_MAX 32
+#define ARGS_MAX 128 /* words in a line: a full line of a sentence for ask or note */
 #define HIST_MAX 16
 #define CTRL(c) ((c) & 31)
 
@@ -361,6 +361,8 @@ const char shell_help[] =
     "run FILE             run a program (^C stops)\n"
     "Ctrl-O               letters on files and links\n"
     "Alt+n a e i o u y / 1   ñ á é í ó ú ü ¿ ¡\n"
+    "Shift+Up/Down        older lines (also PageUp/Down)\n"
+    "Shift+Up/Down        read what scrolled away\n"
     "exit                 leave\n";
 
 /* `help` on the screen: one screen of 53 x 30, grouped by what you want to do */
@@ -380,6 +382,7 @@ static const char help_short[] =
     "Keys    Ctrl-O   letters on files, links, IPs\n"
     "        Alt+n a e i o u y / 1   ñ á é í ó ú ü ¿ ¡\n"
     "        Ctrl-C   stops; q or Esc leaves\n"
+    "        Shift+Up/Down  read what scrolled away\n"
     "\n"
     "help mail  how one command works\n"
     "help all   every line\n";

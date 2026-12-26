@@ -465,6 +465,7 @@ long long plat_net_time(void)
     return utc && wifi == PLAT_WIFI_UP && !told++ ? atoll(utc) : 0;
 }
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
+int plat_scroll(int pages) { return console_scroll(pages); }
 int plat_screen_reply(char *out, int max) { return console_reply(out, max); }
 int plat_screen_app_keys(void) { return console_app_keys(); }
 

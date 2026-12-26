@@ -1540,6 +1540,23 @@ static const char *account(void)
 
 /* ---- the commands ---- */
 
+#define QUOTE_FILLS 10 /* this many quoted lines and more push the rest off the screen */
+
+/* The lines of the body that are not a quote, and whether there are many that are */
+static int own_lines(const char *body, int print)
+{
+    int quoted = 0;
+    for (const char *p = body; *p;) {
+        size_t n = strcspn(p, "\n");
+        if (*p == '>')
+            quoted++;
+        else if (print && n)
+            term_data(p, n), term_putc('\n');
+        p += n + (p[n] == '\n');
+    }
+    return quoted >= QUOTE_FILLS;
+}
+
 /* Shows what is written in /mail.txt, asks, and only then sends it. */
 APART static const char *offer(void)
 {
@@ -1555,6 +1572,12 @@ APART static const char *offer(void)
     term_text(d->subject);
     term_puts("\n\n");
     term_data(d->body, strlen(d->body));
+    if (own_lines(d->body, 0)) { /* all of it was shown; what was written stands by the question again */
+        term_puts("\n\n---- again, without the quoted lines ----\nSubject: ");
+        term_text(d->subject);
+        term_puts("\n\n");
+        own_lines(d->body, 1);
+    }
     people(d->to, "\n\nsend this to ");
     people(d->cc, ", ");
     if (!yes("? y yes, n no ")) {

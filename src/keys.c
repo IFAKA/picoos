@@ -34,7 +34,7 @@ int keys_read(int (*byte)(int timeout_ms))
         return KEY_LETTER + alt_letters[alt - alt_keys];
     if (intro != '[' && intro != 'O')
         return KEY_NONE;
-    int param = 0, final, more = 0;
+    int param = 0, final, more = 0, mod = 0; /* mod: what follows the ; */
     for (;;) {
         final = byte(50);
         if (final < 0)
@@ -42,6 +42,8 @@ int keys_read(int (*byte)(int timeout_ms))
         if (final >= '0' && final <= '9') {
             if (!more && param < 1000)
                 param = param * 10 + final - '0';
+            else if (more && mod < 1000)
+                mod = mod * 10 + final - '0';
         } else if (final == ';') {
             more = 1;
         } else {
@@ -49,8 +51,8 @@ int keys_read(int (*byte)(int timeout_ms))
         }
     }
     switch (final) {
-    case 'A': return KEY_UP;
-    case 'B': return KEY_DOWN;
+    case 'A': return mod == 2 ? KEY_PAGE_UP : KEY_UP; /* 2: Shift */
+    case 'B': return mod == 2 ? KEY_PAGE_DOWN : KEY_DOWN;
     case 'C': return more ? KEY_WORD_RIGHT : KEY_RIGHT;
     case 'D': return more ? KEY_WORD_LEFT : KEY_LEFT;
     case 'H': return KEY_HOME;
@@ -59,6 +61,8 @@ int keys_read(int (*byte)(int timeout_ms))
         if (param == 1 || param == 7) return KEY_HOME;
         if (param == 4 || param == 8) return KEY_END;
         if (param == 3) return KEY_DELETE;
+        if (param == 5) return KEY_PAGE_UP;
+        if (param == 6) return KEY_PAGE_DOWN;
         return KEY_NONE;
     default: return KEY_NONE;
     }

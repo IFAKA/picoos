@@ -15,6 +15,7 @@ enum {
     KEY_EOF = -1,
     KEY_UP = 256, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END,
     KEY_DELETE, KEY_ENTER, KEY_BACKSPACE, KEY_NONE, KEY_WORD_LEFT, KEY_WORD_RIGHT,
+    KEY_PAGE_UP, KEY_PAGE_DOWN, /* PageUp, PageDown, or Shift and Up, Down */
     KEY_LETTER = 0x1000 /* + its Unicode value: a letter or sign typed with Alt */
 };
 
@@ -56,6 +57,9 @@ int plat_screen_reply(char *out, int max);
 int plat_screen_app_keys(void);
 /* The text on a row, one byte per cell (0x80 = inverse). Returns the cells, 0 if the screen cannot be read. */
 int plat_screen_row(int row, char *out, int max);
+/* The Pico's screen shows older lines: pages > 0 half a screen back, < 0 forward, 0 the present. 0 = it cannot now
+ * (a full-screen program, or the Mac, whose terminal does this itself). */
+int plat_scroll(int pages);
 
 int plat_stat(const char *path, plat_info *out);
 int plat_open(const char *path, int mode);          /* handle >= 0, or error */

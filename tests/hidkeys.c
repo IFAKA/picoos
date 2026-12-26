@@ -52,6 +52,10 @@ int main(void)
     /* Alt and a key is a Spanish letter to picoos */
     is("alt n", press(4, 17), KEY_LETTER + 0xF1);
     is("alt shift n", press(6, 17), KEY_LETTER + 0xD1);
+    is("shift up", press(2, 82), KEY_PAGE_UP);
+    is("shift down", press(2, 81), KEY_PAGE_DOWN);
+    is("page up", press(0, 75), KEY_PAGE_UP);
+    is("page down", press(0, 78), KEY_PAGE_DOWN);
     is("alt /", press(4, 56), KEY_LETTER + 0xBF);
     is("alt 1", press(4, 30), KEY_LETTER + 0xA1);
     is("alt b stays a word move", press(4, 5), KEY_WORD_LEFT);

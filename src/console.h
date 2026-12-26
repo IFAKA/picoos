@@ -16,6 +16,7 @@ void console_status(const char *text); /* in the top right corner until NULL; th
 int console_reply(char *out, int max); /* see plat_screen_reply */
 int console_app_keys(void);
 int console_row(int row, char *out, int max); /* see plat_screen_row */
+int console_scroll(int pages);                /* see plat_scroll */
 void console_write(const char *s, size_t n); /* redraws changed cells on return */
 
 #endif

@@ -30,7 +30,8 @@ static void type(uint8_t mods, uint8_t u)
         return;
     if (u >= 74 && u <= 82) {
         int word = u >= 79 && (mods & (CTRL | ALT));
-        strcpy(out + 1, word ? "[1;5" : "[");
+        int shift = (u == 81 || u == 82) && (mods & SHIFT); /* Down, Up */
+        strcpy(out + 1, word ? "[1;5" : shift ? "[1;2" : "[");
         strcat(out, nav[u - 74]);
         put(out, strlen(out));
         return;

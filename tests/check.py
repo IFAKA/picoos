@@ -185,7 +185,7 @@ def test_errors(sh, root, out):
         ("ls | nope", "nope"), ("ls |", "needs a command on both sides"), ("ls | edit x", "or ask can stand"), ("edit x | wc", "needs the screen"), ("cp a", "needs SRC and DST"),
         ("rm /", "cannot remove"), ("echo x > " + "n" * 300, "too long"),
         ("mkdir " + "n" * 80, "too long"), ("cd " + "a/" * 200, "too long"),
-        ("echo " + "a " * 100, "too many arguments"),
+        ("echo " + "a " * 200, "too many arguments"),
         ("echo " + "x" * 2000 + " > big", "line too long"),
     ]:
         got = sh.cmd(line)
@@ -213,6 +213,8 @@ def test_apostrophe(sh, root, out):
     assert sh.cmd("echo what's new, don't stop James' car") == "what's new, don't stop James' car"
     assert sh.cmd("echo 'it's  done' año's") == "it's  done año's"
     assert sh.cmd("""echo don't 'a | b' x='c d'""") == "don't a | b x=c d"
+    words = "and then " * 40 + "why"
+    assert sh.cmd("echo " + words) == words
     sh.cmd("note don't forget")
     assert get(root + "/notes.txt") == b"don't forget\n"
 
@@ -975,6 +977,16 @@ def mail_test_shows_what_it_sends(sh, root, out):
         sh.keys("n", PROMPT)
     assert "To: ana@y.org, bo@y.org" in shown and "Subject: Hi" in shown and "the body" in shown
     assert "send this to ana@y.org, bo@y.org?" in shown
+
+
+def mail_test_long_quote_keeps_what_was_written_in_sight(sh, root, out):
+    with mailbox(root) as box:
+        draft(root, "ok, eight\n\n" + "".join("> old line %d\n" % i for i in range(40)), subject="Dinner")
+        shown = sh.keys("mail send" + EOL, SEND)
+        sh.keys("n", PROMPT)
+    last = shown.replace("\r", "").rsplit("without the quoted lines", 1)[1]
+    assert "Subject: Dinner\n\nok, eight\n\n\nsend this to ana@y.org?" in last and "> old" not in last, last
+    assert "> old line 39" in shown and not box.sent
 
 
 def mail_test_no_does_not_send(sh, root, out):

@@ -10,6 +10,7 @@
 
 #define INVERSE 0x80
 #define LEFT_PX ((LCD_W - CON_COLS * 6) / 2)
+#define HISTORY 120 /* lines that left the top, kept to be read again (console_scroll) */
 
 typedef struct {
     int row, col, wrap; /* wrap: the last column was written, next char goes below */
@@ -41,6 +42,9 @@ static struct {
     char reply[64];            /* answers to the server, until ssh takes them */
     int nreply;
     char banner[CON_COLS + 1], status[16];
+    char old[HISTORY][CON_COLS]; /* a ring; old_next: where the next line goes */
+    int old_next, old_count;
+    int back;                    /* how many lines up the screen shows; 0: the present */
     int held;
 } con;
 
@@ -72,18 +76,33 @@ static void draw_cell(int row, int col, unsigned char v)
     lcd_blit(LEFT_PX + col * 6, row * 8, 6, 8, px);
 }
 
+/* what stands on a row of the screen: scrolled back, the upper rows are old lines */
+static const char *seen(int r)
+{
+    if (r >= con.back)
+        return con.cells[r - con.back];
+    return con.old[(con.old_next - con.back + r + HISTORY) % HISTORY];
+}
+
 static void flush(void)
 {
     if (con.held)
         return;
-    int status = CON_COLS - (int)strlen(con.status); /* its first column */
+    char scrolled[24];
+    const char *corner = con.status;
+    if (con.back) {
+        snprintf(scrolled, sizeof scrolled, " back %d ", con.back);
+        corner = scrolled;
+    }
+    int status = CON_COLS - (int)strlen(corner); /* its first column */
     for (int r = 0; r < CON_ROWS; r++) {
+        const char *row = seen(r);
         for (int c = 0; c < CON_COLS; c++) {
-            char v = con.cells[r][c];
-            if (con.visible && r == con.cur.row && c == con.cur.col)
+            char v = row[c];
+            if (!con.back && con.visible && r == con.cur.row && c == con.cur.col)
                 v = (char)(v ^ INVERSE);
             if (r == 0 && c >= status)
-                v = (char)(con.status[c - status] | INVERSE);
+                v = (char)(corner[c - status] | INVERSE);
             if (r == 0 && con.banner[0]) {
                 size_t len = strlen(con.banner);
                 v = (char)((c < (int)len ? con.banner[c] : ' ') | INVERSE);
@@ -115,11 +134,26 @@ static void scroll(int from, int to, int n)
         clear(n > 0 ? to - i : from + i, 0, CON_COLS);
 }
 
+/* the n top lines are about to leave the screen */
+static void keep(int n)
+{
+    if (con.other || con.top)
+        return; /* a full-screen program, or lines under a header that stays */
+    for (int r = 0; r < n && r <= con.bottom; r++) {
+        memcpy(con.old[con.old_next], con.cells[r], CON_COLS);
+        con.old_next = (con.old_next + 1) % HISTORY;
+        if (con.old_count < HISTORY)
+            con.old_count++;
+    }
+}
+
 static void line_feed(void)
 {
     con.cur.wrap = 0;
-    if (con.cur.row == con.bottom)
+    if (con.cur.row == con.bottom) {
+        keep(1);
         scroll(con.top, con.bottom, 1);
+    }
     else if (con.cur.row < CON_ROWS - 1)
         con.cur.row++;
 }
@@ -301,7 +335,9 @@ static void erase_screen(int how)
         for (int r = 0; r < con.cur.row; r++)
             clear(r, 0, CON_COLS);
         clear(con.cur.row, 0, con.cur.col + 1);
-    } /* 3: the scrollback, which there is none of */
+    } else if (how == 3) {
+        con.old_count = con.back = 0;
+    }
 }
 
 static void csi(char final)
@@ -356,7 +392,10 @@ static void csi(char final)
             con.cur.col = con.cur.wrap = 0;
         }
         break;
-    case 'S': scroll(con.top, con.bottom, n); break;
+    case 'S':
+        keep(n);
+        scroll(con.top, con.bottom, n);
+        break;
     case 'T': scroll(con.top, con.bottom, -n); break;
     case '@': shift_line(n); break;
     case 'P': shift_line(-n); break;
@@ -646,12 +685,26 @@ int console_row(int row, char *out, int max)
     int n = max < CON_COLS ? max : CON_COLS;
     if (row < 0 || row >= CON_ROWS)
         return 0;
-    memcpy(out, con.cells[row], (size_t)n);
+    memcpy(out, seen(row), (size_t)n);
     return n;
+}
+
+int console_scroll(int pages)
+{
+    if (con.other)
+        return 0;
+    int to = pages ? clamp(con.back + pages * (CON_ROWS / 2), 0, con.old_count) : 0;
+    if (to != con.back) {
+        con.back = to;
+        flush();
+    }
+    return 1;
 }
 
 void console_write(const char *s, size_t n)
 {
+    if (n)
+        con.back = 0; /* something new: the present is shown */
     for (size_t i = 0; i < n; i++)
         feed((unsigned char)s[i]);
     flush();

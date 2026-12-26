@@ -886,6 +886,7 @@ void plat_time_set(long long to)
 
 /* On the screen, and over USB (top line, inverse, bell) for whoever types through a computer. */
 int plat_screen_row(int row, char *out, int max) { return console_row(row, out, max); }
+int plat_scroll(int pages) { return console_scroll(pages); }
 int plat_screen_reply(char *out, int max) { return console_reply(out, max); }
 int plat_screen_app_keys(void) { return console_app_keys(); }
 

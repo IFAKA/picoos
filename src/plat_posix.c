@@ -164,6 +164,7 @@ int plat_brightness(int percent) { (void)percent; return PLAT_ENODEV; }
 /* the terminal owns the screen: no hints here */
 int plat_screen_reply(char *out, int max) { (void)out; (void)max; return 0; } /* the real terminal answers */
 int plat_screen_app_keys(void) { return 0; }
+int plat_scroll(int pages) { (void)pages; return 0; } /* so does scrolling back */
 
 int plat_screen_row(int row, char *out, int max)
 {
