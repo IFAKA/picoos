@@ -853,7 +853,7 @@ void share_cmd(const char *path, const char *shown)
     http_net_wait();
     int port = plat_tcp_listen(80, ip);
     if (port < 0) {
-        term_puts(port == PLAT_ENODEV ? "share: not connected (see wifi)\n" : "share: cannot listen\n");
+        term_puts(port == PLAT_ENODEV ? "share: not connected (type: wifi)\n" : "share: cannot listen\n");
         return;
     }
     if (port == 80)

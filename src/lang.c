@@ -348,6 +348,10 @@ void calc_cmd(int argc, char **argv)
         term_puts("calc: not from a program\n");
         return;
     }
+    if (argc < 2) {
+        term_puts("calc: type a sum, like calc 2*(3+4)\n");
+        return;
+    }
     lg.vars = 0;
     lg.err = NULL;
     lg.at = line;

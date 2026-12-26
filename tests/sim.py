@@ -192,7 +192,7 @@ def test_corner(flash):
 def test_wifi(flash):
     net = {"SIM_WIFI": "my home:secret-pass-1"}
     out = run(flash, 'wifi\rping mac\rwifi "my home"\rwrong-pass\rwifi nope\rsecret-pass-1\rwifi\r', **net)[1]
-    for text in ("no saved network", "not connected (see wifi)", "wrong password, not saved",
+    for text in ("no saved network", "not connected (type: wifi)", "wrong password, not saved",
                  "network not found, not saved"):
         assert text in out, (text, out)
     assert "wrong-pass" not in out and "secret-pass-1" not in out

@@ -208,7 +208,7 @@ void net_ping(int argc, char **argv)
         return;
     }
     if (state != PLAT_WIFI_UP) {
-        term_puts("ping: not connected (see wifi)\n");
+        term_puts("ping: not connected (type: wifi)\n");
         return;
     }
     term_flush();
@@ -265,7 +265,7 @@ static int bt_wait(int pair, int alone)
         int state = plat_bt_state(name, sizeof name, &code);
         if (state != last) {
             if (state == PLAT_BT_LOOKING)
-                term_puts("bt: turn Bluetooth off on the computer the keyboard uses,\nthen hold its pairing key until the light blinks (Esc stops)\n");
+                term_puts("bt: turn Bluetooth off on the keyboard's computer,\nthen hold its pairing key until it blinks (Esc stops)\n");
             else if (state == PLAT_BT_JOINING)
                 snprintf(text, sizeof text, last == PLAT_BT_LOOKING ? "bt: found %s, connecting\n" : "bt: connecting to %s: press a key on it\n", name), term_puts(text);
             else if (state == PLAT_BT_CODE)

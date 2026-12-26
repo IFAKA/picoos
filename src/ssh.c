@@ -958,7 +958,7 @@ void ssh_cmd(int argc, char **argv)
     term_flush();
     int r = plat_tcp_open(s.host, s.port);
     if (r != PLAT_OK) {
-        term_puts(r == PLAT_ENODEV ? "ssh: not connected (see wifi)\n"
+        term_puts(r == PLAT_ENODEV ? "ssh: not connected (type: wifi)\n"
                   : r == PLAT_ENOENT ? "ssh: unknown host\n"
                                      : "ssh: cannot reach it (is its SSH server on?)\n");
         return;

@@ -201,7 +201,7 @@ static const char *receive(struct http *h, int *moved)
 const char *http_why(int r)
 {
     return r == PLAT_ENOENT      ? "no such server"
-           : r == PLAT_ENODEV    ? "no network (see wifi)"
+           : r == PLAT_ENODEV    ? "no network (type: wifi)"
            : r == PLAT_ETIMEDOUT ? "no answer"
                                  : "secure connection failed";
 }

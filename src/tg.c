@@ -800,7 +800,7 @@ static int reach(void)
 #endif
     int r = plat_tcp_open(host, port);
     if (r != PLAT_OK)
-        return fail(r == PLAT_ENODEV ? "no network (see wifi)" : "no answer");
+        return fail(r == PLAT_ENODEV ? "no network (type: wifi)" : "no answer");
     t.open = 1;
     return plat_tcp_send("\xee\xee\xee\xee", 4) == PLAT_OK || fail("connection lost"); /* each packet: length, bytes */
 }
@@ -2496,7 +2496,7 @@ void tg_cmd(int argc, char **argv)
     explain();
     if (t.why) {
         term_error(1);
-        term_puts("error: tg: ");
+        term_puts("tg: ");
         say(t.why);
         term_error(0);
     }

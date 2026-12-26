@@ -2,6 +2,9 @@
 Small text-only computer OS for the Raspberry Pi Pico 2 W (RP2350, 520 KB RAM, no MMU): shell, files,
 editor. No window manager. Runs in a macOS terminal and on the Pico 2 W with a 2.4" ILI9341 SPI screen.
 
+On screen `help` is one page (`help_short` in `shell.c`); `help NAME` and `help all` (also pipes and `ask`) read `shell_help`. Keep lines
+under 54 characters.
+
 Run: `make run` (files live in `./disk`, or `./picoos-mac --root DIR`). Check: `make check` (< 20 s).
 Put it on the board: `picoos install` (builds, restarts the Pico and loads it). Give the owner that command, never a
 `cp` of the `.uf2`. `make pico` only builds. From the Mac: `picoos` (`~/.local/bin/picoos` -> `kbd.py`; `picoos help`).

@@ -1712,7 +1712,7 @@ def tg_test_login_refused_saves_nothing(sh, root, out):
             ("B small", "x", {}, "unsafe"), ("other prime", "x", {}, "must be updated"), ("other g", "x", {}, "must be updated")):
         with telegram(root, spoil, password, signed=False):
             shown = tg_login(sh, **{"passwords": ("x",), **typed})
-        assert "error: tg: " in shown and why in shown.split("error: tg: ")[1], (spoil, shown)
+        assert "tg: " in shown and why in shown.split("tg: ")[1], (spoil, shown)
         assert not os.path.exists(root + "/.tg"), spoil
 
 
@@ -2151,7 +2151,7 @@ def tg_test_broken_answers(sh, root, out):
         server = telegram(root, spoil)
         shown = sh.cmd("tg")
         server.__exit__(1)
-        assert shown.startswith("error: tg: ") and why in shown and os.path.exists(root + "/.tg"), (spoil, shown)
+        assert shown.startswith("tg: ") and why in shown and os.path.exists(root + "/.tg"), (spoil, shown)
 
 
 def tg_test_logout(sh, root, out):
@@ -2161,7 +2161,7 @@ def tg_test_logout(sh, root, out):
 
 
 def tg_test_ended_from_another_device(sh, root, out):
-    for command, said in ("tg", "error: tg: Telegram ended this sign-in, type: tg login"), ("tg logout", "signed out"):
+    for command, said in ("tg", "tg: Telegram ended this sign-in, type: tg login"), ("tg logout", "signed out"):
         with telegram(root, "ended"):
             assert sh.cmd(command) == said
         assert not os.path.exists(root + "/.tg")

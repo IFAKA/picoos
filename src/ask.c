@@ -468,7 +468,7 @@ static int begin(void)
         talk->key[n] = '\0';
     talk->key[strcspn(talk->key, "\r\n")] = '\0';
     if (n <= 0 || !talk->key[0]) {
-        said("no key yet. Make one at platform.claude.com, then type: ask key");
+        said("no key yet. Make one at platform.claude.com,\nthen type: ask key");
         return 0;
     }
     snprintf(talk->headers, sizeof talk->headers,

@@ -302,7 +302,7 @@ static int resolve(const char *cmd, const char *arg, char *out)
 }
 
 const char shell_help[] =
-    "help                 this list\n"
+    "help [NAME|all]      short list, one command, all\n"
     "ls [PATH]            list files\n"
     "cd [DIR]             change directory\n"
     "pwd                  show current directory\n"
@@ -311,7 +311,7 @@ const char shell_help[] =
     "COMMAND > FILE       write it to a file (>> adds)\n"
     "COMMAND | FILTER     grep [-v] WORD, head N, wc, more\n"
     "COMMAND | ask WORDS  ask Claude about it\n"
-    "ask [WORDS|key]      Claude, who can use these commands\n"
+    "ask [WORDS|key]      Claude; runs these commands\n"
     "cp SRC DST           copy a file\n"
     "mv SRC DST           move or rename\n"
     "rm PATH...           remove files or empty dirs\n"
@@ -324,9 +324,9 @@ const char shell_help[] =
     "bt sound [off]       pair headphones or a speaker\n"
     "                     (or hold the white button 3 s)\n"
     "ping HOST            check the network\n"
-    "yt [WORDS|LINK]      search YouTube or play a link (q stops)\n"
-    "pins [WORDS]         Pinterest pictures: grid, zoom, pan\n"
-    "music [WORDS]        songs from YouTube Music (n next)\n"
+    "yt [WORDS|LINK]      YouTube search or link (q stops)\n"
+    "pins [WORDS]         Pinterest pictures, zoom, pan\n"
+    "music [WORDS]        YouTube Music songs (n next)\n"
     "apps                 programs in flash\n"
     "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
     "tg [N|WORDS]         Telegram chats; N: open one\n"
@@ -349,13 +349,56 @@ const char shell_help[] =
     "mail new|reply N|send|login\n"
     "find WORDS           search your files\n"
     "run FILE             run a program (^C stops)\n"
-    "Ctrl-O               letters on files, links, IPs (Shift: open)\n"
-    "Alt+n a e i o u y / 1  types ñ á é í ó ú ü ¿ ¡\n"
+    "Ctrl-O               letters on files and links\n"
+    "Alt+n a e i o u y / 1   ñ á é í ó ú ü ¿ ¡\n"
     "exit                 leave\n";
+
+/* `help` on the screen: one screen of 53 x 30, grouped by what you want to do */
+static const char help_short[] =
+    "Files   ls  cd  cat FILE  cp  mv  rm  mkdir\n"
+    "        find WORDS\n"
+    "Write   edit FILE  note [TEXT]  COMMAND > FILE\n"
+    "Web     web ADDRESS  search WORDS  get ADDRESS\n"
+    "Talk    mail  tg  ssh NAME@HOST  share\n"
+    "Watch   yt WORDS  music WORDS  pins WORDS\n"
+    "Time    date  timer 10m  alarm 7:30  cal  stopwatch\n"
+    "Ask     ask WORDS (Claude), or say what you want\n"
+    "Device  wifi NAME  bt  bt sound  brightness 50\n"
+    "        update\n"
+    "More    calc 2+2  run FILE  apps  mem  clear  exit\n"
+    "\n"
+    "Keys    Ctrl-O   letters on files, links, IPs\n"
+    "        Alt+n a e i o u y / 1   ñ á é í ó ú ü ¿ ¡\n"
+    "        Ctrl-C   stops; q or Esc leaves\n"
+    "\n"
+    "help mail  how one command works\n"
+    "help all   every line\n";
+
+/* the lines of shell_help that start with the word, with their continuation lines; how many */
+static int help_lines(const char *word, int anywhere)
+{
+    size_t n = strlen(word);
+    int found = 0, on = 0;
+    for (const char *p = shell_help, *end; (end = strchr(p, '\n')); p = end + 1) {
+        const char *at = strstr(p, word);
+        if (anywhere)
+            on = at && at < end;
+        else if (*p != ' ')
+            on = !strncmp(p, word, n) && (p[n] == ' ' || p[n] == '|');
+        if (on)
+            term_data(p, (size_t)(end + 1 - p)), found++;
+    }
+    return found;
+}
 
 static void cmd_help(void)
 {
-    term_puts(shell_help);
+    const char *word = sh.argc > 1 ? sh.argv[1] : NULL;
+    if (word && strcmp(word, "all")) {
+        if (!help_lines(word, 0) && !help_lines(word, 1))
+            fail("help", word, "no such command");
+    } else
+        term_puts(word || term_captured() ? shell_help : help_short); /* a pipe and `ask` get every line */
 }
 
 static void print_entry(const char *name, const plat_info *info, void *ctx)
@@ -413,6 +456,8 @@ static void cmd_pwd(void)
 
 static void cmd_cat(void)
 {
+    if (sh.argc < 2)
+        fail("cat", NULL, "needs a FILE");
     for (int i = 1; i < sh.argc; i++) {
         if (!resolve("cat", sh.argv[i], sh.path))
             continue;
@@ -519,6 +564,8 @@ static void cmd_mv(void)
 
 static void cmd_rm(void)
 {
+    if (sh.argc < 2)
+        fail("rm", NULL, "needs a PATH");
     for (int i = 1; i < sh.argc; i++) {
         if (!resolve("rm", sh.argv[i], sh.path))
             continue;
@@ -534,6 +581,8 @@ static void cmd_rm(void)
 
 static void cmd_mkdir(void)
 {
+    if (sh.argc < 2)
+        fail("mkdir", NULL, "needs a DIR");
     for (int i = 1; i < sh.argc; i++) {
         if (!resolve("mkdir", sh.argv[i], sh.path))
             continue;
@@ -633,7 +682,7 @@ static void video(int music) /* `yt` and `music`: the search box, the grid and t
             plat_sleep(100);
         if (plat_wifi_state() != PLAT_WIFI_UP) {
             term_puts(name);
-            term_puts(": not connected (see wifi)\n");
+            term_puts(": not connected (type: wifi)\n");
             return;
         }
     }
@@ -1235,7 +1284,7 @@ void shell_run(void)
 {
     strcpy(sh.cwd, "/");
     sh.quit = 0; /* on the Pico, exit starts a new shell */
-    term_puts("picoos - type help\n");
+    term_puts("picoos - type help, or say what you want\n");
     update_boot(); /* before anything that may save a file */
     clock_load();
     net_bt_alone();
