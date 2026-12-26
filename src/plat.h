@@ -90,6 +90,7 @@ void plat_sleep(unsigned ms);
  * once. What it holds is lost when the next one opens, so clear it first. */
 #define PLAT_LENT (128u * 1024u)
 void *plat_lent(void);
+void *plat_lent_all(size_t *n); /* the same RAM and what is behind it that only apps use: 256 KB on the Pico */
 
 /* A Bluetooth keyboard; once connected its keys arrive like all others. One is remembered. */
 enum {
@@ -107,13 +108,12 @@ int plat_bt_sound_state(char *name, size_t n); /* or PLAT_ENODEV; `name`: theirs
 int plat_bt_sound_pair(void);                  /* starts looking; does not wait */
 void plat_bt_sound_stop(void);
 int plat_bt_sound_forget(void);
-/* The microphone of those headphones, for `talk`. mem: at least 32 KB, its own until plat_mic_stop. */
+/* The microphone of those headphones, for `talk`. mem: 16 KB hold a second, its own until plat_mic_stop. */
 enum { PLAT_MIC_OFF, PLAT_MIC_CALLING, PLAT_MIC_ON, PLAT_MIC_FAILED };
 int plat_mic_start(void *mem, size_t n); /* does not wait. PLAT_ENOENT: none are paired; PLAT_ENODEV: no microphone here */
 int plat_mic_state(void);                /* PLAT_MIC_*; ask often, it also does the next step */
 int plat_mic_read(int16_t *s, int n);    /* what has come, 16000 a second; 0: nothing yet */
 void plat_mic_stop(void);
-const uint8_t *plat_voice_net(void);     /* the net for voice.h, or NULL */
 int plat_button(void); /* 1 while the board's white button (BOOTSEL) is held down */
 
 /* One TCP connection, for ssh and the web; share takes it from a listener. */

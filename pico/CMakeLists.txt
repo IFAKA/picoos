@@ -9,14 +9,14 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c ${SRC}/update.c ${SRC}/sound.c ${SRC}/sound_pico.c ${SRC}/talk.c ${SRC}/mic_pico.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c ${SRC}/update.c ${SRC}/sound.c ${SRC}/sound_pico.c ${SRC}/talk.c ${SRC}/words.c ${SRC}/flac.c ${SRC}/mic_pico.c)
 # the parts of Mbed TLS that ssh and web need (their warnings are not ours)
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt THEIRS REGEX "^[a-z].*[.]c$")
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt TLS_DIRS REGEX "^[a-z].*/$")
 list(TRANSFORM THEIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
 list(TRANSFORM TLS_DIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
 # tinycue (Apache-2.0, generated model): the ARM compiler warns about a path the Mac build proves unreachable
-set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c ${NL}/src/voice.c ${NL}/src/hear.c)
+set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
 target_include_directories(picoos PRIVATE ${SRC} ${NL}/src ${TLS_DIRS})
 target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h" TF_PSA_CRYPTO_CONFIG_FILE="ssh_mbedtls.h"

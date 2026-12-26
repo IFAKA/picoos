@@ -937,7 +937,7 @@ void plat_restart(void)
 }
 
 static const uint32_t app_at[PLAT_APPS] = { PLAY_AT, BROWSER_AT, GUEST_AT };
-static const uint32_t app_size[PLAT_APPS] = { PLAY_END - PLAY_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
+static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAY_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
 
 /* The C library's setjmp (core.c) asks for it; the real one brings the C++ unwinder, 4 KB of RAM. */
 void __aeabi_unwind_cpp_pr0(void);
@@ -1078,6 +1078,12 @@ void net_free(void *p)
 _Static_assert(PLAT_LENT <= GUEST_RAM_END - GUEST_RAM, "the lent RAM is the apps' RAM");
 void *plat_lent(void)
 {
+    return (void *)GUEST_RAM;
+}
+
+void *plat_lent_all(size_t *n)
+{
+    *n = GUEST_RAM_END - GUEST_RAM;
     return (void *)GUEST_RAM;
 }
 

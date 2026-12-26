@@ -264,24 +264,118 @@ def test_do_words(sh, root, out):
         assert "> " not in sh.cmd(line), line  # not a command: nothing runs
 
 
-def test_talk(sh, root, out):
-    assert "voice part is not on the board" in sh.cmd("talk")
-    voice = os.path.join(os.environ.get("NL") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../nl"), "build/voice")
-    clip, net = os.path.join(voice, "speed.raw"), os.path.join(voice, "best.bin")  # neither is in git: not everyone has them
-    if not os.path.exists(clip) or not os.path.exists(net):
-        return
+SPOKEN = {  # what the server hears -> the line picoos makes of it ("" = nothing runs)
+    "Show me videos about cooking.": "> yt cooking",
+    "Show me some cooking videos.": "> yt cooking",
+    "Can you find funny videos of cats, please?": "> yt funny cats",
+    "Watch how to fix a bike.": "> yt how to fix a bike",
+    "Search for Daft Punk on YouTube.": "> yt daft punk",
+    "Search YouTube for pasta recipes.": "> yt pasta recipes",
+    "Open YouTube and search for lo-fi beats.": "> yt lo fi beats",
+    "Open YouTube.": "> yt",
+    "Show me the trailer of Dune.": "> yt trailer of dune",
+    "I want to hear some reggaeton.": "> music reggaeton",
+    "Find my notes about the dentist.": "> find dentist",
+    "Play the video of Thriller.": "> yt thriller",
+    "Play Bohemian Rhapsody.": "> music bohemian rhapsody",
+    "Play Video Killed the Radio Star.": "> music video killed the radio star",
+    "Play the song Hello by Adele.": "> music hello by adele",
+    "Play songs by Bad Bunny.": "> music bad bunny",
+    "Play something by Queen.": "> music queen",
+    "Put on some jazz music.": "> music jazz music",
+    "I want to listen to Don't Stop Me Now.": "> music dont stop me now",
+    "Play the album Thriller by Michael Jackson.": "> music album thriller by michael jackson",
+    "Play Michael Jackson's album Thriller.": "> music album michael jacksons thriller",
+    "Search for the artist Rosal\u00eda.": "> music artist rosal\u00eda",
+    "Play a workout playlist.": "> music playlist workout",
+    "Play some music.": "> music",
+    "Show me pictures of the moon.": "> pins the moon",
+    "Wake me up at half past six.": "> alarm 6:30",
+    "Wake me up at 6:30.": "> alarm 6:30",
+    "Set an alarm for 7 p.m.": "> alarm 19:00",
+    "Set an alarm for quarter to eight in the evening.": "> alarm 19:45",
+    "Set an alarm for seven thirty every day.": "> alarm 7:30 daily",
+    "Set a 10-minute timer.": "> timer 10m",
+    "Set a timer for an hour and a half.": "> timer 1h30m",
+    "How much is twelve times nine?": "> calc 12*9",
+    "How much is 12 \u00d7 9?": "> calc 12*9",
+    "What is 20% of 150?": "> calc 20/100*150",
+    "Make a folder for my music.": "> mkdir music",
+    "Make a folder called holiday photos.": "> mkdir holiday-photos",
+    "Remind me to buy milk.": "> note buy milk",
+    "Show my files.": "> ls",
+    "Delete notes.": "type: rm notes",
+    "Disconnect from the Wi-Fi.": "",
+    "My brother is coming on Sunday.": "",
+    "Tell me a joke.": "",
+}
+
+
+def test_talk_needs_a_key(sh, root, out):
+    assert "no key yet" in sh.cmd("talk")
+    assert "key saved" in sh.keys("talk key" + EOL + "gsk-secret" + EOL, PROMPT)
+    assert b"gsk-secret" not in sh.log and get(root + "/.talk_key") == b"gsk-secret"
+    assert "talk: needs the Pico" in sh.cmd("talk")
+
+
+def ask_test_talk(sh, root, out):
+    """A pretend microphone and a pretend Groq: the sound arrives whole, and what was said is done."""
+    asked, texts = [], []
+
+    class Groq(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append((dict(self.headers), self.rfile.read(int(self.headers["content-length"]))))
+            status, text = texts.pop(0)
+            text = (" " + text + "\n").encode()
+            self.send_response(status)
+            self.send_header("content-length", str(len(text)))
+            self.end_headers()
+            self.wfile.write(text)
+
+        def log_message(self, *_):
+            pass
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Groq)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    noise = random.Random(1)
+    sound = [noise.randrange(-20, 20) + (int(noise.gauss(0, 3000)) if 24000 <= i < 48000 else 0) for i in range(80000)]
+    sound[30000:30800] = [noise.choice((-32768, 32767)) for _ in range(800)]  # the worst there is: it cannot be packed
+    raw = struct.pack("<80000h", *sound)
+    put(out + "/mic", raw)
+    put(root + "/.talk_key", b"gsk-secret")
+    put(root + "/.talk_url", b"http://127.0.0.1:%d/" % web.server_address[1])
+    put(root + "/notes", b"x")
+    os.environ["PICOOS_MIC"] = out + "/mic"
     try:
-        os.environ["PICOOS_NET"] = net
-        quiet = OS(BINARY[0], root)
-        assert "talk: needs the Pico" in quiet.cmd("talk")
-        quiet.close()
-        os.environ["PICOOS_MIC"] = clip
-        spoken = OS(BINARY[0], root)
-        shown = spoken.cmd("talk")
-        assert "speak now" in shown and "talk: wifi_state" in shown and "> wifi" in shown, shown
-        spoken.close()
+        me = OS(BINARY[0], root)
     finally:
-        os.environ.pop("PICOOS_NET", None), os.environ.pop("PICOOS_MIC", None)
+        del os.environ["PICOOS_MIC"]
+    wrong = []
+    for text, line in SPOKEN.items():
+        texts.append((200, text))
+        shown = me.cmd("talk")
+        did = [x for x in shown.split("\n") if x.startswith(("> ", "type: "))]
+        if "you: " not in shown or (line not in did if line else any(x.startswith("> ") for x in did)):
+            wrong.append((text, line, did))
+    assert not wrong, wrong
+    head, body = asked[0]
+    assert head["authorization"] == "Bearer gsk-secret" and b"whisper-large-v3-turbo" in body
+    edge = b"--" + head["content-type"].split("boundary=")[1].encode()
+    flac = body[body.index(b"fLaC"):body.rindex(b"\r\n" + edge + b"--\r\n")]
+    if shutil.which("ffmpeg"):
+        put(out + "/a.flac", flac)
+        pcm = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-err_detect", "explode", "-i", out + "/a.flac", "-f", "s16le", "-"],
+                             check=True, capture_output=True)
+        assert not pcm.stderr and len(pcm.stdout) > 48000 and pcm.stdout in raw, pcm.stderr
+        at = raw.index(pcm.stdout) // 2
+        assert at < 24000 and at + len(pcm.stdout) // 2 >= 48000, at  # all of the voice
+    for status, why in (401, "key was not accepted"), (429, "used up"), (500, "said no (500)"):
+        texts.append((status, "no"))
+        assert why in me.cmd("talk")
+    texts.append((200, ""))
+    assert "heard no words" in me.cmd("talk")
+    me.close()
+    web.shutdown()
 
 
 def test_sandbox(sh, root, out):

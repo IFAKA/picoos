@@ -233,9 +233,6 @@ def install():
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
-    net = os.path.join(os.environ.get("NL") or os.path.join(HERE, "../nl"), "build/voice/best.bin")  # `talk`; VOICE_AT in src/layout.h
-    if os.path.exists(net):
-        subprocess.run(["picotool", "load", "-u", "-v", net, "-t", "bin", "-o", "0x10388000"], check=True)
     # no half-done update (src/swap.h) may go on over what is loaded here
     subprocess.run(["picotool", "erase", "-r", "0x10308000", "0x10309000"], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/pico/picoos.uf2")], check=True)

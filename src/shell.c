@@ -8,6 +8,7 @@
 #include "http.h"
 #include "os.h"
 #include "talk.h"
+#include "words.h"
 #include "update.h"
 
 #define ARGS_MAX 128 /* words in a line: a full line of a sentence for ask or note */
@@ -353,12 +354,13 @@ const char shell_help[] =
     "yt [WORDS|LINK]      the same\n"
     "pins [WORDS]         Pinterest pictures, zoom, pan\n"
     "music [WORDS]        YouTube Music songs (n next)\n"
+    "music album|artist|playlist WORDS\n"
     "apps                 programs in flash\n"
     "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
     "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
-    "talk                 say it to your headphones\n"
+    "talk [key]           say it to your headphones\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
     "timer 10m [TEXT]     30s, 1h30m; remove: alarm rm N\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
@@ -710,8 +712,17 @@ static void play(const char *name, char mark)
             term_puts(": not a YouTube video link\n");
             return;
         }
-    } else
+    } else {
+        static const char *const kinds[] = { "album", "artist", "playlist" }; /* the player's ytsearch.h: \x03, \x04, \x05 */
+        for (int i = 0; mark == '\x02' && sh.argc > 2 && i < 3; i++)
+            if (!strcmp(sh.argv[1], kinds[i])) {
+                words[1] = (char)(3 + i);
+                sh.argv[1] = sh.argv[0];
+                sh.argc--;
+                memmove(sh.argv, sh.argv + 1, (size_t)sh.argc * sizeof sh.argv[0]);
+            }
         join_words(words, 96); /* the app's search takes no more */
+    }
     int err = plat_app_run(APP_PLAY, words);
     if (err != PLAT_OK) {
         term_puts(name);
@@ -801,40 +812,18 @@ static void with_text(const char *cmd, const char *text)
     sh.line[n] = '\0';
 }
 
-static int how_long(const char *s)
-{
-    static const char *const words[] = { "a", "one", "two", "three", "four", "five", "six", "seven", "eight",
-                                         "nine", "ten", "fifteen", "twenty", "thirty", "forty", "an" };
-    static const int values[] = { 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 40, 1 };
-    int number = 0;
-    while (*s) {
-        size_t n = strcspn(s, " ");
-        if (*s >= '0' && *s <= '9')
-            sscanf(s, "%d", &number);
-        for (size_t i = 0; i < sizeof values / sizeof values[0]; i++)
-            if (strlen(words[i]) == n && !strncmp(s, words[i], n))
-                number = values[i];
-        const char *unit = !strncmp(s, "sec", 3) ? "s" : !strncmp(s, "min", 3) ? "m" : !strncmp(s, "hour", 4) ? "h" : NULL;
-        if (unit && number > 0 && number < 100000) {
-            snprintf(sh.line, sizeof sh.line, "timer %d%s", number, unit);
-            return 1;
-        }
-        s += n;
-        while (*s == ' ')
-            s++;
-    }
-    return 0;
-}
-
 /* digits and operators ("12 times 15") as a calc line */
-static int sum(const char *s)
+static int sum(const char *sentence)
 {
+    char numbers[256];
+    const char *s = numbers;
+    words_numbers(sentence, numbers, sizeof numbers);
     static const struct {
         const char *word, *op;
-    } ops[] = { { "plus", "+" }, { "minus", "-" }, { "times", "*" }, { "divided by", "/" }, { "over", "/" }, { "x", "*" } };
+    } ops[] = { { "plus", "+" }, { "minus", "-" }, { "times", "*" }, { "multiplied by", "*" }, { "divided by", "/" }, { "percent of", "/100*" }, { "% of", "/100*" }, { "over", "/" }, { "x", "*" } };
     size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "calc ");
     int digits = 0, operators = 0;
-    while (*s && n + 4 < sizeof sh.line) {
+    while (*s && n + 8 < sizeof sh.line) {
         size_t i = 0, len = 0;
         for (; i < sizeof ops / sizeof ops[0]; i++) {
             len = strlen(ops[i].word);
@@ -842,7 +831,8 @@ static int sum(const char *s)
                 break;
         }
         if (i < sizeof ops / sizeof ops[0]) {
-            sh.line[n++] = *ops[i].op;
+            for (const char *o = ops[i].op; *o; o++)
+                sh.line[n++] = *o;
             operators++;
             s += len;
         } else if (strchr("0123456789.+-*/()^%", *s)) {
@@ -866,6 +856,7 @@ static int app_line(const char *intent, const char *s)
                                          "i remember", "keep in mind", "take a note", "note", NULL };
     static const char *const searches[] = { "search the web for", "search for", "web search", "search", "look up",
                                             "google", "find information about", NULL };
+    static const char *const names[] = { "called", "named", "for my", "for the", "for", NULL };
     const char *rest;
     if (!strcmp(intent, "time") || !strcmp(intent, "calendar") || !strcmp(intent, "stopwatch")) {
         snprintf(sh.line, sizeof sh.line, "%s",
@@ -873,29 +864,46 @@ static int app_line(const char *intent, const char *s)
         return 1;
     }
     if (!strcmp(intent, "timer")) {
-        if (how_long(s))
+        int secs = words_long(s);
+        if (secs) {
+            size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "timer ");
+            if (secs >= 3600)
+                n += (size_t)snprintf(sh.line + n, sizeof sh.line - n, "%dh", secs / 3600);
+            if (secs / 60 % 60)
+                n += (size_t)snprintf(sh.line + n, sizeof sh.line - n, "%dm", secs / 60 % 60);
+            if (secs % 60)
+                snprintf(sh.line + n, sizeof sh.line - n, "%ds", secs % 60);
             return 1;
+        }
         snprintf(sh.line, sizeof sh.line, "timer 10m");
         return 0;
     }
     if (!strcmp(intent, "alarm")) {
         int h, m;
-        for (const char *p = s; *p; p++)
-            if ((p == s || p[-1] == ' ') && sscanf(p, "%d:%d", &h, &m) == 2 && h >= 0 && h < 24 && m >= 0 && m < 60) {
-                snprintf(sh.line, sizeof sh.line, "alarm %d:%02d", h, m);
-                return 1;
-            }
+        if (words_time(s, &h, &m)) {
+            snprintf(sh.line, sizeof sh.line, "alarm %d:%02d%s", h, m,
+                     strstr(s, "every day") || strstr(s, "every morning") || strstr(s, "daily") ? " daily" : "");
+            return 1;
+        }
         snprintf(sh.line, sizeof sh.line, "alarm HH:MM");
         return 0;
     }
     if (!strcmp(intent, "find_text")) {
-        find_line(*s ? s : "WORDS");
-        return *s != '\0';
+        find_line(s);
+        return 1;
     }
     if (!strcmp(intent, "note")) {
         rest = after(s, notes);
         with_text("note", rest ? rest : strstr(s, "note") ? "" : s); /* "open my notes" has nothing to save */
         return 1; /* without text it opens the notes */
+    }
+    if (!strcmp(intent, "mkdir") && (rest = after(s, names))) {
+        size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "mkdir ");
+        for (; *rest && n + 1 < sizeof sh.line; rest++)
+            if (!strchr("'\"\\>|/", *rest))
+                sh.line[n++] = *rest == ' ' ? '-' : *rest;
+        sh.line[n] = '\0';
+        return 1;
     }
     if (!strcmp(intent, "calc")) {
         if (sum(s))
@@ -922,8 +930,8 @@ static int app_line(const char *intent, const char *s)
     return -1;
 }
 
-/* Does what nl calls `intent`; the sentence holds the details, "" when only the action is known (`talk`). */
-static void act(const char *intent, const char *sentence)
+/* Does what nl calls `intent`; the sentence holds the details. */
+static void act(const char *intent, const char *sentence, int spoken)
 {
     int app = app_line(intent, sentence);
     if (app >= 0) {
@@ -939,8 +947,8 @@ static void act(const char *intent, const char *sentence)
             continue;
         char name[OS_NAME_MAX];
         const char *file = find_file(sentence, name);
-        /* a voice may be taken for another: it never makes picoos forget the network */
-        int run = (actions[i].mode == 1 && (sentence[0] || strcmp(intent, "wifi_leave"))) || (actions[i].mode == 2 && file);
+        /* a word may be heard wrong: a voice never makes picoos forget the network */
+        int run = (actions[i].mode == 1 && (!spoken || strcmp(intent, "wifi_leave"))) || (actions[i].mode == 2 && file);
         snprintf(sh.line, sizeof sh.line, actions[i].line, file ? file : "FILE");
         term_puts(run ? "> " : "type: ");
         term_text(sh.line);
@@ -952,22 +960,43 @@ static void act(const char *intent, const char *sentence)
     term_puts("no action for that yet\n");
 }
 
-static void say(const char *words)
+static void say(const char *words, int spoken)
 {
     char sentence[OS_LINE_MAX];
     snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
-    const char *intent = nl_intent(sentence);
-    if (intent)
-        act(intent, sentence);
-    else
+    const char *intent = NULL;
+    if (words_media(sentence, sh.line, sizeof sh.line))
+        ;
+    else if ((intent = words_intent(sentence)) || (intent = nl_intent(sentence))) {
+        act(intent, sentence, spoken);
+        return;
+    } else if (sum(sentence)) {
+        ; /* "what is 20% of 150" */
+    } else if (spoken && words_question(sentence)) {
+        with_text("search", sentence);
+    } else {
         term_puts("not sure what you mean (try help)\n");
+        return;
+    }
+    term_puts("> ");
+    term_text(sh.line);
+    term_putc('\n');
+    run_line();
 }
 
 static void cmd_talk(void)
 {
-    char action[24];
-    if (talk_listen(action, sizeof action))
-        act(action, "");
+    if (sh.argc == 2 && !strcmp(sh.argv[1], "key")) {
+        talk_key();
+    } else if (sh.argc > 1) {
+        fail("talk", NULL, "use talk, or talk key");
+    } else if (talk_listen(sh.line, sizeof sh.line)) {
+        term_puts("you: ");
+        term_text(sh.line);
+        term_putc('\n');
+        words_tidy(sh.line);
+        say(sh.line, 1);
+    }
 }
 
 static void cmd_do(void)
@@ -1312,7 +1341,7 @@ __attribute__((noinline)) static int plain_words(void)
             return 0;
         rest = p;
     }
-    say(rest);
+    say(rest, 0);
     return 1;
 }
 

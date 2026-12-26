@@ -415,7 +415,7 @@ void plat_bt_sound_stop(void) {}
 int plat_bt_sound_forget(void) { return PLAT_ENODEV; }
 int plat_button(void) { return 0; }
 
-/* The Mac's microphone stays off: tests give files, PICOOS_MIC (16 kHz, 16 bit) and PICOOS_NET. */
+/* The Mac's microphone stays off: tests give a file, PICOOS_MIC (16 kHz, 16 bit). */
 static FILE *mic_file;
 int plat_mic_start(void *mem, size_t n)
 {
@@ -439,16 +439,6 @@ void plat_mic_stop(void)
 {
     fclose(mic_file);
     mic_file = NULL;
-}
-const uint8_t *plat_voice_net(void)
-{
-    static uint8_t net[128 * 1024];
-    const char *path = getenv("PICOOS_NET");
-    FILE *f = path ? fopen(path, "rb") : NULL;
-    size_t n = f ? fread(net, 1, sizeof net, f) : 0;
-    if (f)
-        fclose(f);
-    return n ? net : NULL;
 }
 int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
@@ -606,10 +596,12 @@ int plat_poll_byte(void)
     return poll(&f, 1, 0) == 1 && read(STDIN_FILENO, &c, 1) == 1 ? c : -1;
 }
 
-void *plat_lent(void)
+static _Alignas(16) char lent[256 * 1024];
+void *plat_lent(void) { return lent; }
+void *plat_lent_all(size_t *n)
 {
-    static _Alignas(16) char ram[PLAT_LENT];
-    return ram;
+    *n = sizeof lent;
+    return lent;
 }
 
 /* A pretend 4 MB flash: the file /.flash when a test made one, else memory that is lost. Like the chip, erasing sets

@@ -9,7 +9,6 @@
 #include "pico/stdlib.h"
 
 #include "bt_pico.h"
-#include "layout.h"
 #include "plat.h"
 #include "sound.h"
 
@@ -328,11 +327,4 @@ void plat_mic_stop(void)
     rfcomm_unregister_service(CHANNEL);
     cyw43_arch_lwip_end();
     mic.state = PLAT_MIC_OFF;
-}
-
-/* The net stays in flash: voice.c reads each weight once. */
-const uint8_t *plat_voice_net(void)
-{
-    const uint8_t *net = (const uint8_t *)(XIP_BASE + VOICE_AT);
-    return net[0] == 0xFF ? NULL : net;
 }

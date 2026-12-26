@@ -34,7 +34,7 @@ _Static_assert(sizeof(struct head) == 256, "the header is 256 bytes");
 enum { OS, PLAY, BROWSER, KINDS };
 static const char *const names[KINDS] = { "picoos", "play", "browser" };
 static const uint32_t places[KINDS] = { PROG_AT, PLAY_AT, BROWSER_AT };
-static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, PLAY_END - PLAY_AT, BROWSER_END - BROWSER_AT };
+static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, BROWSER_AT - PLAY_AT, BROWSER_END - BROWSER_AT };
 
 struct work {
     struct http http;
