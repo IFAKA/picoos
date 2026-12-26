@@ -79,6 +79,7 @@ enum {
 int plat_wifi_join(const char *ssid, const char *pass); /* starts, does not wait; "" = open */
 int plat_wifi_state(void);                              /* PLAT_WIFI_*, or PLAT_ENODEV */
 void plat_wifi_leave(void);
+int plat_wifi_power_save(int on);                    /* MEASURING: the radio dozes between packets (on at start) */
 void plat_wifi_ip(char ip[16]);
 /* One echo request. Returns milliseconds and the address, PLAT_ENOENT for an
  * unknown name, PLAT_ETIMEDOUT for no answer. */

@@ -169,6 +169,7 @@ int plat_wifi_join(const char *ssid, const char *pass)
 
 int plat_wifi_state(void) { return wifi; }
 void plat_wifi_leave(void) { wifi = PLAT_WIFI_OFF; }
+int plat_wifi_power_save(int on) { (void)on; return PLAT_OK; }
 
 /* SIM_BT=1: a keyboard answers; each look at the state moves one step on. */
 static int bt = PLAT_BT_NONE;

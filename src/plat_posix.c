@@ -433,6 +433,7 @@ int plat_browse(const char *what)
 
 
 void plat_wifi_leave(void) {}
+int plat_wifi_power_save(int on) { (void)on; return PLAT_ENODEV; }
 void plat_wifi_ip(char ip[16]) { ip[0] = '\0'; }
 int plat_ping(const char *host, char ip[16]) { (void)host; ip[0] = '\0'; return PLAT_ENODEV; }
 unsigned plat_millis(void)

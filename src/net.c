@@ -184,6 +184,12 @@ void net_wifi(int argc, char **argv)
         term_puts("wifi: needs the Pico\n");
     } else if (argc == 1) {
         show(state);
+    } else if (argc == 3 && !strcmp(argv[1], "power") && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off"))) {
+        int on = argv[2][1] == 'n'; /* MEASURING: not saved, on again after a restart */
+        if (plat_wifi_power_save(on) != PLAT_OK)
+            term_puts("wifi: the radio did not take it\n");
+        else
+            term_puts(on ? "wifi: power saving on\n" : "wifi: power saving off\n");
     } else if (argc != 2) {
         term_puts("wifi: use wifi NAME (quote a name with spaces) or wifi off\n");
     } else if (!strcmp(argv[1], "off")) {

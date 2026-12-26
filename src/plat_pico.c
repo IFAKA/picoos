@@ -296,6 +296,13 @@ int plat_wifi_state(void)
     }
 }
 
+int plat_wifi_power_save(int on) /* MEASURING */
+{
+    if (!pico_radio_on())
+        return PLAT_EIO;
+    return cyw43_wifi_pm(&cyw43_state, on ? CYW43_DEFAULT_PM : CYW43_NONE_PM) ? PLAT_EIO : PLAT_OK;
+}
+
 void plat_wifi_leave(void)
 {
     if (!radio)
