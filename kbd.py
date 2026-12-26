@@ -230,7 +230,9 @@ def install():
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
     yt = os.environ.get("YT") or os.path.join(HERE, "../player")  # the folder `make pico` built
-    subprocess.run(["picotool", "load", "-u", "-v", os.environ.get("YT_ELF") or os.path.join(yt, "build/ytplay.elf")], check=True)
+    video = os.path.join(HERE, "build/video.elf")  # `yt` inside picoos; without it, the old player that restarts
+    elf = os.environ.get("YT_ELF") or (video if os.path.isfile(video) else os.path.join(yt, "build/ytplay.elf"))
+    subprocess.run(["picotool", "load", "-u", "-v", elf], check=True)
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
     if os.path.isfile(os.path.join(HERE, "build/music.elf")):  # after the browser: it is in the top of its slot
