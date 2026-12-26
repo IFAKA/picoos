@@ -18,6 +18,7 @@ struct ring_work {
 
 void ring_init(void *mem, int size);
 void ring_bitpool(int bitpool);              /* what the other side takes; used from the next frame on */
+int ring_loudest(void);                      /* of 32767, after the volume: what was encoded since the last call */
 void ring_rest(void);                        /* the clock stops: nothing falls due until the next ring_due() */
 int ring_due(uint32_t now_us, int max);      /* frames that should leave now in a payload of `max` bytes; 0 = wait */
 /* The frames ring_due() counted, after their count byte. Returns the bytes; *stamp: the RTP time of the first. */

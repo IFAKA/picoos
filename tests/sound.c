@@ -91,6 +91,16 @@ static void test(const char *name)
         uint32_t at = sound_played();
         ring_rest();
         assert(play(3000000, 3000000, 1) == 0 && sound_played() == at);
+    } else if (!strcmp(name, "loudest")) { /* what the report says went out: after the volume, since the last report */
+        fill(2);
+        assert(ring_loudest() > 9000 && ring_loudest() == 0);
+        sound_volume(50);
+        pcm[0] = 12000, pcm[1] = -32000;
+        sound_write(pcm, 1);
+        assert(ring_loudest() == 3000);
+        sound_volume(0);
+        sound_write(pcm, 128);
+        assert(ring_loudest() == 0);
     } else if (!strcmp(name, "drop")) {
         fill(50);
         sound_write(pcm, 60);

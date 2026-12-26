@@ -18,6 +18,7 @@ static struct {
     uint32_t slots;
     atomic_uint head, tail;  /* frames ever written and taken */
     atomic_int bitpool, gain; /* core 0 sets them, core 1 reads */
+    atomic_int loud;         /* ring_loudest() */
     /* core 1 */
     int staged;              /* samples per channel waiting for a whole frame */
     /* core 0 */
@@ -85,8 +86,14 @@ void sound_write(const int16_t *lr, int n)
         int take = SBC_SAMPLES - ring.staged;
         if (take > n)
             take = n;
-        for (int i = 0; i < take * 2; i++)
-            work->stage[ring.staged * 2 + i] = (int16_t)(lr[i] * gain / 10000);
+        int loud = atomic_load_explicit(&ring.loud, memory_order_relaxed);
+        for (int i = 0; i < take * 2; i++) {
+            int v = lr[i] * gain / 10000;
+            work->stage[ring.staged * 2 + i] = (int16_t)v;
+            if (v > loud)
+                loud = v;
+        }
+        atomic_store_explicit(&ring.loud, loud, memory_order_relaxed);
         ring.staged += take;
         lr += take * 2;
         n -= take;
@@ -102,6 +109,8 @@ void sound_write(const int16_t *lr, int n)
 }
 
 /* ---- core 0 ---- */
+
+int ring_loudest(void) { return atomic_exchange(&ring.loud, 0); }
 
 void ring_rest(void)
 {

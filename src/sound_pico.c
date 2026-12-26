@@ -26,6 +26,7 @@ static struct {
     char name[32];
     uint32_t since;
     int bitpool;                   /* as the headphones asked, 0: not yet */
+    uint32_t told, packets, failed; /* the report on USB: when, and what went out since */
     void *mem;
 } snd;
 static uint8_t codec[4];
@@ -87,8 +88,12 @@ static void send(void)
     if (!snd.streaming || !snd.want)
         return;
     int n = ring_packet(out->packet, payload(), &stamp);
-    if (n)
-        a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, out->packet, (uint16_t)n);
+    if (n) {
+        if (a2dp_source_stream_send_media_payload_rtp(snd.cid, snd.seid, 0, stamp, out->packet, (uint16_t)n) == ERROR_CODE_SUCCESS)
+            snd.packets++;
+        else
+            snd.failed++;
+    }
     ask(); /* more is due after a gap */
 }
 
@@ -222,6 +227,12 @@ static void step(void)
         snd.urgent = hci_send_cmd(&acl_priority, link->con_handle, 0xFF) == ERROR_CODE_SUCCESS;
     follow();
     ask();
+    if (snd.want && now_ms() - snd.told >= 5000) { /* for a silent test: what went to the headphones */
+        snd.told = now_ms();
+        printf("sound: %s, %u packets sent (%u failed), loudest %d of 32767, %u s played\n", snd.streaming ? "streaming" : "not streaming",
+               (unsigned)snd.packets, (unsigned)snd.failed, ring_loudest(), (unsigned)(sound_played() / 44100));
+        snd.packets = snd.failed = 0;
+    }
 }
 
 void sound_start(void *mem, int size)

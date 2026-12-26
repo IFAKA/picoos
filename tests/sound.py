@@ -3,7 +3,7 @@
 import array, math, random, shutil, subprocess, sys, tempfile, pathlib
 
 BIN = sys.argv[1]
-CASES = "room odd_sizes packet small_mtu big_mtu irregular stall late_data pause drop end wrap bitpool".split()
+CASES = "room odd_sizes packet small_mtu big_mtu irregular stall late_data pause drop end wrap bitpool loudest".split()
 N = 128 * 200
 
 
