@@ -1273,8 +1273,10 @@ static int plain_words(void)
     char first[8] = "";
     if (n < sizeof first)
         memcpy(first, p, n), first[n] = '\0';
-    if (is_filter(first) || find_command(p, n) >= 0 || find_app(p, n) >= 0)
+    if (is_filter(first) || find_command(p, n) >= 0)
         return is_sentence(p) && say(p, 0);
+    if (find_app(p, n) >= 0 && !is_sentence(p))
+        return 0;
     if (!*rest)
         return say(p, 60); /* one word: "calendar", or a command with a slip in it */
     if (!say(p, 0))

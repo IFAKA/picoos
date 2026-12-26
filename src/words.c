@@ -1618,7 +1618,7 @@ static int to_file(int b, int e, struct plan *plan)
         snprintf(into + n, PLAN_LINE - n, " > %s", name);
         return plan->n ? 2 : 1;
     }
-    if (find_name(from, to, 0, text, NULL) && has(from, to, "files|lines|words|list") < 0) {
+    if (find_name(from, to, 0, text, NULL) && has(from, to, "files|lines|words|list") < 0 && !is(b, e, "write|append|add")) {
         for (int i = b; i < e; i++)
             t.w[i].used = 0;
         return 0; /* a copy or a move */
@@ -1997,7 +1997,7 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
                 find_time(from, e, &w, 0);
             for (int i = b; i < e; i++)
                 t.w[i].used = 0;
-            if (!timed && w.h < 0)
+            if (!timed && w.h < 0 && has(from, e, "the time|time is it|time it is|the date|the hour") < 0)
                 continue; /* "i must be up at 7, wake me" */
         }
         { /* the same for two files, or into two folders */
@@ -2020,7 +2020,7 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
                 return j;
             }
         }
-        if (is(from, e, "count") && has(from, e, "lines|words|characters") >= 0) {
+        if (is(from, e, "count|how many|show me how many|tell me how many|say how many|see how many|show how many") && has(from, e, "lines|words|characters|files") >= 0) {
             *right = (struct guess){ "read_file", 90 }; /* settled() makes it */
             return j;
         }

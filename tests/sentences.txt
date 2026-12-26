@@ -200,3 +200,8 @@ it is dark here, lower the light => brightness 25
 ring at 8:15 => alarm 8:15
 see what Marta wrote me on telegram => tg Marta
 cancel the alarm and the timer, i am on holiday => alarm rm 2 ; alarm rm 1
+# from the board
+write report of today in new.txt and show it => echo report of today > new.txt ; cat new.txt
+write notes are here in new.txt => echo notes are here > new.txt
+save the calendar to zz.txt and show me how many lines are in it => cal > zz.txt ; wc zz.txt
+set a timer for 9 minutes and tell me the time => timer 9m ; date

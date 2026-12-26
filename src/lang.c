@@ -140,8 +140,15 @@ static void text_of(const value *v, char *out, size_t n)
 {
     if (v->str)
         snprintf(out, n, "%s", v->s);
-    else
+    else {
         snprintf(out, n, "%.10g", v->n);
+        if (strchr(out, '.') && !strchr(out, 'e')) { /* the Pico's printf leaves the zeros: 12.00000000 */
+            size_t len = strlen(out);
+            while (out[len - 1] == '0')
+                len--;
+            out[len - (out[len - 1] == '.')] = '\0';
+        }
+    }
 }
 
 static value *find(const char *name, int make)
