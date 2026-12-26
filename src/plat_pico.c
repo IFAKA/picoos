@@ -34,6 +34,7 @@
 #include "pico/stdlib.h"
 
 #include "bt_pico.h"
+#include "sound.h"
 #include "console.h"
 #include "flashfs.h"
 #include "keys.h"
@@ -886,6 +887,7 @@ static void jump_to(uint32_t program)
 /* Leave USB long enough that the computer sees it, else it may keep talking to a device that is gone */
 void plat_restart(void)
 {
+    sound_stop(); /* the headphones stay connected between apps; a restart ends the link properly */
     bt_bye();
     stdio_flush();
     busy_wait_ms(100);
@@ -960,8 +962,8 @@ int plat_video(const char *url)
 
 #define APP_JUMP 0x61707000u /* in watchdog scratch 0: start the player with the words at ARGS_AT */
 
-static const uint32_t app_at[PLAT_APPS] = { PLAYER_AT, BROWSER_AT, GUEST_AT };
-static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAYER_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
+static const uint32_t app_at[PLAT_APPS] = { PLAYER_AT, BROWSER_AT, GUEST_AT, MUSIC_AT };
+static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAYER_AT, MUSIC_AT - BROWSER_AT, GUEST_SIZE, BROWSER_END - MUSIC_AT };
 
 /* The label of the player, if it can start: its stack is in RAM, its entry in its slot. */
 static const struct app_label *player_there(void)

@@ -33,7 +33,7 @@ _Static_assert(sizeof(struct head) == 256, "the header is 256 bytes");
 enum { OS, PLAYER, BROWSER, KINDS };
 static const char *const names[KINDS] = { "picoos", "player", "browser" };
 static const uint32_t places[KINDS] = { PROG_AT, 0x310000u, 0x3A8000u };
-static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, 0x3A8000u - 0x310000u, 0x3FF000u - 0x3A8000u };
+static const uint32_t rooms[KINDS] = { PROG_END - PROG_AT, 0x3A8000u - 0x310000u, 0x3E0000u - 0x3A8000u }; /* above the browser: `music` (layout.h) */
 
 struct work {
     struct http http;

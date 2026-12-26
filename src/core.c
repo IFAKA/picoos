@@ -25,7 +25,7 @@ int core_run(const struct guest *app, const char *words)
     term_flush();
     app->run(&core, words);
     link_close();
-    sound_stop();
+    sound_rest(); /* the headphones stay connected for the next app */
     console_hold(0);
     return PLAT_OK;
 }

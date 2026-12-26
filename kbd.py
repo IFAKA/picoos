@@ -229,9 +229,12 @@ def install():
         else:
             sys.exit("Unplug the Pico, hold BOOTSEL, plug it in, then run: picoos install")
     # the player first, as an .elf: its .uf2 would carry an extra block for the end of flash
-    subprocess.run(["picotool", "load", "-u", "-v", os.environ.get("YT_ELF") or os.path.join(HERE, "../player/build/ytplay.elf")], check=True)
+    yt = os.environ.get("YT") or os.path.join(HERE, "../player")  # the folder `make pico` built
+    subprocess.run(["picotool", "load", "-u", "-v", os.environ.get("YT_ELF") or os.path.join(yt, "build/ytplay.elf")], check=True)
     if browser:
         subprocess.run(["picotool", "load", "-u", "-v", browser], check=True)
+    if os.path.isfile(os.path.join(HERE, "build/music.elf")):  # after the browser: it is in the top of its slot
+        subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/music.elf")], check=True)
     subprocess.run(["picotool", "load", "-u", "-v", os.path.join(HERE, "build/hello.elf")], check=True)
     # no half-done update (src/swap.h) may go on over what is loaded here
     subprocess.run(["picotool", "erase", "-r", "0x10308000", "0x10309000"], check=True)

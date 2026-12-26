@@ -18,6 +18,7 @@ uint32_t sound_played(void);  /* samples per channel that came out since sound_d
 void sound_poll(void);        /* at least every 10 ms while playing */
 void sound_volume(int percent); /* 0..100, applied to what is written from now on */
 void sound_stop(void);        /* ends the link properly; before every restart */
+void sound_rest(void);        /* silence and the memory given back, the link stays: the next sound_start() is ready at once */
 
 /* core 1 */
 int sound_room(void);         /* samples per channel that fit now; a multiple of 128 */

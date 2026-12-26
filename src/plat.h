@@ -131,7 +131,8 @@ int plat_browse_video(const char *url, const char *page, unsigned long skip, lon
 
 /* The app in flash slot 0 (the player: a program of its own, picoapp.h), 1 (the browser) or 2: those run inside picoos (core.h).
  * 1 and its label, or 0. */
-#define PLAT_APPS (APP_SLOTS + 1)
+#define PLAT_APPS (APP_SLOTS + 2)
+#define APP_MUSIC (APP_SLOTS + 1) /* `music` with headphones: inside picoos; with none it is the player's */
 struct app_label;
 int plat_app(int slot, struct app_label *out);
 /* Starts it with the typed words, in place of the OS: then it returns only when it cannot. One that runs inside: PLAT_OK when it ends. */

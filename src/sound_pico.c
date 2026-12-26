@@ -26,12 +26,14 @@ static struct {
     bd_addr_t addr;
     char name[32];
     uint32_t since;
+    int bitpool;                   /* as the headphones asked, 0: not yet */
     void *mem;
 } snd;
 static uint8_t codec[4];
 static struct out {
-    uint8_t packet[PACKET], record[150];
+    uint8_t packet[PACKET];
 } *out; /* the end of the memory sound_start() was given */
+static uint8_t record[150]; /* BTstack keeps the pointer: it must outlive the memory an app lends */
 
 static const uint8_t capabilities[] = {
     AVDTP_SBC_44100 << 4 | AVDTP_SBC_JOINT_STEREO,
@@ -119,6 +121,7 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
     case A2DP_SUBEVENT_SIGNALING_MEDIA_CODEC_SBC_CONFIGURATION:
         status = a2dp_subevent_signaling_media_codec_sbc_configuration_get_max_bitpool_value(e);
         ring_bitpool(status);
+        snd.bitpool = status;
         printf("sound: bitpool %d\n", status);
         break;
     case A2DP_SUBEVENT_STREAM_ESTABLISHED:
@@ -180,8 +183,8 @@ static void add_service(void)
     if (end)
         snd.seid = avdtp_local_seid(end);
     sdp_init();
-    a2dp_source_create_sdp_record(out->record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
-    sdp_register_service(out->record);
+    a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
+    sdp_register_service(record);
     gap_set_class_of_device(0x20041C); /* audio source: some headphones look before they call */
     gap_set_page_timeout(0x2000);      /* 5 s: one radio, Wi-Fi waits while we call */
     gap_set_allow_role_switch(false);  /* we lead both links, keyboard and sound */
@@ -227,6 +230,8 @@ void sound_start(void *mem, int size)
     if (mem != snd.mem) { /* a second try keeps what waits */
         out = (struct out *)((uint8_t *)mem + size) - 1;
         ring_init(mem, size - (int)sizeof *out);
+        if (snd.bitpool)
+            ring_bitpool(snd.bitpool);
         snd.mem = mem;
     }
     if (snd.state == SOUND_LOOKING || snd.state == SOUND_READY)
@@ -279,6 +284,12 @@ void sound_poll(void)
     cyw43_arch_lwip_begin();
     step();
     cyw43_arch_lwip_end();
+}
+
+void sound_rest(void)
+{
+    sound_play(0);
+    snd.mem = NULL;
 }
 
 void sound_stop(void)

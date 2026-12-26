@@ -106,6 +106,16 @@ pico:
 		-DPICO_BOARD=pico2_w -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 	PICO_MBEDTLS_PATH=$(PICO_MBEDTLS_PATH) cmake --build build/pico
 	python3 pico/report.py build/pico/picoos.elf
+	@$(MAKE) --no-print-directory music
+
+# `music` on the headphones: the player repo's music.c as an app inside picoos, at MUSIC_AT (src/layout.h)
+music:
+	@mkdir -p build
+	rm -f build/music.elf
+	if [ -f "$(YT)/music.c" ]; then $(PICO_TC)/arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O2 -std=gnu11 \
+		-ffunction-sections -fdata-sections -w -Isrc -I$(YT) -nostartfiles --specs=nano.specs -T apps/app.ld \
+		-Wl,--defsym,SLOT=0x103E0000,--defsym,SLOT_SIZE=0x1F000,--gc-sections -o build/music.elf $(YT)/music.c src/roots.c -lm \
+		&& $(PICO_TC)/arm-none-eabi-size build/music.elf; fi
 
 # the example app: it runs inside picoos (src/core.h). `picoos install` puts it on the board
 hello:
@@ -129,4 +139,4 @@ release: browser
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check $(CHECKS) clean pico hello release browser update-files
+.PHONY: all run check $(CHECKS) clean pico hello music release browser update-files

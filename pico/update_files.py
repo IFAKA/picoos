@@ -5,7 +5,7 @@ import hashlib, os, struct, subprocess, sys
 
 XIP, FW_AT = 0x10000000, 0x100C0000
 # kind, where it starts, where its room ends
-PROGRAMS = {"picoos": (0, 0x10001000, FW_AT), "player": (1, 0x10310000, 0x103A8000), "browser": (2, 0x103A8000, 0x103FF000)}
+PROGRAMS = {"picoos": (0, 0x10001000, FW_AT), "player": (1, 0x10310000, 0x103A8000), "browser": (2, 0x103A8000, 0x103E0000)}
 
 
 def pack(kind, version, program, fw, load):

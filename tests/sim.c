@@ -172,6 +172,7 @@ uint32_t sound_played(void) { return 0; }
 void sound_poll(void) {}
 void sound_volume(int percent) { (void)percent; }
 void sound_stop(void) {}
+void sound_rest(void) {}
 int sound_room(void) { return 0; }
 void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 
@@ -194,6 +195,12 @@ int plat_app(int slot, struct app_label *out)
         if (getenv("SIM_GUEST"))
             *out = app_head.label;
         return getenv("SIM_GUEST") != NULL;
+    }
+    if (slot == APP_MUSIC) { /* SIM_MUSIC=1: `music` is in its slot */
+        static const struct app_label music = { APP_MAGIC, "music", "songs on the headphones" };
+        if (getenv("SIM_MUSIC"))
+            *out = music;
+        return getenv("SIM_MUSIC") != NULL;
     }
     static _Alignas(4) char flash_slot[256];
     static const struct app_label label = { APP_MAGIC, "hello", "example app" };

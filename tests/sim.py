@@ -63,6 +63,11 @@ def test_apps(flash):
     assert re.findall(r"keys (\d+)", out) == ["0", "3", "3", "4"], out
     out = run(flash, "apps\rhello\r")[1]
     assert "no apps on the board" in out and "unknown command" in out, out
+    # `music` runs inside picoos when headphones are saved and it is in its slot; else it is the player's, as yt is
+    out = run(flash, "music daft punk\r", SIM_MUSIC="1", SIM_BT_SOUND_SAVED="1")[1]
+    assert "[app 3: \x02daft punk]" in out, out  # \x02 marks a music search, as for the player
+    assert "[app 3" not in run(flash, "music daft punk\r", SIM_MUSIC="1")[1]
+    assert "[app 3" not in run(flash, "yt daft punk\r", SIM_MUSIC="1", SIM_BT_SOUND_SAVED="1")[1]
 
 
 def test_screen(flash):

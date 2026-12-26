@@ -620,6 +620,14 @@ static void video(int music) /* `yt` and `music`: the search box, the grid and t
     }
     if (music)
         plat_queue_clear(); /* a new `music` starts with an empty queue */
+    struct app_label l;
+    char phones[32];
+    if (music && !link && plat_app(APP_MUSIC, &l) && plat_bt_sound_state(phones, sizeof phones) > PLAT_BT_NONE) {
+        join_words(words, sizeof words); /* on the headphones it runs inside picoos: nothing restarts or reconnects */
+        if (plat_app_run(APP_MUSIC, words) == PLAT_OK)
+            return;
+        words[1] = '\0';
+    }
     if (sh.argc > 1) { /* with nothing to search yet, the player asks while Wi-Fi joins */
         for (int i = 0; i < 150 && plat_wifi_state() == PLAT_WIFI_JOINING; i++) /* just booted: give it up to 15 s */
             plat_sleep(100);

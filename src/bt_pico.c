@@ -15,6 +15,7 @@
 #include "bt_pico.h"
 #include "hidkeys.h"
 #include "plat.h"
+#include "sound.h"
 
 #define LOOK_UNITS 5 /* x 1.28 s, one round of looking */
 #define SOUND_TAG 0x50534E44u /* "PSND", in BTstack's flash bank next to the link keys */
@@ -536,6 +537,7 @@ int plat_bt_sound_state(char *name, size_t n)
 
 int plat_bt_sound_pair(void)
 {
+    sound_stop(); /* what an app left connected */
     if (!bt_on())
         return PLAT_EIO;
     cyw43_arch_lwip_begin();
@@ -560,6 +562,7 @@ void plat_bt_sound_stop(void)
 
 int plat_bt_sound_forget(void)
 {
+    sound_stop();
     const btstack_tlv_t *tlv;
     void *context;
     struct headphones h;
