@@ -751,5 +751,10 @@ void console_hold(int on)
 void console_redraw(void)
 {
     memset(con.shown, 0, sizeof con.shown); /* no cell holds 0: all are sent again */
+    static const uint8_t edge[LEFT_PX * 8 * 2]; /* paper: the columns beside the cells, which an app may have drawn on */
+    for (int y = 0; y < LCD_H; y += 8) {
+        lcd_blit(0, y, LEFT_PX, 8, edge);
+        lcd_blit(LCD_W - LEFT_PX, y, LEFT_PX, 8, edge);
+    }
     flush();
 }
