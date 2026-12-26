@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -181,8 +182,16 @@ static int read_line(void)
 
 /* ---- parsing ---- */
 
-/* Splits the line into words, handling '...', "..." and backslash. Unquoted
- * > and >> set the redirect target, | starts the next command. */
+/* A letter or a digit; a byte of a letter like ñ counts too */
+static int in_word(char c)
+{
+    return isalnum((unsigned char)c) || (unsigned char)c >= 0x80;
+}
+
+/* Splits the line into words, handling '...', "..." and backslash. A ' right after
+ * a letter is an apostrophe (what's, James'), not a quote; inside '...' it closes
+ * unless a letter follows too. Unquoted > and >> set the redirect target, | starts
+ * the next command. */
 static int parse(void)
 {
     const char *p = sh.line;
@@ -226,14 +235,15 @@ static int parse(void)
         char *word = out;
         char quote = 0;
         while (*p && (quote || (*p != ' ' && *p != '\t' && *p != '>' && *p != '|'))) {
+            int apostrophe = *p == '\'' && p > sh.line && in_word(p[-1]);
             if (quote) {
-                if (*p == quote)
+                if (*p == quote && !(apostrophe && in_word(p[1])))
                     quote = 0;
                 else if (quote == '"' && *p == '\\' && (p[1] == '"' || p[1] == '\\'))
                     *out++ = *++p;
                 else
                     *out++ = *p;
-            } else if (*p == '\'' || *p == '"') {
+            } else if ((*p == '\'' && !apostrophe) || *p == '"') {
                 quote = *p;
             } else if (*p == '\\' && p[1]) {
                 *out++ = *++p;

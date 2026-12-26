@@ -209,6 +209,14 @@ def test_line_editing(sh, root, out):
     assert sh.cmd("echo ac\x1b[1;3Db\x01\x05d") == "bacd"  # Alt-left, Ctrl-A, Ctrl-E
 
 
+def test_apostrophe(sh, root, out):
+    assert sh.cmd("echo what's new, don't stop James' car") == "what's new, don't stop James' car"
+    assert sh.cmd("echo 'it's  done' año's") == "it's  done año's"
+    assert sh.cmd("""echo don't 'a | b' x='c d'""") == "don't a | b x=c d"
+    sh.cmd("note don't forget")
+    assert get(root + "/notes.txt") == b"don't forget\n"
+
+
 def test_do_words(sh, root, out):
     sh.cmd("echo hi > notes")
     assert "> ls" in sh.cmd("do show my files")
