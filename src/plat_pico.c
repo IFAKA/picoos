@@ -1094,6 +1094,9 @@ void plat_core1_stop(void)
 
 /* The C library calls these two around every use of the heap, one pair inside another at times. The radio's interrupt takes
  * and gives back memory too, so it must not come in the middle of a malloc of the program: a mutex would wait for ever there. */
+#if PICO_USE_MALLOC_MUTEX
+#error "the radio's interrupt uses the heap: a mutex around malloc hangs it (__malloc_lock below is the lock)"
+#endif
 static uint32_t heap_irq;
 static int heap_deep;
 void __malloc_lock(struct _reent *r)

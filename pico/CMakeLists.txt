@@ -48,6 +48,7 @@ target_compile_definitions(picoos PRIVATE
     PICO_MALLOC_PANIC=0              # a full heap is an error message, not a crash
     PICO_STACK_SIZE=0x1000           # all of scratch Y
     PICO_CORE1_STACK_SIZE=0          # an app brings core 1's stack (core.h)
+    PICO_USE_MALLOC_MUTEX=0          # pico_multicore turns it on; the radio's interrupt would wait for it for ever
     )  # flash writes and core 1: get_flash_safety_helper() in plat_pico.c
 target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
     pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic pico_btstack_cyw43
