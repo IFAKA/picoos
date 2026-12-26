@@ -23,6 +23,7 @@ size_t term_next(const char *s, size_t n, size_t at); /* where the character aft
 size_t term_back(const char *s, size_t at);           /* where the character before `at` begins */
 size_t term_columns(const char *s, size_t n);         /* characters in n bytes */
 size_t term_bytes(const char *s, size_t n, size_t columns); /* bytes of the first `columns` characters */
+void term_dots(char *s, size_t columns);              /* a longer one is cut and ends in ".." */
 void term_cut(char *s, size_t columns);               /* no longer than that; half a letter at the end goes too */
 size_t term_typed(int key, char *to);                /* the bytes a key types (to holds 3); 0: it types none */
 const char *term_cell(const char *s, size_t len);     /* what to print for one character of a file: one column */

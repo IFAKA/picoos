@@ -634,7 +634,7 @@ APART static const char *list(void)
         int pad = 14 - (int)term_columns(r->from, (size_t)from);
         snprintf(shown, sizeof m.line, "%2d%c %-6s %.*s%*s %s", i + 1, r->unread ? '*' : ' ', r->day, from,
                          r->from, pad, "", r->subject);
-        term_cut(shown, term_captured() || cols <= 0 ? sizeof m.line : (size_t)cols - 1);
+        term_dots(shown, term_captured() || cols <= 0 ? sizeof m.line : (size_t)cols - 1);
         term_text(shown);
         term_putc('\n');
     }
@@ -1694,7 +1694,7 @@ void mail_cmd(int argc, char **argv)
         if (!why) {
             memset(m.pass, 0, sizeof m.pass);
             char note[90];
-            snprintf(note, sizeof note, "mail reply %d answers  number+Enter link  s save  q quit", n);
+            snprintf(note, sizeof note, "mail reply %d answers  N Enter link  s save  q quit", n);
             web_text_show(note);
         }
     } else if (argc == 3 && n && !strcmp(what, "reply")) {

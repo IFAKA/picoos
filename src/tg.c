@@ -1807,8 +1807,10 @@ static void when(uint32_t date, char *to, size_t size)
 /* A row of the list. The name takes 16 characters, not bytes */
 static void put_row(int i, char mark, const char *time, const char *name, const char *from, const char *text)
 {
-    int n = (int)term_bytes(name, strlen(name), 16), pad = 16 - (int)term_columns(name, (size_t)n);
-    snprintf(t.row[i], ROW, "%2d%c %-6s %.*s%*s %s%s", i + 1, mark, time, n, name, pad, "", from, text);
+    char who[64];
+    snprintf(who, sizeof who, "%s", name);
+    term_dots(who, 16);
+    snprintf(t.row[i], ROW, "%2d%c %-6s %s%*s %s%s", i + 1, mark, time, who, 16 - (int)term_columns(who, strlen(who)), "", from, text);
 }
 
 /* One row from the dialog at t.p. 0: not a chat (the archive's folder) */
@@ -1938,7 +1940,7 @@ static void show_list(void)
     }
     status(rows, cols, !t.rows ? (t.found ? "nobody found  b back  q quit" : "no chats  r reload  q quit")
                        : t.found ? "Telegram search  Enter open  / again  b back  q quit"
-                                 : "Telegram  Enter open  n p older newer  / search  r again  q quit");
+                                 : "Chats  Enter open  n older  p newer  / find  q quit");
     term_flush();
 }
 

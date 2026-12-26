@@ -151,6 +151,14 @@ void term_cut(char *s, size_t columns)
     s[at] = '\0';
 }
 
+void term_dots(char *s, size_t columns)
+{
+    size_t n = strlen(s);
+    if (columns < 2 || term_bytes(s, n, columns) >= n)
+        return;
+    strcpy(s + term_bytes(s, n, columns - 2), ".."); /* at least 3 one-byte-or-longer letters go, so it fits */
+}
+
 size_t term_typed(int key, char *to)
 {
     if (key >= KEY_LETTER)
