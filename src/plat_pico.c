@@ -125,7 +125,7 @@ void plat_speed(int on)
     if (!on == !fast)
         return;
     fast = on;
-    set_sys_clock_khz(on ? 150000 : 125000, true);
+    set_sys_clock_khz(on ? 200000 : 125000, true); /* MEASURING: 200 (rated 150), the decoder made 20 of 24 pictures a second */
     clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, clock_get_hz(clk_sys), clock_get_hz(clk_sys));
     spi_set_baudrate(spi0, on ? 75000000 : 62500000);
 }
