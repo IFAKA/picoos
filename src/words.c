@@ -149,7 +149,7 @@ static int media_line(const char *sentence, int want, char *line, size_t size)
         article = 1;
         s = r;
     }
-    if ((r = skip(s, "something by")) || (r = skip(s, "anything by")) || (r = skip(s, "stuff by")) || (r = skip(s, "things by")) || (r = skip(s, "something from")) || (r = skip(s, "anything from"))) {
+    if ((r = skip(s, "something by")) || (r = skip(s, "anything by")) || (r = skip(s, "stuff by")) || (r = skip(s, "everything by")) || (r = skip(s, "all by")) || (r = skip(s, "things by")) || (r = skip(s, "something from")) || (r = skip(s, "anything from"))) {
         s = r;
         kind = SONG;
         static const char *const who[] = { "the artist", "artist", "the singer", "the band" };
@@ -410,7 +410,7 @@ static size_t join(char *to, size_t size, int b, int e, int small)
 static const char polite[] = "yo|bro|dude|man|lemme|i wanna|wanna|gotta|i gotta|gonna|real quick|btw|kindly|oh|ah|um|please to|please|pls|plz|hey|hi|hello|ok|okay|pico|picoos|can you|could you|would you|will you|can u|can i|could i|"
                              "i want you to|i want to|i want|i wanna|want to|i'd like to|i would like to|i like to|i need you to|i need to|i need|i have to|"
                              "you must|let me|let's|lets|go ahead and|now|just|then|and|also|after that|after|afterwards|next|so|well|first|finally|"
-                             "if it works|if that works|if so|if yes|help me to|help me|quickly|quick|maybe|you|to";
+                             "if it works|if that works|if so|if yes|if it answers|if it responds|if it is up|if it's up|if its up|if it does|help me to|help me|quickly|quick|maybe|you|to";
 static const char polite_end[] = "from now|from today|instead|save it|save it in notes|in notes|in my notes|from now on|again|real quick|bro|dude|man|asap|please|pls|plz|thanks|thank you|for me|now|right now|ok|okay|if you can|will you|too|also|if possible|quickly|and|then|so i can";
 
 /* ---- numbers, times, dates ---- */
@@ -992,7 +992,7 @@ static int time_text(int b, int e, char *line)
     peel(&b, e, polite);
     peel(&b, e, front_time);
     peel(&b, e, polite);
-    peel_end(b, &e, "please|pls|thanks|to|for|at|on|in|it|alarm|timer|reminder|and|an|a|the|set|me|wake up|wake me up|wake me|remind me|up|be|i gotta|gotta|get up|put|start|now|then|also|ok|from now|with|clock|countdown|for me|by|go|i want|set something|something|be up|get up|be|i must|must|have to|i have to|give me a heads up|heads up|a heads up|give me|heads|ring me|buzz me|alert me|warn me|notify me|tomorrow|please");
+    peel_end(b, &e, "please|pls|thanks|to|for|at|on|in|it|alarm|timer|reminder|and|an|a|the|set|me|wake up|wake me up|wake me|remind me|up|be|i gotta|gotta|get up|put|start|now|then|also|ok|from now|with|clock|countdown|for me|by|go|i want|set something|something|be up|get up|be|i must|must|have to|i have to|give me a heads up|heads up|a heads up|give me|heads|ring me|buzz me|alert me|warn me|notify me|tomorrow|please|on the dot|dot|exactly|so i");
     size_t n = strlen(line), len = join(text, sizeof text, b, e, 0);
     if (!len && has(0, t.n, "for it|about it|of it") >= b && *t.about->text)
         len = (size_t)snprintf(text, sizeof text, "%s", t.about->text);
@@ -1106,6 +1106,8 @@ static int line_for(const char *act, int b, int e, struct plan *plan)
             put_name(line, c);
             return 1;
         }
+        for (i = b; i < e; i++)
+            t.w[i].used = 0;
         if (moves && (i = is(b, e, "call it|name it|rename it|rename it to|call it instead")) && *t.about->file && b + i < e) {
             strcpy(line, "mv");
             *ask = 1;
@@ -1219,7 +1221,7 @@ static int line_for(const char *act, int b, int e, struct plan *plan)
     }
     if (same(act, "find_text")) {
         static const char drop[] = "find|search|look|looking|mention|mentions|mentioned|write|wrote|written|save|saved|put|jot|jotted|note|noted|notes|file|files|document|documents|text|folder|"
-                                   "stuff|word|words|say|says|which|anything|something|own|did|i|me|in|my|the|through|inside|for|where|about|please|can|you|have|has|had|of|all|what|is|there|"
+                                   "stuff|word|words|say|says|which|anything|something|everything|own|did|i|me|in|my|the|through|inside|for|where|about|please|can|you|have|has|had|of|all|what|is|there|"
                                    "contains|contain|containing|with|a|an|to|check|if|from|on|that|show|do|any|was|were|it|down|up|and|then|lines|line|every|ever|tell|need|want|locate|talk|talks|talking|are|computer|here";
         peel_end(b, &e, "things|everything|anywhere|everywhere|somewhere|disk|my disk|this computer|computer");
         for (i = b; i < e; i++)
@@ -1283,7 +1285,7 @@ static int line_for(const char *act, int b, int e, struct plan *plan)
         strcpy(line, "wifi");
         if ((i = has(b, e, "called|named|network|to|join|wifi")) < 0)
             return 1;
-        peel(&i, e, "called|named|network|to|join|wifi|the|my|a|an|internet|wi-fi|wireless|in|at|of|with|name|is|on|please|any|some|connect|one|now|for me|router|home|house|again|me|connection|online|web|work|and|net");
+        peel(&i, e, "called|named|network|to|join|wifi|the|my|a|an|internet|wi-fi|wireless|in|at|of|with|name|is|on|please|any|some|connect|one|now|for me|router|home|house|again|me|connection|online|web|work|and|net|different|another|new|other");
         peel_end(i, &e, polite_end);
         peel_end(i, &e, "network|wifi|wi-fi|internet|router|please|again");
         if (join(a, sizeof a, i, e, 0))
@@ -1329,6 +1331,13 @@ static int line_for(const char *act, int b, int e, struct plan *plan)
     }
     if (same(act, "telegram")) {
         strcpy(line, "tg");
+        if ((i = has(b, e, "wrote|said|sent")) > b && has(b, i, "what|if|did") >= 0 && has(b, i, "i|we|they|he|she|people|friends|everybody|anybody|anyone|someone|somebody") < 0) {
+            int from = has(b, i, "what|if|did") + 1; /* "see what Ana wrote me on telegram" */
+            peel(&from, i, "did|has|have");
+            if (i - from < 4 && join(a, sizeof a, from, i, 1))
+                snprintf(line + 2, PLAN_LINE - 2, " %s", a);
+            return 1;
+        }
         if ((i = has(b, e, "with|from|to|of|chat|tell|message|messages")) < 0)
             return 1;
         for (int k = i; k < e; k++)
@@ -1374,7 +1383,7 @@ static int line_for(const char *act, int b, int e, struct plan *plan)
             t.w[i + is(i, e, "of the|the") - 1].used = 1;
         peel(&b, e, polite);
         peel_end(b, &e, plan->n ? "please|pls|plz|thanks|thank you|for me|if you can|will you|if possible|too|also" : "please|pls|plz|thanks|thank you|for me|if you can|will you|if possible");
-        peel_end(b, &e, "play it|put it on|play that|put that on|play them|show me|show me images|show me pictures|show me some pictures|show me photos|show me pics|show me some photos|show me some images|show me videos|show me some videos|show me a video");
+        peel_end(b, &e, "play it|put it on|play that|put that on|play them|show me|show me images|show me pictures|show me some pictures|show me photos|show me pics|show me some photos|show me some images|show me videos|show me some videos|show me a video|show photos|show pictures|show images|i want to see them|i want to see it|i want to see|let me see them|i wanna see them");
         if ((i = has(b, e, "while i|while we|while cooking|while working|so i can|so that i|because i|until i")) > b + 1)
             e = i; /* why or when is not part of the search */
         if (has(b, e, "how do|how does|what do|what does") == b && is(e - 1, e, "look")) /* "how do red pandas look" */
@@ -1634,6 +1643,16 @@ static int to_file(int b, int e, struct plan *plan)
     return 1;
 }
 
+static int dotted(int b, int e, char *name) /* a file that is only on its way ("download x/map.txt and show the first lines of map.txt") */
+{
+    for (int i = b; i < e; i++)
+        if (strchr(low(i), '.') && !strchr(low(i), '/') && low(i)[0] != '.') {
+            snprintf(name, WORDS_KEEP, "%.*s", WORDS_KEEP - 1, t.text + t.w[i].at);
+            return 1;
+        }
+    return 0;
+}
+
 static int settled(int b, int e, struct plan *plan)
 {
     char *line = plan->step[plan->n].line, name[WORDS_KEEP];
@@ -1660,7 +1679,7 @@ static int settled(int b, int e, struct plan *plan)
             return 1;
         }
     }
-    if ((k = has(b, e, "first|top")) >= 0 && (i = has(k, e, "lines|line")) >= 0 && i - k < 4 && (find_name(i, e, 'f', name, NULL) || it(i, e, name, NULL) == 'f')) {
+    if ((k = has(b, e, "first|top")) >= 0 && (i = has(k, e, "lines|line")) >= 0 && i - k < 4 && (find_name(i, e, 'f', name, NULL) || dotted(i, e, name) || it(i, e, name, NULL) == 'f')) {
         for (int j = k + 1; j < i && !v; j++)
             number(j, i, &v);
         snprintf(line, PLAN_LINE, "head %d", v > 0 ? v : is(i, e, "line") ? 1 : 10);
@@ -1738,6 +1757,8 @@ static struct guess settle(int b, int e, struct guess g)
         SURE("none", 95);
     if (only == 1 && calc_line(b, e, calc) && strpbrk(calc + 5, "+-*/"))
         SURE("calc", 90);
+    if (has(b, e, "by the artist|by the band|by the singer") >= 0 && has(b, e, "video|videos|picture|pictures|photos") < 0)
+        SURE("music", 88);
     if (has(b, e, "feel like listening to|in the mood for listening to|want to listen to|wanna listen to|like to listen to") >= 0)
         SURE("music", 90);
     if (has(b, e, "feel like watching|in the mood for watching|want to watch|wanna watch|like to watch") >= 0)
@@ -1751,7 +1772,7 @@ static struct guess settle(int b, int e, struct guess g)
         SURE("play_again", 88);
     if (is(first, e, "phone|call|text") && has(b, e, "telegram") >= 0)
         SURE("telegram", 85);
-    if (is(first, e, "phone|call|ring|text|whatsapp|unlock|lock|cook|bake|order me|buy|purchase|drive|take a photo|take a picture|take a selfie|take a pic") && !is(first, e, "call it|ring me|call me"))
+    if (is(first, e, "phone|call|ring|text|whatsapp|unlock|lock|cook|bake|order me|buy|purchase|drive|take a photo|take a picture|take a selfie|take a pic") && !is(first, e, "call it|ring me|call me") && !(is(first, e, "ring") && has(b, e, "at|in") >= 0))
         SURE("none", 90);
     if (has(b, e, "sms|whatsapp|txt message|text message") >= 0 && has(b, e, "note|file|find|search") < 0)
         SURE("none", 90);
@@ -1776,7 +1797,7 @@ static struct guess settle(int b, int e, struct guess g)
         SURE("timer", 92);
     if (alarm && !timer && at && !no && !same(g.act, "add_note") && !same(g.act, "web_search") && !same(g.act, "add_event"))
         SURE("alarm", 90);
-    if (is(first, e, "remind me|wake me|remember me|ring me|buzz me|alert me|warn me|notify me|call me|tell me|give me a heads up|heads up") && (in || at) && !same(g.act, "add_event"))
+    if (is(first, e, "remind me|wake me|remember me|ring me|ring|buzz me|alert me|warn me|notify me|call me|tell me|give me a heads up|heads up") && (in || at) && !same(g.act, "add_event"))
         SURE(in ? "timer" : "alarm", 90);
     if (has(b, e, "be up|get up|wake up|up at|up by") >= 0 && at && !no && !same(g.act, "add_event") && !same(g.act, "add_note") && has(b, e, "i|me|gotta|must|need") >= 0)
         SURE("alarm", 85);
@@ -1924,11 +1945,11 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
 {
     static const char texts[] = "|add_note|web_search|music|video|pictures|find_text|add_event|calc|";
     for (int j = b + 1; j < e; j++) {
-        int k = is(j, e, "and|then|after that|afterwards|also|after you|after|once you"), comma = t.w[j - 1].stop;
+        int k = is(j, e, "but first|but before that|and|then|after that|afterwards|also|after you|after|once you"), comma = t.w[j - 1].stop;
         if (!k && !comma)
             continue;
-        int from = j, verb, strong = comma || is(j, e, "then|after that|afterwards|after you|once you") || (j + 1 < e && is(j, e, "and") && is(j + 1, e, "then|also|after"));
-        peel(&from, e, "and|then|after that|afterwards|also|after you|once you|after|next|finally|please");
+        int from = j, verb, strong = comma || is(j, e, "but first|but before that|then|after that|afterwards|after you|once you") || (j + 1 < e && is(j, e, "and") && is(j + 1, e, "then|also|after"));
+        peel(&from, e, "but first|but before that|and|then|after that|afterwards|also|after you|once you|after|next|finally|please");
         int bare = from;
         if (is(bare, e, "if"))
             strong = 1;
@@ -1985,7 +2006,9 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
             int p1 = -1, p2 = -1, f1 = find_name(b, j, 'f', one, &p1), f2 = find_name(from, e, 'f', two, &p2);
             for (int i = b; i < e; i++)
                 t.w[i].used = 0;
-            if (k && f1 && f2 && p1 == j - 1 && p2 <= from + 1 && !verb && (same(all.act, "share") || same(all.act, "read_file") || same(all.act, "edit_file"))) {
+            if (k && f1 && f2 && p1 == j - 1 && p2 <= from + 1 && !verb && (same(all.act, "share") || same(all.act, "read_file") || same(all.act, "edit_file") || same(all.act, "copy_file") || (same(all.act, "rename_file") && has(from, e, "into|to|in|inside|there") >= 0 && find_name(b, e, 'd', one, NULL)))) {
+                for (int i = b; i < e; i++)
+                    t.w[i].used = 0;
                 *left = *right = all;
                 return j;
             }
@@ -2026,6 +2049,12 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
             *next = bare;
             return j;
         }
+        if (comma && !k && same(l.act, r.act) && !is(b, j, verbs) && strstr("|brighter|darker|set_brightness|sound_connect|sound_forget|keyboard_connect|wifi_state|wifi_off|clear_screen|stop_alarm|stop_timer|list_files|", key))
+            continue; /* "it is night, lower the light" */
+        if (is(from, e, "open it|visit it|open the site|open the page|open that") && same(l.act, "ping")) {
+            *right = (struct guess){ "open_site", 90 };
+            return j;
+        }
         if (comma && !k && !verb && !is(from, e, "one more|another"))
             continue; /* "new folder, recipes" */
         if (same(l.act, "make_folder") && !verb && has(b, j, "folders|directories") >= 0) {
@@ -2045,12 +2074,15 @@ static int cut(int b, int e, int *next, struct guess *left, struct guess *right)
             *right = l;
             return j;
         }
-        if (!verb && !words && e - from <= 4 && is(from, e, "the|my|a|also")) { /* "cancel the timer and the alarm" */
+        int stop = from; /* "remove the alarm and the timer, i am on holiday" */
+        while (stop < e - 1 && !t.w[stop].stop)
+            stop++;
+        if (!verb && !words && stop + 1 - from <= 4 && is(from, e, "the|my|a|also")) { /* "cancel the timer and the alarm" */
             int first = b;
             char lead[40];
             peel(&first, j, polite);
             snprintf(lead, sizeof lead, "%.38s", low(first));
-            struct guess again = guess(from, e, lead);
+            struct guess again = guess(from, stop + 1, lead);
             if (!same(again.act, "none") && again.sure >= 45 && !same(again.act, l.act)) {
                 *right = again;
                 return j;
@@ -2159,6 +2191,20 @@ static void order(int b, int e, struct guess g, struct plan *plan)
     if (has(b, e, "page by page") >= 0 && prints(plan->step[plan->n].line))
         strcat(plan->step[plan->n].line, " | more");
     char *line = plan->step[plan->n].line;
+    if (plan->n) { /* "copy a.txt and b.txt into work": the place belongs to both */
+        struct step *was = &plan->step[plan->n - 1];
+        const char *place = strrchr(line, ' ');
+        size_t end = strlen(line);
+        char *own = strstr(was->line, "-copy");
+        if (place && line[end - 1] == '/' && !strncmp(line, was->line, 3) && ((own && !strncmp(line, "cp ", 3)) || (was->missing && !strncmp(line, "mv ", 3)))) {
+            if (!was->missing && (own = strrchr(was->line, ' ')))
+                *own = '\0';
+            snprintf(was->line + strlen(was->line), PLAN_LINE - strlen(was->line), "%s", place);
+            was->missing = NULL;
+        }
+        if (!strncmp(was->line, "ping ", 5) && same(g.act, "open_site") && has(b, e, "it|that|the site|the page") >= 0)
+            snprintf(line, PLAN_LINE, "web %.200s", was->line + 5);
+    }
     plan->step[plan->n].sure = g.sure;
     if (plan->n && (!strcmp(line, "music it") || !strcmp(line, "yt it") || !strcmp(line, "music that") || !strcmp(line, "yt that") || !strcmp(line, "pins them")))
         return; /* "i feel like some jazz, play it" */
@@ -2176,7 +2222,7 @@ void words_plan(const char *sentence, struct words_about *about, struct plan *pl
     take_apart(sentence);
     int b = 0, e = t.n;
     struct guess left = { "none", 0 }, right = { "none", 0 }, first = { "none", 0 };
-    int known = 0;
+    int known = 0, turned = 0;
     if (!e)
         return;
     while (b < e && plan->n < PLAN_MOST) {
@@ -2188,7 +2234,13 @@ void words_plan(const char *sentence, struct words_about *about, struct plan *pl
         order(b, end, known ? first : left, plan);
         struct guess whole = guess(next, e, NULL);
         first = right;
+        turned |= is(end, e, "but first|but before that|after you|once you") > 0;
         known = !same(right.act, whole.act) || right.sure > whole.sure; /* it leaned on the order before it */
         b = next;
+    }
+    if (turned && plan->n == 2) { /* "do a, but first b" */
+        struct step first_one = plan->step[1];
+        plan->step[1] = plan->step[0];
+        plan->step[0] = first_one;
     }
 }

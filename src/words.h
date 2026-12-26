@@ -21,7 +21,7 @@ struct words_about {
 
 struct plan {
     int n;
-    struct {
+    struct step {
         char line[PLAN_LINE];
         const char *missing; /* the question for a detail that was not said, or NULL */
         int ask;             /* it deletes, moves or forgets: only after a y */
