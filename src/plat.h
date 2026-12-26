@@ -132,6 +132,12 @@ int plat_browse_video(const char *url, const char *page, unsigned long skip, lon
 /* The app in flash slot 0 (the player: a program of its own, picoapp.h), 1 (the browser) or 2: those run inside picoos (core.h).
  * 1 and its label, or 0. */
 #define PLAT_APPS (APP_SLOTS + 2)
+#define APP_PLAYER 0 /* `yt`: the player, or the video app inside picoos, in the same slot */
+int plat_app_inside(int slot);                 /* 1: what is there runs inside picoos */
+int plat_app_memory(uintptr_t from);           /* the heap ends at `from` from now; 0 = it is already past it */
+void *plat_lend(size_t *n);                    /* core.h's lend */
+int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes);
+void plat_core1_stop(void);
 #define APP_MUSIC (APP_SLOTS + 1) /* `music` with headphones: inside picoos; with none it is the player's */
 struct app_label;
 int plat_app(int slot, struct app_label *out);

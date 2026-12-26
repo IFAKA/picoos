@@ -337,6 +337,8 @@ static void evaluate(value *out)
 
 /* ---- calc ---- */
 
+int lang_running(void) { return lg.running; }
+
 void calc_cmd(int argc, char **argv)
 {
     char *line = lg.calc;

@@ -176,6 +176,12 @@ void sound_rest(void) {}
 int sound_room(void) { return 0; }
 void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 
+int plat_app_inside(int slot) { (void)slot; return 0; }
+int plat_app_memory(uintptr_t from) { (void)from; return 1; }
+void *plat_lend(size_t *n) { *n = 0; return NULL; }
+int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes) { (void)fn; (void)stack; (void)bytes; return 0; }
+void plat_core1_stop(void) {}
+
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
 long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }

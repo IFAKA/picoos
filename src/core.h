@@ -14,7 +14,8 @@
 #define GUEST_SIZE 0x6000u
 #define GUEST_RAM 0x20040000u    /* 256 KB, up to the end of the main RAM */
 #define GUEST_RAM_END 0x20080000u
-#define CORE_CALLS 4             /* goes up by one when calls are added at the end; none is ever moved or taken out */
+#define GUEST_RAM_LOW 0x20028000u /* an app may start this low (the video): picoos's heap must still be under it */
+#define CORE_CALLS 5             /* goes up by one when calls are added at the end; none is ever moved or taken out */
 
 /* The same meaning as plat_NAME in plat.h, where keys and states are listed. */
 struct core {
@@ -53,6 +54,11 @@ struct core {
     void (*sound_volume)(int percent);
     int (*sound_room)(void);
     void (*sound_write)(const int16_t *lr, int n);
+    /* since 5 */
+    void *(*lend)(size_t *n); /* memory of commands that cannot run beside the app (words, scripts, find, ssh); zeroed again at its end */
+    /* The second core. fn must not return; it may stand still in __wfe. picoos stops it when the app ends, and holds it while flash is written. */
+    int (*core1_start)(void (*fn)(void), uint32_t *stack, size_t bytes);
+    void (*core1_stop)(void);
 };
 
 struct guest {

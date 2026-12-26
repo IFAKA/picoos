@@ -414,6 +414,12 @@ void plat_bt_sound_stop(void) {}
 int plat_bt_sound_forget(void) { return PLAT_ENODEV; }
 int plat_button(void) { return 0; }
 int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
+int plat_app_inside(int slot) { (void)slot; return 0; }
+int plat_app_memory(uintptr_t from) { (void)from; return 1; }
+void *plat_lend(size_t *n) { *n = 0; return NULL; }
+int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes) { (void)fn; (void)stack; (void)bytes; return 0; }
+void plat_core1_stop(void) {}
+
 int plat_app_run(int slot, const char *words) { (void)slot; (void)words; return PLAT_ENODEV; }
 int plat_browse(const char *what)
 {

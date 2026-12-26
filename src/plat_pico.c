@@ -34,6 +34,7 @@
 #include "pico/stdlib.h"
 
 #include "bt_pico.h"
+#include "pico/multicore.h"
 #include "sound.h"
 #include "console.h"
 #include "flashfs.h"
@@ -916,13 +917,15 @@ void plat_queue_clear(void)
         flash_safe_execute(run_flash_op, &gone, 1000);
 }
 
+static const struct guest *guest_there(int slot);
+
 /* what plat_search and plat_video leave for the player; never both at once: each ends in a restart or an error */
 static uint8_t note[FFS_SECTOR];
 
 void plat_search(const char *query)
 {
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96)
+    if (guest_there(0) || v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u || strlen(query) > 96)
         return;
     memset(note, 0, sizeof note);
     memcpy(note, "SRC1", 4);
@@ -939,7 +942,7 @@ void plat_search(const char *query)
 int plat_video(const char *url)
 {
     const uint32_t *v = (const uint32_t *)(XIP_BASE + PLAYER_AT);
-    if (v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
+    if (guest_there(0) || v[1] - (XIP_BASE + PLAYER_AT) >= 0xEF000u)
         return PLAT_ENOENT;
     memset(note, 0, sizeof note);
     memcpy(note, "URL1", 4); /* then the address and zeros */
@@ -974,16 +977,61 @@ static const struct app_label *player_there(void)
     return app_label_in(v, app_size[0]);
 }
 
+static char *heap_top;
+static uintptr_t heap_end = GUEST_RAM;
+
 /* The heap (replaces the SDK's _sbrk) ends where the apps' RAM starts, so an open app or editor is never overwritten. */
 void *_sbrk(int incr)
 {
     extern char end; /* the linker's: after all static data */
-    static char *top = &end;
-    char *was = top;
-    if ((uintptr_t)top + incr > GUEST_RAM)
+    char *was = heap_top ? heap_top : &end;
+    if ((uintptr_t)was + incr > heap_end)
         return (void *)-1;
-    top += incr;
+    heap_top = was + incr;
     return was;
+}
+
+int plat_app_memory(uintptr_t from)
+{
+    if (from < GUEST_RAM_LOW || from > GUEST_RAM || (uintptr_t)sbrk(0) > from)
+        return 0;
+    heap_end = from;
+    return 1;
+}
+
+/* What pico/CMakeLists.txt puts together in .bss: nl, lang, find, ssh. */
+void *plat_lend(size_t *n)
+{
+    extern char __lend_start__[], __lend_end__[];
+    *n = (size_t)(__lend_end__ - __lend_start__);
+    return __lend_start__;
+}
+
+static void (*core1_app)(void);
+static int core1_on;
+
+static void core1_first(void)
+{
+    multicore_lockout_victim_init(); /* so that flash_safe_execute holds this core */
+    core1_app();
+    for (;;)
+        __wfe();
+}
+
+int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes)
+{
+    plat_core1_stop();
+    core1_app = fn;
+    multicore_launch_core1_with_stack(core1_first, stack, bytes);
+    core1_on = 1;
+    return 1;
+}
+
+void plat_core1_stop(void)
+{
+    if (core1_on)
+        multicore_reset_core1();
+    core1_on = 0;
 }
 
 /* The C library calls these two around every use of the heap, one pair inside another at times. The radio's interrupt takes
@@ -1055,13 +1103,13 @@ size_t plat_ram_free(void)
 /* The app that runs inside picoos from this slot, or NULL: it must be whole, use only calls we have, and only its own RAM. */
 static const struct guest *guest_there(int slot)
 {
-    if (slot < 1 || slot >= PLAT_APPS)
+    if (slot < 0 || slot >= PLAT_APPS)
         return NULL;
     const struct guest *g = (const struct guest *)(XIP_BASE + app_at[slot]);
     uintptr_t run = (uintptr_t)g->run, data = (uintptr_t)g->data, data_end = (uintptr_t)g->data_end;
     uintptr_t bss = (uintptr_t)g->bss, bss_end = (uintptr_t)g->bss_end;
     if (memcmp(g->label.magic, APP_MAGIC, sizeof APP_MAGIC) || g->calls > CORE_CALLS ||
-        run - (XIP_BASE + app_at[slot]) >= app_size[slot] || data < GUEST_RAM || data_end < data || bss < data_end ||
+        run - (XIP_BASE + app_at[slot]) >= app_size[slot] || data < GUEST_RAM_LOW || data_end < data || bss < data_end ||
         bss_end < bss || bss_end > GUEST_RAM_END)
         return NULL;
     return g;
@@ -1076,10 +1124,15 @@ int plat_app(int slot, struct app_label *out)
     return l != NULL;
 }
 
+int plat_app_inside(int slot)
+{
+    return guest_there(slot) != NULL;
+}
+
 int plat_app_run(int slot, const char *words)
 {
     static uint8_t page[FFS_PAGE];
-    if (slot)
+    if (slot || guest_there(0))
         return guest_there(slot) ? core_run(guest_there(slot), words) : PLAT_ENOENT;
     if (!player_there() || strlen(words) >= sizeof page - 4)
         return PLAT_ENOENT;

@@ -47,10 +47,26 @@ target_compile_definitions(picoos PRIVATE
     PICO_FLASH_BANK_STORAGE_OFFSET=0x30C000 # the paired keyboard, 8 KB (src/layout.h)
     PICO_MALLOC_PANIC=0              # a full heap is an error message, not a crash
     PICO_STACK_SIZE=0x1000           # all of scratch Y
-    PICO_FLASH_ASSUME_CORE1_SAFE=1)  # core 1 is not used
+    PICO_CORE1_STACK_SIZE=0          # an app brings core 1's stack (core.h)
+    PICO_FLASH_ASSUME_CORE1_SAFE=1)  # while an app runs core 1, it is a lockout victim and flash writes hold it
 target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
     pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic pico_btstack_cyw43
-    pico_btstack_sbc_encoder) # sound.c: an app plays to headphones
+    pico_btstack_sbc_encoder pico_multicore) # sound.c: an app plays to headphones; multicore: the video's second core
+# What an app may borrow (core.h's lend) stands in one piece of .bss, so it is zeroed at boot like the rest
+file(READ $ENV{PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld MAIN_LD)
+set(BSS_ALL "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss*)))")
+string(FIND "${MAIN_LD}" "${BSS_ALL}" found)
+if(found EQUAL -1)
+    message(FATAL_ERROR "memmap_default.ld changed: no place for the lent memory")
+endif()
+string(REPLACE "${BSS_ALL}" ". = ALIGN(8);
+        __lend_start__ = .;
+        */nl.c.o(.bss*) */lang.c.o(.bss*) */find.c.o(.bss*) */ssh.c.o(.bss*)
+        . = ALIGN(8);
+        __lend_end__ = .;
+        ${BSS_ALL}" MAIN_LD "${MAIN_LD}")
+file(WRITE ${CMAKE_BINARY_DIR}/picoos.ld "${MAIN_LD}")
+pico_set_linker_script(picoos ${CMAKE_BINARY_DIR}/picoos.ld)
 pico_enable_stdio_usb(picoos 1)
 pico_enable_stdio_uart(picoos 0)
 pico_add_extra_outputs(picoos)

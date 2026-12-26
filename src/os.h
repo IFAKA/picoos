@@ -81,6 +81,7 @@ void clock_cmd(int argc, char **argv); /* date tz timer alarm cal stopwatch brig
 size_t clock_ram(void);
 
 /* lang.c: calc, and the small language `run` executes */
+int lang_running(void);
 void calc_cmd(int argc, char **argv);
 void find_cmd(int argc, char **argv); /* find.c: search the files */
 size_t find_ram(void);
