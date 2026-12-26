@@ -31,12 +31,15 @@ static struct {
     int running;
 } ring;
 
+/* the small file's frames are about 300 bytes, so more of them fit the same memory */
+static uint32_t aac_slot(void) { return ring.aac == 2 ? 512 : AAC_SLOT; }
+
 void ring_init(void *mem, int size)
 {
     ring.work = mem;
     ring.slot = (uint8_t *)(ring.work + 1);
     ring.aac = ring.aac_next;
-    ring.slots = ((uint32_t)size - sizeof *ring.work) / (ring.aac ? AAC_SLOT : SBC_FRAME_MAX);
+    ring.slots = ((uint32_t)size - sizeof *ring.work) / (ring.aac ? aac_slot() : SBC_FRAME_MAX);
     atomic_store(&ring.head, 0);
     atomic_store(&ring.tail, 0);
     atomic_store(&ring.bitpool, SBC_BITPOOL);
@@ -128,10 +131,10 @@ int sound_aac(const uint8_t *au, int n)
 {
     if (!au || !ring.aac)
         return ring.aac_next;
-    if (n <= 0 || n > AAC_MOST)
+    if (n <= 0 || n > (int)aac_slot() - 2 - 9)
         return 1; /* 23 ms are missing: no such frame at 128 kbit/s */
     uint32_t head = atomic_load_explicit(&ring.head, memory_order_relaxed);
-    uint8_t *slot = ring.slot + head % ring.slots * AAC_SLOT, *out = slot + 2;
+    uint8_t *slot = ring.slot + head % ring.slots * aac_slot(), *out = slot + 2;
     memcpy(out, ring.aac == 2 ? "\x20\x00\x13\x90\x1f" : "\x20\x00\x12\x10\x1f", 5); /* AAC-LC at 44.1 or 22.05 kHz */
     int at = 5, left = 0xE0; /* the top 5 bits of the next byte */
     for (int rest = n;; rest -= 255) {
@@ -199,7 +202,7 @@ int ring_packet(uint8_t *out, int max, uint32_t *stamp, int *marker)
         return 0;
     uint32_t tail = atomic_load_explicit(&ring.tail, memory_order_relaxed);
     if (ring.aac) {
-        const uint8_t *slot = ring.slot + tail % ring.slots * AAC_SLOT;
+        const uint8_t *slot = ring.slot + tail % ring.slots * aac_slot();
         int len = slot[0] | slot[1] << 8, take = len - ring.sent > max ? max : len - ring.sent;
         memcpy(out, slot + 2 + ring.sent, (size_t)take);
         ring.sent += take;
