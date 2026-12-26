@@ -937,7 +937,7 @@ void plat_restart(void)
 }
 
 static const uint32_t app_at[PLAT_APPS] = { PLAY_AT, BROWSER_AT, GUEST_AT };
-static const uint32_t app_size[PLAT_APPS] = { BROWSER_AT - PLAY_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
+static const uint32_t app_size[PLAT_APPS] = { PLAY_END - PLAY_AT, BROWSER_END - BROWSER_AT, GUEST_SIZE };
 
 /* The C library's setjmp (core.c) asks for it; the real one brings the C++ unwinder, 4 KB of RAM. */
 void __aeabi_unwind_cpp_pr0(void);

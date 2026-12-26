@@ -7,6 +7,7 @@
 #include "nl.h"
 #include "http.h"
 #include "os.h"
+#include "talk.h"
 #include "update.h"
 
 #define ARGS_MAX 128 /* words in a line: a full line of a sentence for ask or note */
@@ -357,6 +358,7 @@ const char shell_help[] =
     "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
+    "talk                 say it to your headphones\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
     "timer 10m [TEXT]     30s, 1h30m; remove: alarm rm N\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
@@ -389,7 +391,8 @@ static const char help_short[] =
     "Talk    mail  tg  ssh NAME@HOST  share\n"
     "Watch   play WORDS  music WORDS  pins WORDS\n"
     "Time    date  timer 10m  alarm 7:30  cal  stopwatch\n"
-    "Ask     ask WORDS (Claude), or say what you want\n"
+    "Ask     ask WORDS (Claude), or type what you want\n"
+    "        talk (say it to your headphones)\n"
     "Device  wifi NAME  bt  bt sound  brightness 50\n"
     "        update\n"
     "More    calc 2+2  run FILE  apps  mem  clear  exit\n"
@@ -886,8 +889,8 @@ static int app_line(const char *intent, const char *s)
         return 0;
     }
     if (!strcmp(intent, "find_text")) {
-        find_line(s);
-        return 1;
+        find_line(*s ? s : "WORDS");
+        return *s != '\0';
     }
     if (!strcmp(intent, "note")) {
         rest = after(s, notes);
@@ -919,15 +922,9 @@ static int app_line(const char *intent, const char *s)
     return -1;
 }
 
-static void say(const char *words)
+/* Does what nl calls `intent`; the sentence holds the details, "" when only the action is known (`talk`). */
+static void act(const char *intent, const char *sentence)
 {
-    char sentence[OS_LINE_MAX];
-    snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
-    const char *intent = nl_intent(sentence);
-    if (!intent) {
-        term_puts("not sure what you mean (try help)\n");
-        return;
-    }
     int app = app_line(intent, sentence);
     if (app >= 0) {
         term_puts(app ? "> " : "type: ");
@@ -942,7 +939,8 @@ static void say(const char *words)
             continue;
         char name[OS_NAME_MAX];
         const char *file = find_file(sentence, name);
-        int run = actions[i].mode == 1 || (actions[i].mode == 2 && file);
+        /* a voice may be taken for another: it never makes picoos forget the network */
+        int run = (actions[i].mode == 1 && (sentence[0] || strcmp(intent, "wifi_leave"))) || (actions[i].mode == 2 && file);
         snprintf(sh.line, sizeof sh.line, actions[i].line, file ? file : "FILE");
         term_puts(run ? "> " : "type: ");
         term_text(sh.line);
@@ -952,6 +950,24 @@ static void say(const char *words)
         return;
     }
     term_puts("no action for that yet\n");
+}
+
+static void say(const char *words)
+{
+    char sentence[OS_LINE_MAX];
+    snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
+    const char *intent = nl_intent(sentence);
+    if (intent)
+        act(intent, sentence);
+    else
+        term_puts("not sure what you mean (try help)\n");
+}
+
+static void cmd_talk(void)
+{
+    char action[24];
+    if (talk_listen(action, sizeof action))
+        act(action, "");
 }
 
 static void cmd_do(void)
@@ -1133,7 +1149,7 @@ static const struct {
     { "mkdir", cmd_mkdir, ' ' }, { "edit", cmd_edit, '!' }, { "clear", cmd_clear, '!' },
     { "mem", cmd_mem, '-' }, { "wifi", cmd_wifi, '1' }, { "bt", cmd_bt, '!' }, { "ping", cmd_ping, ' ' },
     { "play", cmd_play, '!' }, { "yt", cmd_yt, '!' }, { "music", cmd_music, '!' }, { "pins", cmd_pins, '!' }, { "ssh", cmd_ssh, '!' }, { "tg", cmd_tg, '!' },
-    { "do", cmd_do, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
+    { "do", cmd_do, '!' }, { "talk", cmd_talk, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },

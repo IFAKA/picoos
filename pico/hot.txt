@@ -11,3 +11,5 @@ bignum.c -O2
 bignum_core.c -O2
 find.c -O2
 flashfs.c -O2
+voice.c -O2
+hear.c -O2

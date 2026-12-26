@@ -239,7 +239,7 @@ static int asked_for(bd_addr_t who)
         || (pairing.state == PLAT_BT_JOINING && !bd_addr_cmp(who, pairing.new.addr));
 }
 
-/* Only what is saved, or what we are pairing with, may call us. Anyone else gets no connection: there are two, and each takes memory. */
+/* Only what is saved, or what we are pairing with, may call us. Anyone else gets no connection: each takes memory. */
 static int may_connect(bd_addr_t who, hci_link_type_t link)
 {
     link_key_t key;
@@ -426,6 +426,16 @@ int bt_on(void)
         stdio_set_driver_enabled(&keys_driver, true);
     bt.on = !bad;
     return bt.on;
+}
+
+void bt_services(void)
+{
+    static int on;
+    if (!on) {
+        sdp_init(); /* a second one would give out the same handles again */
+        rfcomm_init();
+    }
+    on = 1;
 }
 
 void bt_boot(void)

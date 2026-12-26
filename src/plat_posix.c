@@ -414,6 +414,42 @@ int plat_bt_sound_pair(void) { return PLAT_ENODEV; }
 void plat_bt_sound_stop(void) {}
 int plat_bt_sound_forget(void) { return PLAT_ENODEV; }
 int plat_button(void) { return 0; }
+
+/* The Mac's microphone stays off: tests give files, PICOOS_MIC (16 kHz, 16 bit) and PICOOS_NET. */
+static FILE *mic_file;
+int plat_mic_start(void *mem, size_t n)
+{
+    const char *path = getenv("PICOOS_MIC");
+    (void)mem;
+    (void)n;
+    mic_file = path ? fopen(path, "rb") : NULL;
+    return mic_file ? PLAT_OK : PLAT_ENODEV;
+}
+int plat_mic_state(void) { return mic_file ? PLAT_MIC_ON : PLAT_MIC_OFF; }
+int plat_mic_read(int16_t *s, int n)
+{
+    int got = (int)fread(s, 2, (size_t)n, mic_file);
+    if (!got) { /* then it is quiet */
+        memset(s, 0, (size_t)n * 2);
+        got = n;
+    }
+    return got;
+}
+void plat_mic_stop(void)
+{
+    fclose(mic_file);
+    mic_file = NULL;
+}
+const uint8_t *plat_voice_net(void)
+{
+    static uint8_t net[128 * 1024];
+    const char *path = getenv("PICOOS_NET");
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    size_t n = f ? fread(net, 1, sizeof net, f) : 0;
+    if (f)
+        fclose(f);
+    return n ? net : NULL;
+}
 int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
 size_t plat_heap_most(size_t *room) { *room = 0; return 0; }

@@ -37,7 +37,7 @@ other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y /
 One character = one column in the prompt, editor, pager and `mail`
 (`term_next`, `term_back`, `term_columns` in `term.c`).
 
-Video, songs, pictures: one app, `play` (repo pico-player, `../player`: `play.c`, `video.h`, `music.h`, `pins.h`), inside picoos, in flash at 0x310000 (608 KB,
+Video, songs, pictures: one app, `play` (repo pico-player, `../player`: `play.c`, `video.h`, `music.h`, `pins.h`), inside picoos, in flash at 0x310000 (480 KB,
 `src/layout.h`); `make play`, built by `make pico`. `yt`, `music` and `pins` are short ways into it. Nothing restarts or reconnects. Its RAM starts at 0x2002D800
 (`PLAY_RAM`); it borrows the RAM of nl, run, find, ssh (`lend`) and core 1 (`core1_start`; flash writes hold it, `get_flash_safety_helper()`). Songs and videos
 never play together, so they share one block of it (`mem` in `play.c`).
@@ -59,6 +59,12 @@ previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where 
 the view at once. A picture's file may be 136 KB at most. `pins` marks its words with \x03.
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
+
+By voice: `talk` (`talk.c`) calls the headphones `bt sound` saved, hears one sentence through their microphone and does the same as plain words; the net
+(nl repo: `voice.c`, `hear.c`; the net file `build/voice/best.bin` is not in git, `picoos install` puts it at 0x388000, after `play`) knows the action, not the
+words, so `alarm` only shows `alarm HH:MM`, and it never runs `wifi off`. `src/mic_pico.c` is the call (HFP, 16 kHz mSBC), offered only while `talk` runs. The radio
+chip restarts at a call with the SDK's Bluetooth firmware, so `pico/cyw43_btfw_43439.h` (SDK 2.1.1's, repaired) replaces it for everything. Debug lines on USB: `mic:`.
+Not run on the board yet inside picoos (the same code ran there as a program of its own); keyboard, `music` and Wi-Fi with that firmware neither.
 
 Scroll back (Pico screen only; `console.c`, `term_key_or`): Shift+Up/Down (or PageUp/PageDown) half a screen, over the last 120 lines that left the top (6 KB); the corner says
 `back N`; any other key or new text returns. At every place that waits for a key in the normal screen (prompt, `ask>`, a y/n question, `more`); not while a command runs, in

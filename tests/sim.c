@@ -203,6 +203,12 @@ int plat_bt_sound_pair(void) { sound = PLAT_BT_LOOKING; return PLAT_OK; }
 void plat_bt_sound_stop(void) { sound = PLAT_BT_NONE; }
 int plat_bt_sound_forget(void) { sound = PLAT_BT_NONE; unsetenv("SIM_BT_SOUND_SAVED"); return PLAT_OK; }
 
+int plat_mic_start(void *mem, size_t n) { (void)mem; (void)n; return PLAT_ENODEV; }
+int plat_mic_state(void) { return PLAT_MIC_OFF; }
+int plat_mic_read(int16_t *s, int n) { (void)s; (void)n; return 0; }
+void plat_mic_stop(void) {}
+const uint8_t *plat_voice_net(void) { return NULL; }
+
 /* sound.h: no headphones on the Mac. */
 void sound_start(void *mem, int size) { (void)mem; (void)size; }
 int sound_state(void) { return SOUND_NONE; }

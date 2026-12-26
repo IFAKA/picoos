@@ -264,6 +264,26 @@ def test_do_words(sh, root, out):
         assert "> " not in sh.cmd(line), line  # not a command: nothing runs
 
 
+def test_talk(sh, root, out):
+    assert "voice part is not on the board" in sh.cmd("talk")
+    voice = os.path.join(os.environ.get("NL") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../nl"), "build/voice")
+    clip, net = os.path.join(voice, "speed.raw"), os.path.join(voice, "best.bin")  # neither is in git: not everyone has them
+    if not os.path.exists(clip) or not os.path.exists(net):
+        return
+    try:
+        os.environ["PICOOS_NET"] = net
+        quiet = OS(BINARY[0], root)
+        assert "talk: needs the Pico" in quiet.cmd("talk")
+        quiet.close()
+        os.environ["PICOOS_MIC"] = clip
+        spoken = OS(BINARY[0], root)
+        shown = spoken.cmd("talk")
+        assert "speak now" in shown and "talk: wifi_state" in shown and "> wifi" in shown, shown
+        spoken.close()
+    finally:
+        os.environ.pop("PICOOS_NET", None), os.environ.pop("PICOOS_MIC", None)
+
+
 def test_sandbox(sh, root, out):
     secret = os.path.join(out, "secret")
     os.symlink(out, os.path.join(root, "dirlink"))
