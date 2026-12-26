@@ -30,7 +30,6 @@ void net_free(void *p);
 #define SO_REUSE 1 /* share can listen again at once */
 #define TCP_MSS 1460
 #define TCP_WND (16 * TCP_MSS) /* video arrives faster */
-#define LWIP_TCP_SACK_OUT 1 /* a lost packet: the server learns which one, and sends it alone, at once */
 #define TCP_SND_BUF (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define LWIP_DHCP 1
