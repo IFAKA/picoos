@@ -9,7 +9,7 @@ pico_sdk_init()
 set(SRC ${CMAKE_CURRENT_LIST_DIR}/../src)
 set(NL ${CMAKE_CURRENT_LIST_DIR}/../../nl CACHE PATH "the nl repo") # make passes -DNL=
 set(OURS ${SRC}/shell.c ${SRC}/edit.c ${SRC}/fs.c ${SRC}/term.c ${SRC}/keys.c
-         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c ${SRC}/update.c ${SRC}/sound.c ${SRC}/sound_pico.c ${SRC}/talk.c ${SRC}/words.c ${SRC}/flac.c ${SRC}/mic_pico.c)
+         ${SRC}/console.c ${SRC}/lcd.c ${SRC}/flashfs.c ${SRC}/net.c ${SRC}/ssh.c ${NL}/src/nl.c ${SRC}/plat_pico.c ${SRC}/core.c ${SRC}/clock.c ${SRC}/lang.c ${SRC}/web.c ${SRC}/http.c ${SRC}/pipe.c ${SRC}/ask.c ${SRC}/words.c ${SRC}/link.c ${SRC}/roots.c ${SRC}/mail.c ${SRC}/tg.c ${SRC}/inflate.c ${SRC}/find.c ${SRC}/hints.c ${SRC}/hidkeys.c ${SRC}/bt_pico.c ${SRC}/share.c ${SRC}/swap.c ${SRC}/update.c ${SRC}/sound.c ${SRC}/sound_pico.c)
 # the parts of Mbed TLS that ssh and web need (their warnings are not ours)
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt THEIRS REGEX "^[a-z].*[.]c$")
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt TLS_DIRS REGEX "^[a-z].*/$")
@@ -42,7 +42,6 @@ foreach(line ${HOT})
 endforeach()
 # packets that come in take memory of their own size from the heap (net_packet_in() in plat_pico.c)
 set_property(SOURCE $ENV{PICO_SDK_PATH}/lib/cyw43-driver/src/cyw43_lwip.c APPEND PROPERTY COMPILE_DEFINITIONS pbuf_alloc=net_packet_in)
-target_include_directories(picoos BEFORE PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # cyw43_btfw_43439.h, before the SDK's own
 target_include_directories(picoos PRIVATE ${CMAKE_CURRENT_LIST_DIR} $ENV{PICO_SDK_PATH}/lib/cyw43-driver/firmware) # lwipopts.h, wifi_fw.h
 target_compile_definitions(picoos PRIVATE
     PICO_FLASH_BANK_STORAGE_OFFSET=0x30C000 # the paired keyboard, 8 KB (src/layout.h)
@@ -53,7 +52,7 @@ target_compile_definitions(picoos PRIVATE
     )  # flash writes and core 1: get_flash_safety_helper() in plat_pico.c
 target_link_libraries(picoos pico_stdlib pico_flash pico_rand hardware_watchdog hardware_pwm pico_aon_timer hardware_dma hardware_spi hardware_flash hardware_clocks
     pico_cyw43_arch_lwip_threadsafe_background pico_btstack_classic pico_btstack_cyw43
-    pico_btstack_sbc_encoder pico_btstack_sbc_decoder pico_multicore) # sound.c: an app plays to headphones; multicore: the video's second core
+    pico_btstack_sbc_encoder pico_multicore) # sound.c: an app plays to headphones; multicore: the video's second core
 # What an app may borrow (core.h's lend) stands in one piece of .bss, so it is zeroed at boot like the rest
 file(READ $ENV{PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld MAIN_LD)
 set(BSS_ALL "*(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss*)))")

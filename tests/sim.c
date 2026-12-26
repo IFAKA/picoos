@@ -203,11 +203,6 @@ int plat_bt_sound_pair(void) { sound = PLAT_BT_LOOKING; return PLAT_OK; }
 void plat_bt_sound_stop(void) { sound = PLAT_BT_NONE; }
 int plat_bt_sound_forget(void) { sound = PLAT_BT_NONE; unsetenv("SIM_BT_SOUND_SAVED"); return PLAT_OK; }
 
-int plat_mic_start(void *mem, size_t n) { (void)mem; (void)n; return PLAT_ENODEV; }
-int plat_mic_state(void) { return PLAT_MIC_OFF; }
-int plat_mic_read(int16_t *s, int n) { (void)s; (void)n; return 0; }
-void plat_mic_stop(void) {}
-
 /* sound.h: no headphones on the Mac. */
 void sound_start(void *mem, int size) { (void)mem; (void)size; }
 int sound_state(void) { return SOUND_NONE; }
@@ -337,9 +332,7 @@ int plat_poll_byte(void) { return -1; }
 /* SIM_APP=1: slot 1 holds an app named `hello`; starting any that is not apps/hello prints the words and ends the run. */
 extern const struct guest app_head; /* apps/hello: the app that runs inside, there with SIM_GUEST=1 */
 size_t plat_ram_free(void) { return 0; }
-static _Alignas(16) char lent[256 * 1024];
-void *plat_lent(void) { return lent; }
-void *plat_lent_all(size_t *n) { *n = sizeof lent; return lent; }
+void *plat_lent(void) { static _Alignas(16) char ram[PLAT_LENT]; return ram; }
 int plat_app(int slot, struct app_label *out)
 {
     static const struct app_label label = { APP_MAGIC, "hello", "example app" };

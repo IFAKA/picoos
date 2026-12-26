@@ -186,7 +186,7 @@ static void add_service(void)
         capabilities, sizeof capabilities, codec, sizeof codec);
     if (end)
         snd.seid = avdtp_local_seid(end);
-    bt_services();
+    sdp_init();
     a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
     sdp_register_service(record);
     gap_set_class_of_device(0x20041C); /* audio source: some headphones look before they call */

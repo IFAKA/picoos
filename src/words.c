@@ -9,33 +9,6 @@
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 #define MAX 256 /* of a sentence; the rest is not looked at */
 
-void words_tidy(char *s)
-{
-    char *to = s;
-    for (char *p = s; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        int first = to == s || to[-1] == ' ', last = !p[1] || p[1] == ' ' || (ispunct((unsigned char)p[1]) && (!p[2] || p[2] == ' '));
-        if (!strncmp(p, "\xE2\x80\x99", 3)) { /* a curly ' */
-            *to++ = '\'';
-            p += 2;
-        } else if (!strncmp(p, "\xC3\x97", 2)) {
-            *to++ = 'x';
-            p++;
-        } else if ((last && strchr(".,!?;:", c)) || c == '"' || (c == ' ' && first)) {
-            continue;
-        } else if (c == ',' && isdigit((unsigned char)p[1])) {
-            continue; /* 1,000 */
-        } else if (c == '-' && !first && isalpha((unsigned char)p[1])) {
-            *to++ = ' '; /* 10-minute */
-        } else {
-            *to++ = (char)tolower(c);
-        }
-    }
-    while (to > s && to[-1] == ' ')
-        to--;
-    *to = '\0';
-}
-
 /* s after the phrase, if it starts with it as whole words, else NULL. */
 static const char *skip(const char *s, const char *phrase)
 {
@@ -334,12 +307,6 @@ int words_long(const char *sentence)
         }
     }
     return sum > 0 && sum < 360000 ? (int)sum : 0;
-}
-
-int words_question(const char *s)
-{
-    static const char *const asks[] = { "who", "who's", "what", "what's", "when", "where", "where's", "why", "how", "which", "is", "are", "does", "did" };
-    return skip_any(s, asks, COUNT(asks)) != NULL;
 }
 
 const char *words_intent(const char *s)

@@ -1081,12 +1081,6 @@ void *plat_lent(void)
     return (void *)GUEST_RAM;
 }
 
-void *plat_lent_all(size_t *n)
-{
-    *n = GUEST_RAM_END - GUEST_RAM;
-    return (void *)GUEST_RAM;
-}
-
 size_t plat_ram_free(void)
 {
     return GUEST_RAM_END - (uintptr_t)sbrk(0);

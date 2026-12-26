@@ -7,7 +7,6 @@
 #include "nl.h"
 #include "http.h"
 #include "os.h"
-#include "talk.h"
 #include "words.h"
 #include "update.h"
 
@@ -360,7 +359,6 @@ const char shell_help[] =
     "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
     "do WORDS             or just type what you want\n"
-    "talk [key]           say it to your headphones\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
     "timer 10m [TEXT]     30s, 1h30m; remove: alarm rm N\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
@@ -394,7 +392,6 @@ static const char help_short[] =
     "Watch   play WORDS  music WORDS  pins WORDS\n"
     "Time    date  timer 10m  alarm 7:30  cal  stopwatch\n"
     "Ask     ask WORDS (Claude), or type what you want\n"
-    "        talk (say it to your headphones)\n"
     "Device  wifi NAME  bt  bt sound  brightness 50\n"
     "        update\n"
     "More    calc 2+2  run FILE  apps  mem  clear  exit\n"
@@ -931,7 +928,7 @@ static int app_line(const char *intent, const char *s)
 }
 
 /* Does what nl calls `intent`; the sentence holds the details. */
-static void act(const char *intent, const char *sentence, int spoken)
+static void act(const char *intent, const char *sentence)
 {
     int app = app_line(intent, sentence);
     if (app >= 0) {
@@ -947,8 +944,7 @@ static void act(const char *intent, const char *sentence, int spoken)
             continue;
         char name[OS_NAME_MAX];
         const char *file = find_file(sentence, name);
-        /* a word may be heard wrong: a voice never makes picoos forget the network */
-        int run = (actions[i].mode == 1 && (!spoken || strcmp(intent, "wifi_leave"))) || (actions[i].mode == 2 && file);
+        int run = actions[i].mode == 1 || (actions[i].mode == 2 && file);
         snprintf(sh.line, sizeof sh.line, actions[i].line, file ? file : "FILE");
         term_puts(run ? "> " : "type: ");
         term_text(sh.line);
@@ -960,7 +956,7 @@ static void act(const char *intent, const char *sentence, int spoken)
     term_puts("no action for that yet\n");
 }
 
-static void say(const char *words, int spoken)
+static void say(const char *words)
 {
     char sentence[OS_LINE_MAX];
     snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
@@ -968,12 +964,10 @@ static void say(const char *words, int spoken)
     if (words_media(sentence, sh.line, sizeof sh.line))
         ;
     else if ((intent = words_intent(sentence)) || (intent = nl_intent(sentence))) {
-        act(intent, sentence, spoken);
+        act(intent, sentence);
         return;
     } else if (sum(sentence)) {
         ; /* "what is 20% of 150" */
-    } else if (spoken && words_question(sentence)) {
-        with_text("search", sentence);
     } else {
         term_puts("not sure what you mean (try help)\n");
         return;
@@ -982,21 +976,6 @@ static void say(const char *words, int spoken)
     term_text(sh.line);
     term_putc('\n');
     run_line();
-}
-
-static void cmd_talk(void)
-{
-    if (sh.argc == 2 && !strcmp(sh.argv[1], "key")) {
-        talk_key();
-    } else if (sh.argc > 1) {
-        fail("talk", NULL, "use talk, or talk key");
-    } else if (talk_listen(sh.line, sizeof sh.line)) {
-        term_puts("you: ");
-        term_text(sh.line);
-        term_putc('\n');
-        words_tidy(sh.line);
-        say(sh.line, 1);
-    }
 }
 
 static void cmd_do(void)
@@ -1178,7 +1157,7 @@ static const struct {
     { "mkdir", cmd_mkdir, ' ' }, { "edit", cmd_edit, '!' }, { "clear", cmd_clear, '!' },
     { "mem", cmd_mem, '-' }, { "wifi", cmd_wifi, '1' }, { "bt", cmd_bt, '!' }, { "ping", cmd_ping, ' ' },
     { "play", cmd_play, '!' }, { "yt", cmd_yt, '!' }, { "music", cmd_music, '!' }, { "pins", cmd_pins, '!' }, { "ssh", cmd_ssh, '!' }, { "tg", cmd_tg, '!' },
-    { "do", cmd_do, '!' }, { "talk", cmd_talk, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
+    { "do", cmd_do, '!' }, { "exit", cmd_exit, '!' }, { "ask", cmd_ask, '!' },
     { "date", cmd_clock, '1' }, { "tz", cmd_clock, '1' }, { "timer", cmd_clock, ' ' }, { "alarm", cmd_clock, '1' },
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
@@ -1341,7 +1320,7 @@ __attribute__((noinline)) static int plain_words(void)
             return 0;
         rest = p;
     }
-    say(rest, 0);
+    say(rest);
     return 1;
 }
 

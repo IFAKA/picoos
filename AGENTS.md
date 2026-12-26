@@ -59,14 +59,9 @@ previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where 
 the view at once. A picture's file may be 136 KB at most. `pins` marks its words with \x03.
 
 Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
-
-By voice: `talk` (`talk.c`) calls the headphones `bt sound` saved, cuts one sentence out of their microphone, packs it (`flac.c`) and sends it from the Pico over
-HTTPS to Groq (Whisper, `api.groq.com`, only that, certificate checked; free: 100 sentences a day; key: `talk key`, in `/.talk_key`). The words that come back do
-what plain words do (`say()` in `shell.c`). `src/words.c` finds the details in a sentence, typed or spoken: what to play or look for (`yt`, `music
-[album|artist|playlist]`, `pins`), times, durations, numbers; the examples are `SPOKEN` in `tests/check.py`: add a sentence there first. A voice only shows `rm`, `mv` and
-`wifi off`. `src/mic_pico.c` is the call (HFP, 16 kHz mSBC), offered only while `talk` runs. The radio chip restarts at a call with the SDK's Bluetooth firmware, so
-`pico/cyw43_btfw_43439.h` (SDK 2.1.1's, repaired) replaces it for everything; microphone, `music` and Wi-Fi work with it on the board. Debug lines on USB: `mic:`.
-On the Mac `talk` needs a sound file (`PICOOS_MIC`). Sending to Groq has not run on the board yet.
+`src/words.c` finds the details in the sentence: what to play or look for (`yt`, `music [album|artist|playlist]`, `pins`), times, durations, numbers. Its examples are
+`SENTENCES` in `tests/check.py`: add a sentence there first.
+Voice (`talk`: earbud microphone, words from Groq) was taken out because the owner wants no API for now; it is whole on the branch `keep/talk-groq`.
 
 Scroll back (Pico screen only; `console.c`, `term_key_or`): Shift+Up/Down (or PageUp/PageDown) half a screen, over the last 120 lines that left the top (6 KB); the corner says
 `back N`; any other key or new text returns. At every place that waits for a key in the normal screen (prompt, `ask>`, a y/n question, `more`); not while a command runs, in
