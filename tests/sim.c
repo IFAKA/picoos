@@ -347,6 +347,8 @@ int plat_app_run(int slot, const char *words)
 {
     if (slot == APP_GUEST)
         return core_run(&app_head, words);
+    if (!getenv("SIM_APP") && !getenv("SIM_WIFI"))
+        return PLAT_ENOENT; /* an empty slot */
     printf("[app %d: %s]\n", slot, words);
     dump();
     exit(0);
