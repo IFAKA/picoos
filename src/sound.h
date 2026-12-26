@@ -12,6 +12,7 @@ enum { SOUND_NONE,     /* no headphones or speaker paired: `bt sound` in picoos 
 void sound_start(void *mem, int size); /* connects to the paired one; mem: room for what waits (the bigger the longer it can wait for the network) */
 int sound_state(void);
 const char *sound_name(void);
+int sound_delay(void);        /* ms between sending and hearing, as the headphones say it; 0 = they did not */
 void sound_play(int on);      /* 0: silence, the link and what waits stay */
 void sound_drop(void);        /* a seek or another song: what waits is thrown away, sound_played() starts at 0. Core 1 must not be inside sound_write() */
 uint32_t sound_played(void);  /* samples per channel that came out since sound_drop() (44100 = 1 s) */

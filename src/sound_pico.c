@@ -19,7 +19,7 @@
 
 static struct {
     int added, state, want;
-    int calls, urgent;
+    int calls, urgent, delay;
     int asked_stream, open, streaming, asked_start, asked_send;
     uint16_t cid;                  /* 0: no signalling link */
     uint8_t seid;
@@ -120,6 +120,10 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         status = a2dp_subevent_signaling_media_codec_sbc_configuration_get_max_bitpool_value(e);
         ring_bitpool(status);
         printf("sound: bitpool %d\n", status);
+        break;
+    case A2DP_SUBEVENT_SIGNALING_DELAY_REPORT:
+        snd.delay = a2dp_subevent_signaling_delay_report_get_delay_100us(e) / 10;
+        printf("sound: heard %d ms later\n", snd.delay);
         break;
     case A2DP_SUBEVENT_STREAM_ESTABLISHED:
         status = a2dp_subevent_stream_established_get_status(e);
@@ -260,6 +264,8 @@ void sound_start(void *mem, int size)
 int sound_state(void) { return snd.state; }
 
 const char *sound_name(void) { return snd.name; }
+
+int sound_delay(void) { return snd.delay; }
 
 void sound_play(int on)
 {
