@@ -251,7 +251,7 @@ def test_editor_round_trip(sh, root, out):
     assert get(root + "/note.txt") == b">hello\nworld!"
     sh.edit("note.txt")
     sh.ed(DEL + "<")
-    sh.ed(QUIT, rb"UNSAVED")
+    sh.ed(QUIT, rb"unsaved")
     sh.quit_editor()
     assert get(root + "/note.txt") == b">hello\nworld!", "discard must not save"
     assert os.listdir(root) == ["note.txt"]
@@ -261,7 +261,7 @@ def test_editor_scrolls(sh, root, out):
     put(root + "/long", b"".join(b"line%d\t%s\n" % (i, b"w" * 200) for i in range(100)))
     before = get(root + "/long")
     sh.edit("long")
-    sh.ed(DOWN * 60 + END + "Z", rb"Ln 61")
+    sh.ed(DOWN * 60 + END + "Z", rb"ln 61")
     sh.ed(SAVE, rb"saved")
     sh.quit_editor()
     lines = before.split(b"\n")
@@ -287,8 +287,8 @@ def test_failed_save_keeps_data(sh, root, out):
     os.chmod(root + "/ro", 0o444)
     sh.edit("ro")
     sh.ed("new")
-    sh.ed(SAVE, rb"SAVE FAILED: permission denied")
-    sh.ed(QUIT, rb"UNSAVED")
+    sh.ed(SAVE, rb"not saved: permission denied")
+    sh.ed(QUIT, rb"unsaved")
     sh.quit_editor()
     assert get(root + "/ro") == b"original\n"
     assert os.listdir(root) == ["ro"]
@@ -300,7 +300,7 @@ def test_disk_full_keeps_data(sh, root, out):
     put(root + "/src", b"s" * 500)
     sh.edit("f")
     sh.ed("n" * 300)
-    sh.ed(SAVE, rb"SAVE FAILED: no space")
+    sh.ed(SAVE, rb"not saved: no space")
     sh.quit_editor(2)
     assert "no space" in sh.cmd("cp src f")
     assert "no space" in sh.cmd("echo " + "e" * 200 + " >> f")
@@ -1785,7 +1785,7 @@ def tg_test_list(sh, root, out):
         tg_quit(sh)
     assert [r.split() for r in rows[:3]] == [["1*", "16", "Nov", "Ana", "Ruiz", "see", "you"], ["2", "15", "Nov", "Family", "Beto:", "dinner", "at", "8"],
                                              ["3", "16", "Nov", "News", "rain", "today"]], rows
-    assert len(rows) == 4 and rows[3].startswith("Chats") and server.limits == [23], (rows, server.limits)
+    assert len(rows) == 4 and rows[3].startswith("chats") and server.limits == [23], (rows, server.limits)
 
 
 def tg_test_list_names_and_labels(sh, root, out):
@@ -1839,7 +1839,7 @@ def tg_test_chat(sh, root, out):
         tg_leave(sh)
     assert [r[6:] if r[:1].isdigit() else r for r in rows] == [
         "-- 15 Nov --", "Beto: dinner at 8?", "me: yes", "-- 16 Nov --", "Beto: (from Carla) late"], rows
-    assert status.startswith("Family  Enter send") and typed == ["> "], (status, typed)
+    assert status.startswith("Family ") and status.endswith("enter send  esc back") and typed == ["> "], (status, typed)
 
 
 def tg_test_chat_labels_and_control_bytes(sh, root, out):
@@ -1908,7 +1908,7 @@ def tg_test_chat_send_refused(sh, root, out):
         tg_chat(sh, "hi", "hi")
         _, status, typed = tg_chat(sh, "\r", "hi")
         tg_leave(sh)
-    assert status == "you may not write here" and typed == ["> hi"] and not server.outbox, (status, typed)
+    assert status.startswith("you may not write here ") and typed == ["> hi"] and not server.outbox, (status, typed)
 
 
 def tg_test_chat_line_broke_while_sending(sh, root, out):
@@ -1956,7 +1956,7 @@ def tg_test_chat_from_the_list_and_back(sh, root, out):
         tg_chat(sh, "\r")
         rows = tg_keys(sh, "\x1b")
         tg_quit(sh)
-    assert "on my way" in rows[0] and rows[-1].startswith("Chats") and len(server.limits) == 2, rows
+    assert "on my way" in rows[0] and rows[-1].startswith("chats") and len(server.limits) == 2, rows
 
 
 def tg_test_chat_marks_read(sh, root, out):

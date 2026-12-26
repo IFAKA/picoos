@@ -265,7 +265,7 @@ static int bt_wait(int pair, int alone)
         int state = plat_bt_state(name, sizeof name, &code);
         if (state != last) {
             if (state == PLAT_BT_LOOKING)
-                term_puts("bt: turn Bluetooth off on the keyboard's computer,\nthen hold its pairing key until it blinks (Esc stops)\n");
+                term_puts("bt: turn Bluetooth off on the keyboard's computer,\nthen hold its pairing key until it blinks  esc stops\n");
             else if (state == PLAT_BT_JOINING)
                 snprintf(text, sizeof text, last == PLAT_BT_LOOKING ? "bt: found %s, connecting\n" : "bt: connecting to %s: press a key on it\n", name), term_puts(text);
             else if (state == PLAT_BT_CODE)
@@ -349,7 +349,7 @@ static void sound_wait(void)
         int state = plat_bt_sound_state(name, sizeof name);
         if (state != last) {
             if (state == PLAT_BT_LOOKING)
-                term_puts("bt: put the headphones or speaker in pairing mode,\nso that the light blinks (Esc stops)\n");
+                term_puts("bt: put the headphones or speaker in pairing mode,\nso that the light blinks  esc stops\n");
             else if (state == PLAT_BT_JOINING)
                 snprintf(text, sizeof text, "bt: found %s, pairing\n", name), term_puts(text);
             last = state;

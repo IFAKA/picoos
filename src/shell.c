@@ -316,7 +316,7 @@ const char shell_help[] =
     "mv SRC DST           move or rename\n"
     "rm PATH...           remove files or empty dirs\n"
     "mkdir DIR...         make directories\n"
-    "edit FILE            text editor (^S save, ^Q quit)\n"
+    "edit FILE            text editor (^s save, ^q quit)\n"
     "clear                clear the screen\n"
     "mem                  static RAM used by the OS\n"
     "wifi [NAME|off]      show, join or forget Wi-Fi\n"

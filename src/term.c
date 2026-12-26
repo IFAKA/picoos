@@ -208,6 +208,31 @@ void term_text(const char *s)
         term_putc(*s == '\n' || *s == '\t' ? '?' : term_plain(*s));
 }
 
+static char bar[256]; /* term_bar's line */
+
+void term_bar(term_sink *to, int cols, const char *left, const char *keys)
+{
+    size_t w = cols < 1 ? 0 : cols > 120 ? 120 : (size_t)cols; /* 120 two-byte letters and the codes fit */
+    size_t k = strlen(keys), n = 4;
+    if (term_columns(left, strlen(left)) + 2 + k > w)
+        for (const char *p = keys; (p = strstr(p, "  ")) != NULL;)
+            k = strlen(keys = p += 2);
+    if (k > w)
+        k = w;
+    size_t room = w - k - (k && k + 2 < w ? 2 : 0);
+    size_t bytes = term_bytes(left, strlen(left), room), used = term_columns(left, bytes);
+    if (bytes > sizeof bar - w - 8)
+        bytes = sizeof bar - w - 8;
+    memcpy(bar, "\x1b[7m", 4);
+    for (size_t i = 0; i < bytes; i++)
+        bar[n++] = left[i] == '\n' || left[i] == '\t' ? '?' : term_plain(left[i]);
+    for (; used < w - k; used++)
+        bar[n++] = ' ';
+    memcpy(bar + n, keys, k);
+    memcpy(bar + n + k, "\x1b[0m", 4);
+    to(bar, n + k + 4);
+}
+
 int term_key_ready(int ms)
 {
     term_flush();
@@ -276,5 +301,5 @@ int term_line(const char *prompt, char *to, size_t size, int secret)
 
 size_t term_ram(void)
 {
-    return sizeof out + sizeof used + sizeof piped + sizeof base + sizeof erring + sizeof failed;
+    return sizeof out + sizeof used + sizeof piped + sizeof base + sizeof erring + sizeof failed + sizeof bar;
 }

@@ -40,6 +40,9 @@ void term_pipe(term_sink *to);    /* the shell's | and >; NULL ends it */
 void term_capture(term_sink *to); /* instead of the screen; NULL ends it */
 int term_captured(void);          /* 0 on the screen, 1 in a pipe, 2 captured */
 void term_raw(const char *s, size_t n); /* past the pipe, to the screen or the capture */
+/* The bar of DESIGN.md, from where the cursor is: left is what goes on (may come from outside), keys ("o go  q quit")
+ * stand on the right. When both do not fit, the last key, the way out, stays. */
+void term_bar(term_sink *to, int cols, const char *left, const char *keys);
 void term_error(int on);          /* 1: this is an error message, it skips the pipe; 0: over */
 int term_failed(void);            /* was there one? forgets it */
 size_t term_ram(void);
@@ -102,7 +105,7 @@ void web_text_show(const char *note);
 /* the screen lines of that text: where one ends and the next starts, the one before, and a screen of them from `top` */
 size_t web_line_end(size_t at, int cols, size_t *next);
 size_t web_line_before(size_t top, int cols);
-void web_draw(size_t top, int rows, int cols, const char *note); /* note: the last row; NULL never */
+void web_draw(size_t top, int rows, int cols, const char *note, const char *keys); /* the bar (term_bar); NULL never */
 int web_time(void); /* asks a server for the time; 1 on success */
 size_t web_ram(void);
 

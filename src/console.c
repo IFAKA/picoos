@@ -5,6 +5,7 @@
 #include "font5x7.h"
 #include "glyphs.h"
 #include "lcd.h"
+#include "ui.h"
 #include "os.h"
 
 #define INVERSE 0x80
@@ -64,7 +65,8 @@ static void draw_cell(int row, int col, unsigned char v)
             int ink = (x < 5 || joins) && (glyph[x < 5 ? x : 3] >> y & 1);
             if (v & INVERSE)
                 ink = !ink;
-            px[(y * 6 + x) * 2] = px[(y * 6 + x) * 2 + 1] = ink ? 0xFF : 0x00;
+            px[(y * 6 + x) * 2] = (ink ? UI_INK : UI_PAPER) >> 8;
+            px[(y * 6 + x) * 2 + 1] = (ink ? UI_INK : UI_PAPER) & 0xFF;
         }
     }
     lcd_blit(LEFT_PX + col * 6, row * 8, 6, 8, px);

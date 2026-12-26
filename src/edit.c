@@ -102,19 +102,13 @@ static void draw(const char *name)
                         term_puts(shown);
             }
             i++;
-        } else {
-            term_putc('~');
         }
         term_puts("\x1b[K\r\n");
     }
 
     char status[160];
-    snprintf(status, sizeof status, "%.40s%s  %u bytes  Ln %u  %s", name, ed.dirty ? " *" : "", (unsigned)ed.len,
-             (unsigned)(line + 1), ed.msg[0] ? ed.msg : "^S save ^Q quit");
-    term_cut(status, (size_t)cols - 1);
-    term_puts("\x1b[7m");
-    term_text(status);
-    term_puts("\x1b[K\x1b[0m");
+    snprintf(status, sizeof status, "%.40s%s  ln %u  %s", name, ed.dirty ? " *" : "", (unsigned)(line + 1), ed.msg);
+    term_bar(term_put, cols, status, "^s save  ^q quit");
     move_to((int)(line - ed.top) + 1, (int)(col - ed.left) + 1);
     term_puts("\x1b[?25h");
 }
@@ -162,7 +156,7 @@ static void save(const char *path)
         ed.dirty = 0;
         snprintf(ed.msg, sizeof ed.msg, "saved");
     } else {
-        snprintf(ed.msg, sizeof ed.msg, "SAVE FAILED: %s", fs_error(r));
+        snprintf(ed.msg, sizeof ed.msg, "not saved: %s", fs_error(r));
     }
 }
 
@@ -224,7 +218,7 @@ void edit_run(const char *path, const char *shown_name)
             if (!ed.dirty || quit_asked)
                 break;
             quit_asked = 1;
-            snprintf(ed.msg, sizeof ed.msg, "UNSAVED! ^Q again to quit, ^S to save");
+            snprintf(ed.msg, sizeof ed.msg, "unsaved: ^q again quits");
             continue;
         }
         quit_asked = 0;

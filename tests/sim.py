@@ -374,7 +374,7 @@ def test_full(flash):
     pad = cat(flash, "pad")
     assert pad == "\n".join([line] * (len(pad) // 499)) + "\n"
     out = run(flash, "edit f0\r" + "z" * 600 + CTRL_S + CTRL_Q + CTRL_Q)[1]
-    assert "SAVE FAILED: no space" in out
+    assert "not saved: no space" in out
     assert cat(flash, "f0") == content + "\n" and cat(flash, "f7") == content + "\n"
     out = run(flash, "rm f1 f2\rcp f0 again\rls\r")[1]
     assert "no space" not in out and "again" in out

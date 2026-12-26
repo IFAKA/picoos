@@ -518,7 +518,7 @@ size_t web_line_before(size_t top, int cols)
     return at;
 }
 
-void web_draw(size_t top, int rows, int cols, const char *note)
+void web_draw(size_t top, int rows, int cols, const char *note, const char *keys)
 {
     term_puts("\x1b[?25l\x1b[H\x1b[2J");
     size_t at = top, next;
@@ -528,15 +528,11 @@ void web_draw(size_t top, int rows, int cols, const char *note)
         term_put(wb.text + at, end - at);
         term_puts("\r\n");
     }
-    char status[128];
     char seq[16];
     snprintf(seq, sizeof seq, "\x1b[%d;1H", rows);
     term_puts(seq);
-    snprintf(status, sizeof status, "%s", note[0] ? note : "N Enter link  b back  o go  / search  s save  q quit");
-    term_cut(status, (size_t)cols - 1);
-    term_puts("\x1b[7m");
-    term_text(status);
-    term_puts("\x1b[0m\x1b[?25h");
+    term_bar(term_put, cols, note, keys);
+    term_puts("\x1b[?25h");
 }
 
 /* Reads a line on the status row. Esc or ^C gives 0. */
@@ -627,7 +623,7 @@ static void browse(int loaded)
             if (wb.full)
                 snprintf(note, sizeof wb.note, "page cut at 24 KB");
         }
-        web_draw(top, rows, cols, note);
+        web_draw(top, rows, cols, note, "o go  / search  s save  q quit");
         note[0] = '\0';
         int k = term_key();
         size_t next;
@@ -637,7 +633,7 @@ static void browse(int loaded)
             number = number * 10 + k - '0';
             if (number > LINKS)
                 number = 0;
-            snprintf(note, sizeof wb.note, "link %d", number);
+            snprintf(note, sizeof wb.note, "link %d: enter opens", number);
             continue;
         } else if (k == KEY_ENTER && number) {
             if (number <= wb.links) {

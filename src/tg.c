@@ -1912,16 +1912,11 @@ static void go(int row, int col)
     term_puts(seq);
 }
 
-/* The status row at the bottom: what went wrong, else the title and the keys */
-static void status(int row, int cols, const char *keys)
+/* The bar: what went wrong, else what is on screen; the keys */
+static void status(int row, int cols, const char *what, const char *keys)
 {
-    char line[128];
-    snprintf(line, sizeof line, "%s", t.note[0] ? t.note : keys);
-    term_cut(line, (size_t)cols - 1);
     go(row, 1);
-    term_puts("\x1b[7m");
-    term_text(line);
-    term_puts("\x1b[0m");
+    term_bar(term_put, cols, t.note[0] ? t.note : what, keys);
 }
 
 static void show_list(void)
@@ -1938,9 +1933,12 @@ static void show_list(void)
         term_text(line);
         term_puts("\x1b[0m");
     }
-    status(rows, cols, !t.rows ? (t.found ? "nobody found  b back  q quit" : "no chats  r reload  q quit")
-                       : t.found ? "Telegram search  Enter open  / again  b back  q quit"
-                                 : "Chats  Enter open  n older  p newer  / find  q quit");
+    if (!t.rows)
+        status(rows, cols, t.found ? "nobody found" : "no chats", t.found ? "b back  q quit" : "r reload  q quit");
+    else if (t.found)
+        status(rows, cols, "search", "enter open  / again  b back  q quit");
+    else
+        status(rows, cols, "chats", "enter open  n older  / find  q quit");
     term_flush();
 }
 
@@ -2193,8 +2191,8 @@ static void show_chat(void)
     if (t.note[0])
         snprintf(status, sizeof status, "%s", t.note);
     else
-        snprintf(status, sizeof status, "%.*s  Enter send  Esc back", (int)term_bytes(t.title, strlen(t.title), 24), t.title);
-    web_draw(t.top, height + 1, cols, status);
+        snprintf(status, sizeof status, "%.*s", (int)term_bytes(t.title, strlen(t.title), 24), t.title);
+    web_draw(t.top, height + 1, cols, status, "enter send  esc back");
     const char *s = (const char *)t.out;
     size_t n = strlen(s), lines = term_columns(s, n) / (size_t)cols + 1;
     size_t at = lines > 5 ? term_bytes(s, n, (lines - 5) * (size_t)cols) : 0;

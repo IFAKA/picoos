@@ -368,7 +368,7 @@ static void stopwatch(void)
 {
     unsigned start = plat_millis();
     int laps = 0;
-    say("space: lap   q: stop");
+    say("space lap  q stop");
     term_flush();
     for (;;) {
         unsigned ms = plat_millis() - start;

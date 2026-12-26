@@ -182,8 +182,7 @@ static void more(int i, const char *s, size_t n)
             continue;
         feed(i + 1, s + from, at + 1 - from);
         from = at + 1;
-        static const char bar[] = "\x1b[7m-- space: more, Enter: one line, q: stop --\x1b[0m";
-        term_raw(bar, sizeof bar - 1);
+        term_bar(term_raw, pp.cols, "more", "space page  enter line  q stop");
         int k = plat_read_key();
         term_raw("\r\x1b[K", 4);
         pp.quit = k == 'q' || k == 3 || k == 27 || k == KEY_EOF;
