@@ -1029,6 +1029,10 @@ static const struct app_label *player_there(void)
     return app_label_in(v, app_size[0]);
 }
 
+/* The C library's setjmp (core.c) asks for it; the real one brings the C++ unwinder, 4 KB of RAM. */
+void __aeabi_unwind_cpp_pr0(void);
+void __aeabi_unwind_cpp_pr0(void) {}
+
 static char *heap_top;
 static uintptr_t heap_end = GUEST_RAM;
 

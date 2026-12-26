@@ -1,4 +1,6 @@
 /* The calls that picoos gives to an app (core.h). */
+#include <setjmp.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "console.h"
@@ -8,6 +10,21 @@
 #include "sound.h"
 
 static int borrowed;
+
+/* A video link in the browser, with the video inside picoos: both cannot be in RAM at once, so the browser is left, the
+ * video runs, and the browser opens the same page again. */
+static jmp_buf out;
+static char video[128], resume[1024];
+static int browse_video(const char *url, const char *page, unsigned long skip, long y)
+{
+    if (!plat_app_inside(APP_PLAYER))
+        return plat_browse_video(url, page, skip, y);
+    if (strlen(url) >= sizeof video ||
+        (size_t)snprintf(resume, sizeof resume, "\x02%lu %ld %s", skip, y, page) >= sizeof resume)
+        return PLAT_EIO;
+    strcpy(video, url);
+    longjmp(out, 1);
+}
 static void *lend(size_t *n)
 {
     *n = 0;
@@ -20,14 +37,14 @@ static void *lend(size_t *n)
 static const struct core core = {
     CORE_CALLS, plat_write, plat_read_key, plat_key_ready, plat_millis, plat_sleep, plat_wifi_state, plat_bt_now,
     plat_tcp_open, plat_tcp_send, plat_tcp_recv, plat_tcp_close, plat_ram_free,
-    console_hold, lcd_blit, link_open, link_send, link_recv, link_close, plat_browse_video,
+    console_hold, lcd_blit, link_open, link_send, link_recv, link_close, browse_video,
     fs_slurp, fs_save,
     sound_start, sound_state, sound_name, sound_play, sound_drop, sound_played, sound_poll, sound_volume,
     sound_room, sound_write,
     lend, plat_core1_start, plat_core1_stop, plat_read_byte, plat_speed, lcd_window, plat_pixels
 };
 
-int core_run(const struct guest *app, const char *words)
+static int run_once(const struct guest *app, const char *words)
 {
     uintptr_t from = (uintptr_t)app->data; /* NULL on the Mac, which has no such limit */
     int low = from && from < GUEST_RAM;
@@ -40,7 +57,9 @@ int core_run(const struct guest *app, const char *words)
     if (app->bss != app->bss_end)
         memset(app->bss, 0, (size_t)(app->bss_end - app->bss));
     term_flush();
-    app->run(&core, words);
+    int left = setjmp(out);
+    if (!left)
+        app->run(&core, words);
     plat_core1_stop();
     link_close();
     sound_stop();
@@ -53,5 +72,15 @@ int core_run(const struct guest *app, const char *words)
     if (low)
         plat_app_memory(GUEST_RAM);
     console_hold(0);
-    return PLAT_OK;
+    return left ? 1 : PLAT_OK;
+}
+
+int core_run(const struct guest *app, const char *words)
+{
+    int r;
+    while ((r = run_once(app, words)) == 1) {
+        plat_app_run(APP_PLAYER, video);
+        words = resume;
+    }
+    return r;
 }
