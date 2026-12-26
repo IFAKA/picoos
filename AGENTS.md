@@ -58,9 +58,11 @@ Pictures: `pins [WORDS]` = Pinterest, no account (`pins.h`): a 3x2 grid (hjkl, f
 previous/next, b back). Pinterest sends progressive JPEG: `pjpeg.h` notes where each row starts, then decodes only the rows on screen, off the screen, and shows
 the view at once. A picture's file may be 136 KB at most. `pins` marks its words with \x03.
 
-Plain words: a line of 2+ words that is not a command (`am i online`, or `do WORDS`) picks one action offline; the model and its tests are the sibling repo `../nl` (tinycue; `NL=PATH` to override). It runs safe actions and only shows `rm`, `mv`, `ssh` and the like.
-`src/words.c` finds the details in the sentence: what to play or look for (`yt`, `music [album|artist|playlist]`, `pins`), times, durations, numbers. Its examples are
-`SENTENCES` in `tests/check.py`: add a sentence there first.
+Plain language: any line that is not a command (`copy todo.txt to work and delete the old one`) becomes command lines, offline; each is shown as `> LINE` and run. Several orders in one
+sentence, pipes and files (`save the list of files to list.txt`), "it" (the last file, folder, song), typing slips, a question for a missing detail; y/n before a delete, a move, or when unsure.
+`src/words.c` (only text in, lines out: `words_plan()`) splits the sentence, picks the action and finds the details; `../nl` (`NL=PATH` to override) is the table that knows the
+actions (`data/ACTIONS.md`, sentences in `data/train_*.txt`, `make model` there). `settle()` holds what words alone decide. `shell.c` ("plain language") runs the lines; `is_sentence()` tells a command from
+a sentence that starts with a command's name (`play WORDS` is always a sentence). `ask` is not reachable by a sentence. Examples: `tests/sentences.txt`, run by `tests/words.c`: add a sentence there first. Blind exams and scores: `../nl/README.md`.
 Voice (`talk`: earbud microphone, words from Groq) was taken out because the owner wants no API for now; it is whole on the branch `keep/talk-groq`.
 
 Scroll back (Pico screen only; `console.c`, `term_key_or`): Shift+Up/Down (or PageUp/PageDown) half a screen, over the last 120 lines that left the top (6 KB); the corner says

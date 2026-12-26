@@ -82,6 +82,7 @@ void alerts_dismiss(void);
 void clock_sync(const char *http_date); /* "Tue, 22 Dec 2026 10:00:00 GMT" */
 void clock_stamp(char *out, size_t n); /* the same way, with the hours from UTC; "" while the clock is not set */
 long long clock_local(long long utc, char *day, size_t n); /* in local seconds; day: "24 Dec" */
+void clock_numbers(int *timer, int *alarm, int *light);
 void clock_cmd(int argc, char **argv); /* date tz timer alarm cal stopwatch brightness */
 size_t clock_ram(void);
 

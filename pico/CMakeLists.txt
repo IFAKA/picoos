@@ -15,8 +15,8 @@ file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt THEIRS REGEX "^[a-z].*[.]c$")
 file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/mbedtls.txt TLS_DIRS REGEX "^[a-z].*/$")
 list(TRANSFORM THEIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
 list(TRANSFORM TLS_DIRS PREPEND $ENV{PICO_MBEDTLS_PATH}/)
-# tinycue (Apache-2.0, generated model): the ARM compiler warns about a path the Mac build proves unreachable
-set(THEIRS ${THEIRS} ${NL}/src/tinycue.c ${NL}/src/model_data.c)
+# the ARM compiler warns about a path the Mac build proves unreachable
+set(THEIRS ${THEIRS} ${NL}/src/model_data.c)
 add_executable(picoos ${OURS} ${THEIRS})
 target_include_directories(picoos PRIVATE ${SRC} ${NL}/src ${TLS_DIRS})
 target_compile_definitions(picoos PRIVATE MBEDTLS_CONFIG_FILE="ssh_mbedtls.h" TF_PSA_CRYPTO_CONFIG_FILE="ssh_mbedtls.h"
@@ -62,8 +62,8 @@ if(found EQUAL -1)
 endif()
 string(REPLACE "${BSS_ALL}" ". = ALIGN(8);
         __lend_start__ = .;
-        */nl.c.o(.bss*) */lang.c.o(.bss*) */find.c.o(.bss*) */ssh.c.o(.bss*) */pipe.c.o(.bss*) */plat_pico.c.o(.bss.note)
-        . = ALIGN(8);
+        */nl.c.o(.bss*) */words.c.o(.bss*) */lang.c.o(.bss*) */find.c.o(.bss*) */ssh.c.o(.bss*) */pipe.c.o(.bss*) */plat_pico.c.o(.bss.note)
+        . = MAX(ALIGN(8), __lend_start__ + 60K); /* the rest is room for `play` only (pico/report.py) */
         __lend_end__ = .;
         ${BSS_ALL}" MAIN_LD "${MAIN_LD}")
 file(WRITE ${CMAKE_BINARY_DIR}/picoos.ld "${MAIN_LD}")

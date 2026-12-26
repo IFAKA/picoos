@@ -2,8 +2,8 @@ CC ?= cc
 # the sentence -> action part is the sibling repo ../nl (like ../yt)
 # ../nl next to os, or from a lane in .lanes/os/X or .claude/worktrees/X
 NL ?= $(firstword $(wildcard ../nl ../../../nl ../../../../nl))
-NL_SRC = $(NL)/src/nl.c $(NL)/src/tinycue.c $(NL)/src/model_data.c
-NL_OBJ = build/nl.o build/tinycue.o build/model_data.o
+NL_SRC = $(NL)/src/nl.c $(NL)/src/model_data.c
+NL_OBJ = build/nl.o build/model_data.o
 CFLAGS = -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=1024 -O2
 SAN = -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
 SRC = src/main.c src/shell.c src/edit.c src/fs.c src/term.c src/keys.c src/net.c src/ssh.c src/clock.c src/lang.c src/web.c src/http.c src/pipe.c src/ask.c src/words.c src/link.c src/roots.c src/mail.c src/tg.c src/inflate.c src/find.c src/hints.c src/share.c src/swap.c src/update.c src/plat_posix.c
@@ -57,6 +57,11 @@ build/sim/picoos-e2e: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/f
 e2e: build/sim/picoos-e2e
 	python3 tests/e2e.py build/sim/picoos-e2e $(J)
 
+# typed sentence -> command line; the sentences are in tests/sentences.txt
+build/words-test: tests/words.c src/words.c src/words.h $(NL_SRC) $(NL)/src/nl.h Makefile
+	@mkdir -p build
+	$(CC) -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Isrc -I$(NL)/src -o $@ tests/words.c src/words.c $(NL_SRC) -lm
+
 build/ytlink-test: tests/ytlink.c src/ytlink.h Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/ytlink.c
@@ -82,9 +87,11 @@ build/sound-test: tests/sound.c src/sound.c src/sound.h src/sbcring.h Makefile
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -isystem $(SBC)/include -o $@ tests/sound.c src/sound.c build/sbc/*.o
 
 # the parts share nothing, so they run at the same time
-CHECKS = check-swap check-files check-keys check-link check-mac check-asan check-sim check-sound
-check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test build/flashfs-test build/sound-test
+CHECKS = check-words check-swap check-files check-keys check-link check-mac check-asan check-sim check-sound
+check: picoos-mac build/picoos-asan build/sim/picoos-sim build/hidkeys-test build/ytlink-test build/swap-test build/flashfs-test build/sound-test build/words-test
 	@$(MAKE) --no-print-directory -j4 $(CHECKS)
+check-words:
+	build/words-test -q 98 < tests/sentences.txt
 check-swap:
 	build/swap-test
 check-files:

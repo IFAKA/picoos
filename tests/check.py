@@ -255,69 +255,30 @@ def test_stop_loading(sh, root, out):
 
 
 def test_do_words(sh, root, out):
-    sh.cmd("echo hi > notes")
-    assert "> ls" in sh.cmd("do show my files")
-    assert "type: rm notes" in sh.cmd("do delete notes")
-    assert os.path.exists(os.path.join(root, "notes"))  # a delete is only shown, never run
-    assert "type: wifi NAME" in sh.cmd("do get me on wifi")
-    for line in ["do whats the weather", "do tell me a joke", "do sing me a song", "do ", "do " + "x " * 400]:
-        assert "> " not in sh.cmd(line), line  # not a command: nothing runs
-
-
-SENTENCES = {  # typed -> the line picoos makes of it ("" = nothing runs)
-    "show me videos about cooking": "> yt cooking",
-    "show me some cooking videos": "> yt cooking",
-    "can you find funny videos of cats please": "> yt funny cats",
-    "watch how to fix a bike": "> yt how to fix a bike",
-    "search for daft punk on youtube": "> yt daft punk",
-    "search youtube for pasta recipes": "> yt pasta recipes",
-    "open youtube and search for lo-fi beats": "> yt lo-fi beats",
-    "open youtube": "> yt",
-    "show me the trailer of dune": "> yt trailer of dune",
-    "i want to hear some reggaeton": "> music reggaeton",
-    "find my notes about the dentist": "> find dentist",
-    "play the video of thriller": "> yt thriller",
-    "play bohemian rhapsody": "> music bohemian rhapsody",
-    "play video killed the radio star": "> music video killed the radio star",
-    "play the song hello by adele": "> music hello by adele",
-    "play songs by bad bunny": "> music bad bunny",
-    "play something by queen": "> music queen",
-    "put on some jazz music": "> music jazz music",
-    "i want to listen to don't stop me now": "> music dont stop me now",
-    "play the album thriller by michael jackson": "> music album thriller by michael jackson",
-    "play michael jackson's album thriller": "> music album michael jacksons thriller",
-    "search for the artist rosalía": "> music artist rosalía",
-    "play a workout playlist": "> music playlist workout",
-    "play some music": "> music",
-    "show me pictures of the moon": "> pins the moon",
-    "wake me up at half past six": "> alarm 6:30",
-    "set an alarm for 7 p.m": "> alarm 19:00",
-    "set an alarm for quarter to eight in the evening": "> alarm 19:45",
-    "set an alarm for seven thirty every day": "> alarm 7:30 daily",
-    "set a 10 minute timer": "> timer 10m",
-    "set a timer for an hour and a half": "> timer 1h30m",
-    "how much is twelve times nine": "> calc 12*9",
-    "how much is 12 x 9": "> calc 12*9",
-    "what is 20% of 150": "> calc 20/100*150",
-    "make a folder for my music": "> mkdir music",
-    "make a folder called holiday photos": "> mkdir holiday-photos",
-    "remind me to buy milk": "> note buy milk",
-    "show my files": "> ls",
-    "delete notes": "type: rm notes",
-    "disconnect from the wi-fi": "> wifi off",
-    "my brother is coming on sunday": "",
-    "tell me a joke": "",
-}
-
-
-def test_sentences(sh, root, out):
-    put(root + "/notes", b"x")
-    wrong = []
-    for text, line in SENTENCES.items():
-        did = [x for x in sh.cmd("do " + text).split("\n") if x.startswith(("> ", "type: "))]
-        if line not in did if line else any(x.startswith("> ") for x in did):
-            wrong.append((text, line, did))
-    assert not wrong, wrong
+    """Plain language at the prompt; which line a sentence becomes is tested by tests/words.c with tests/sentences.txt."""
+    sh.cmd("echo hi > todo.txt")
+    os.mkdir(root + "/work")
+    shown = sh.cmd("copy todo.txt to work and then show me what is in work")
+    assert "> cp todo.txt work/" in shown and "> ls work" in shown and get(root + "/work/todo.txt") == b"hi\n", shown
+    sure = re.compile(rb"y/n ")
+    assert "> rm todo.txt" in sh.keys("delete todo.txt" + EOL, sure)
+    sh.keys("n", PROMPT)
+    assert os.path.exists(root + "/todo.txt")
+    sh.keys("rename todo.txt to list.txt" + EOL, sure)
+    sh.keys("y", PROMPT)
+    assert not os.path.exists(root + "/todo.txt") and get(root + "/list.txt") == b"hi\n"
+    assert "hi" in sh.cmd("show it")  # the last file, by its new name
+    sh.cmd("cat work/todo.txt")
+    assert "> rm work/todo.txt" in sh.keys("delete it" + EOL, sure)  # also after a typed command
+    sh.keys("y", PROMPT)
+    assert os.listdir(root + "/work") == []
+    assert "stopped there" in sh.cmd("copy todo.txt to work and show me what is in work")  # the copy failed: no more
+    sh.cmd("save the list of files to all.txt")
+    assert b"list.txt" in get(root + "/all.txt")
+    sh.keys("set a timer" + EOL, re.compile(rb"how long.*\) "))
+    assert "timer 1 set" in sh.cmd("10 minutes")
+    for line in ["do whats up", "do tell me a joke", "do sing me a song", "do ", "do " + "x " * 400, "my brother is nice"]:
+        assert "> " not in sh.cmd(line), line  # not an order: nothing runs
 
 
 def test_sandbox(sh, root, out):
@@ -2812,7 +2773,7 @@ def share_test_journey(sh, root, out):
 def check_ram(binary):
     """data + bss of the portable OS objects, against the budget and `mem`."""
     total = 0
-    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "share", "swap", "update", "nl"):
+    for name in ("main", "shell", "edit", "fs", "term", "keys", "net", "ssh", "clock", "lang", "web", "http", "pipe", "ask", "link", "roots", "mail", "tg", "inflate", "find", "share", "swap", "update", "nl", "words"):
         text = subprocess.check_output(["size", "-m", "build/%s.o" % name], text=True)
         total += sum(int(n) for n in re.findall(r"\(__DATA, __(?:data|bss|common)\): (\d+)", text))
     with tempfile.TemporaryDirectory() as tmp:

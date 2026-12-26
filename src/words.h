@@ -1,10 +1,34 @@
-/* What a plain sentence says beyond its action (nl.h): what to play or look for, a time, how long, numbers. */
+/* A plain sentence -> the command lines that do it. The action comes from nl.h; the names, times and words from here. */
 #ifndef PICOOS_WORDS_H
 #define PICOOS_WORDS_H
 #include <stddef.h>
-int words_media(const char *s, char *line, size_t n);       /* 1: line is a yt, music or pins command */
-void words_numbers(const char *s, char *out, size_t n);     /* "twenty five times two" -> "25 times 2" */
-int words_time(const char *s, int *hour, int *minute);      /* "half past six", "7 pm": 1 */
-int words_long(const char *s);                              /* "an hour and a half": seconds, or 0 */
-const char *words_intent(const char *s);                     /* an action so plain that nl is not asked, or NULL */
+
+enum { PLAN_MOST = 4, PLAN_LINE = 240, WORDS_KEEP = 96 };
+
+/* What a sentence may lean on. The caller fills it; words_plan moves the last ones on as it goes. */
+struct words_about {
+    const char *names;       /* what is in this directory: "ffile\0ddirectory\0\0" */
+    long long now;           /* seconds since 1970 on the wall's clock; small: not set */
+    int timer, alarm;        /* the number of the only timer and the only alarm, 0: none or several */
+    int brightness;
+    char file[WORDS_KEEP];   /* "it": the last file or directory */
+    char place[WORDS_KEEP];  /* "there": the last directory */
+    char source[WORDS_KEEP]; /* "the original", after a copy */
+    char text[WORDS_KEEP];   /* the last note */
+    char media[WORDS_KEEP];  /* the last yt, music or pins line */
+    char line[WORDS_KEEP];   /* the last line of all */
+};
+
+struct plan {
+    int n;
+    struct {
+        char line[PLAN_LINE];
+        const char *missing; /* the question for a detail that was not said, or NULL */
+        int ask;             /* it deletes, moves or forgets: only after a y */
+        int sure;            /* percent */
+    } step[PLAN_MOST];
+};
+void words_plan(const char *sentence, struct words_about *about, struct plan *plan); /* n = 0: not an order */
+void words_remember(struct words_about *about, const char *line); /* a line that was typed as a command */
+size_t words_ram(void);
 #endif

@@ -64,7 +64,7 @@ def test_apps(flash):
     out = run(flash, "apps\rhello\r")[1]
     assert "no apps on the board" in out and "unknown command" in out, out
     # `play`, `yt`, `music` and `pins` are one app; a mark in front says which search, a shared link is made plain
-    for line, words in (("play daft punk", "daft punk"), ("yt daft punk", "daft punk"), ("music daft punk", "\x02daft punk"),
+    for line, words in (("play daft punk", "\x02daft punk"), ("yt daft punk", "daft punk"), ("music daft punk", "\x02daft punk"),
                         ("pins cats", "\x03cats"), ("play https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")):
         out = run(flash, line + "\r", SIM_WIFI="1")[1]
         assert "[app 0: %s]" % words in out, (line, out)

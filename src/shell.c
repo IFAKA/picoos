@@ -29,6 +29,13 @@ static struct {
     int quit;
 } sh;
 
+/* what plain language leans on and was made into (say()) */
+static struct {
+    struct words_about about;
+    struct plan plan;
+    char sentence[OS_LINE_MAX], answer[80];
+} plain;
+
 /* Tab (complete(), below the commands) */
 static struct {
     const char *begin; /* what is typed of the name */
@@ -349,8 +356,8 @@ const char shell_help[] =
     "bt sound [off]       pair headphones or a speaker\n"
     "                     (or hold the white button 3 s)\n"
     "ping HOST            check the network\n"
-    "play [WORDS|LINK]    YouTube search or link (q stops)\n"
-    "yt [WORDS|LINK]      the same\n"
+    "yt [WORDS|LINK]      YouTube search or link (q stops)\n"
+    "play WORDS           a song, or a video of WORDS\n"
     "pins [WORDS]         Pinterest pictures, zoom, pan\n"
     "music [WORDS]        YouTube Music songs (n next)\n"
     "music album|artist|playlist WORDS\n"
@@ -358,7 +365,8 @@ const char shell_help[] =
     "ssh NAME@HOST|key    log in to a computer (~. ends)\n"
     "tg [N|WORDS]         Telegram chats; N: open one\n"
     "tg login|logout      sign in once, or end it\n"
-    "do WORDS             or just type what you want\n"
+    "do WORDS             or just type what you want:\n"
+    "                     copy a.txt to work and delete it\n"
     "date [YYYY-MM-DD] [HH:MM]  tz +1 eu  brightness 50\n"
     "timer 10m [TEXT]     30s, 1h30m; remove: alarm rm N\n"
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
@@ -641,7 +649,7 @@ static void cmd_clear(void)
 static void cmd_mem(void)
 {
     size_t shell = shell_ram() + pipe_ram(), edit = edit_ram(), term = term_ram(), net = net_ram() + link_ram(), ssh = ssh_ram();
-    size_t nlram = nl_ram(), clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
+    size_t nlram = nl_ram() + words_ram() + sizeof plain, clk = clock_ram(), lang = lang_ram(), files = fs_ram(), web = web_ram(), find = find_ram();
     char text[400];
     snprintf(text, sizeof text,
              "static RAM (bytes)\n  shell  %u\n  screen %u\n  net    %u\n  ssh    %u\n  words  %u\n  clock  %u\n  lang   %u\n  files  %u\n  find   %u\n  mail   %u\n  tg     %u\n  total  %u\nborrowed only while open\n  editor %u\n  web    %u\n  mail   %u\n  ask    %u\n  tg     %u\n",
@@ -732,255 +740,201 @@ static void cmd_music(void) { play("music", '\x02'); }
 static void cmd_pins(void) { play("pins", '\x03'); }
 
 static void run_line(void);
+/* ---- plain language: words.c makes the lines, here they are asked about and run ---- */
 
-/* what each action does: run it, show it for you to type, or run it when a file in the words exists */
-static const struct {
-    const char *intent, *line;
-    int mode; /* 0 show, 1 run, 2 run with a file found, else show */
-} actions[] = {
-    { "wifi_state", "wifi", 1 }, { "wifi_leave", "wifi off", 1 }, { "list_files", "ls", 1 },
-    { "help", "help", 1 }, { "video", "yt", 1 }, { "edit", "edit %s", 2 },
-    { "wifi_join", "wifi NAME", 0 }, { "ping", "ping HOST", 0 }, { "ssh", "ssh NAME@HOST", 0 },
-    { "mkdir", "mkdir DIR", 0 }, { "rename", "mv %s NEW", 0 }, { "remove", "rm %s", 0 },
+struct names {
+    char *to, *end;
 };
 
-/* first word of the sentence that names a file here, or NULL */
-static const char *find_file(const char *sentence, char *name)
+static void add_name(const char *name, const plat_info *info, void *ctx)
 {
-    size_t n = 0;
-    for (const char *p = sentence;; p++) {
-        if (*p && *p != ' ') {
-            if (n + 1 < OS_NAME_MAX)
-                name[n++] = *p;
+    struct names *n = ctx;
+    size_t len = strlen(name);
+    if (name[0] == '.' || n->to + len + 3 > n->end)
+        return;
+    *n->to++ = info->type == PLAT_DIR ? 'd' : 'f';
+    memcpy(n->to, name, len + 1);
+    n->to += len + 1;
+}
+
+static void look_around(void)
+{
+    char *names = plat_lent(); /* nothing else has it at the prompt; the plan does not need it any more once it is made */
+    struct names n = { names, names + 16 * 1024 };
+    plat_list(sh.cwd, add_name, &n);
+    *n.to = '\0';
+    plain.about.names = names;
+    plain.about.now = plat_time();
+    clock_numbers(&plain.about.timer, &plain.about.alarm, &plain.about.brightness);
+}
+
+static int yes(const char *question)
+{
+    term_puts(question);
+    term_puts(" y/n ");
+    int k = term_key();
+    term_puts(k == 'y' || k == 'Y' || k == KEY_ENTER ? "y\n" : "n\n");
+    return k == 'y' || k == 'Y' || k == KEY_ENTER;
+}
+
+static int starts(const char *line, const char *const *names, size_t n)
+{
+    size_t len = strcspn(line, " ");
+    while (n--)
+        if (strlen(names[n]) == len && !memcmp(names[n], line, len))
+            return 1;
+    return 0;
+}
+
+/* Is it over at once and has nothing to do with the files? Then it need not wait behind a player that fills the screen. */
+static int quick(const char *line)
+{
+    static const char *const names[] = { "timer", "alarm", "brightness", "note", "cal", "tz" };
+    return starts(line, names, sizeof names / sizeof *names) && strchr(line, ' ') && !strpbrk(line, ">|");
+}
+
+static int stays(const char *line) /* it keeps the screen until the owner leaves it */
+{
+    static const char *const names[] = { "yt", "music", "pins", "edit", "web", "search", "mail", "tg", "ssh", "share", "stopwatch", "note" };
+    return starts(line, names, sizeof names / sizeof *names) && !quick(line) && !strpbrk(line, ">|");
+}
+
+/* Does what the sentence says; 0: it is not an order. */
+static int say(const char *words, int guess)
+{
+    struct plan *p = &plain.plan;
+    snprintf(plain.sentence, sizeof plain.sentence, "%s", words); /* words is in sh.line, which the lines overwrite */
+    look_around();
+    words_plan(plain.sentence, &plain.about, p);
+    if (!p->n || p->step[0].sure < guess)
+        return 0;
+    if (p->n == 1 && p->step[0].missing) { /* a detail was not said: ask, then read it all as one sentence */
+        term_puts(p->step[0].missing);
+        term_putc(' ');
+        if (term_line("", plain.answer, sizeof plain.answer, 0) <= 0)
+            return 1;
+        const char *line = p->step[0].line;
+        const char *form = !strncmp(line, "timer", 5) ? "set a timer for %s" : !strncmp(line, "alarm", 5) ? "set an alarm at %s"
+                           : !strncmp(line, "tz", 2) ? "set the time zone to %s" : !strncmp(line, "brightness", 10) ? "set the brightness to %s"
+                           : !strncmp(line, "calc", 4) ? "what is %s" : NULL;
+        if (form) {
+            snprintf(plain.sentence, sizeof plain.sentence, form, plain.answer);
+            words_plan(plain.sentence, &plain.about, p);
+            if (!p->n || p->step[0].missing) {
+                term_puts("not sure what you mean (try help)\n");
+                return 1;
+            }
+        } else {
+            size_t n = strlen(line);
+            snprintf(p->step[0].line + n, sizeof p->step[0].line - n, " %s", plain.answer);
+            p->step[0].missing = NULL;
+        }
+    }
+    int order[PLAN_MOST], n = 0, unsure = 0;
+    for (int i = 0; i < p->n; i++) {
+        int at = n++;
+        if (quick(p->step[i].line))
+            while (at && stays(p->step[order[at - 1]].line)) {
+                order[at] = order[at - 1];
+                at--;
+            }
+        order[at] = i;
+        unsure |= p->step[i].sure < 45;
+    }
+    term_failed();
+    for (int i = 0; i < n; i++) {
+        int k = order[i];
+        if (p->step[k].missing) { /* one of several: the command itself says what it wants */
+            term_puts("skipped, a detail is missing: ");
+            term_text(p->step[k].line);
+            term_putc('\n');
             continue;
         }
-        name[n] = '\0';
-        plat_info info;
-        if (n && fs_resolve(sh.cwd, name, sh.path) == PLAT_OK && plat_stat(sh.path, &info) == PLAT_OK)
-            return name;
-        n = 0;
-        if (!*p)
-            return NULL;
-    }
-}
-
-/* "where did i write about the dentist" -> "find dentist": drops the words that only ask */
-static void find_line(const char *s)
-{
-    static const char asking[] = " find search look mention mentions mentioned write wrote written save saved put jot note "
-                                 "noted notes file files document documents text folder stuff word words say says "
-                                 "which anything something did i me in my the through inside for where about ";
-    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "find");
-    while (*s) {
-        size_t len = strcspn(s, " ");
-        char spaced[OS_NAME_MAX + 3];
-        snprintf(spaced, sizeof spaced, " %.*s ", (int)(len < OS_NAME_MAX ? len : OS_NAME_MAX), s);
-        if (len && !strstr(asking, spaced) && n + len + 2 < sizeof sh.line) {
-            sh.line[n++] = ' ';
-            for (size_t i = 0; i < len; i++)
-                if (!strchr("'\"\\>|?", s[i]))
-                    sh.line[n++] = s[i];
-            sh.line[n] = '\0';
-        }
-        s += len + strspn(s + len, " ");
-    }
-}
-
-/* ---- the apps' details, lifted out of the sentence ---- */
-
-/* what follows the first of these phrases, or NULL */
-static const char *after(const char *s, const char *const *phrases)
-{
-    for (; *phrases; phrases++) {
-        const char *at = strstr(s, *phrases);
-        if (at && at[strlen(*phrases)] == ' ')
-            return at + strlen(*phrases) + 1;
-    }
-    return NULL;
-}
-
-/* "cmd text", without the characters the command line would read */
-static void with_text(const char *cmd, const char *text)
-{
-    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "%s ", cmd);
-    for (; *text && n + 1 < sizeof sh.line; text++)
-        if (!strchr("'\"\\>|", *text))
-            sh.line[n++] = *text;
-    sh.line[n] = '\0';
-}
-
-/* digits and operators ("12 times 15") as a calc line */
-static int sum(const char *sentence)
-{
-    char numbers[256];
-    const char *s = numbers;
-    words_numbers(sentence, numbers, sizeof numbers);
-    static const struct {
-        const char *word, *op;
-    } ops[] = { { "plus", "+" }, { "minus", "-" }, { "times", "*" }, { "multiplied by", "*" }, { "divided by", "/" }, { "percent of", "/100*" }, { "% of", "/100*" }, { "over", "/" }, { "x", "*" } };
-    size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "calc ");
-    int digits = 0, operators = 0;
-    while (*s && n + 8 < sizeof sh.line) {
-        size_t i = 0, len = 0;
-        for (; i < sizeof ops / sizeof ops[0]; i++) {
-            len = strlen(ops[i].word);
-            if (!strncmp(s, ops[i].word, len) && (s[len] == ' ' || !s[len]))
-                break;
-        }
-        if (i < sizeof ops / sizeof ops[0]) {
-            for (const char *o = ops[i].op; *o; o++)
-                sh.line[n++] = *o;
-            operators++;
-            s += len;
-        } else if (strchr("0123456789.+-*/()^%", *s)) {
-            digits += *s >= '0' && *s <= '9';
-            operators += strchr("+-*/^%", *s) != NULL;
-            sh.line[n++] = *s++;
-        } else {
-            s += strcspn(s, " ");
-            s += *s == ' ';
-        }
-    }
-    sh.line[n] = '\0';
-    return digits > 1 && operators;
-}
-
-/* Writes the line for an app's intent: 1 run it, 0 only show it, -1 not an app. */
-static int app_line(const char *intent, const char *s)
-{
-    static const char *const notes[] = { "note down", "note that", "write down that", "write down", "jot down",
-                                         "remember to", "remember that", "remind me to", "forget to", "forget",
-                                         "i remember", "keep in mind", "take a note", "note", NULL };
-    static const char *const searches[] = { "search the web for", "search for", "web search", "search", "look up",
-                                            "google", "find information about", NULL };
-    static const char *const names[] = { "called", "named", "for my", "for the", "for", NULL };
-    const char *rest;
-    if (!strcmp(intent, "time") || !strcmp(intent, "calendar") || !strcmp(intent, "stopwatch")) {
-        snprintf(sh.line, sizeof sh.line, "%s",
-                 intent[0] == 't' ? "date" : intent[0] == 'c' ? "cal" : "stopwatch");
-        return 1;
-    }
-    if (!strcmp(intent, "timer")) {
-        int secs = words_long(s);
-        if (secs) {
-            size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "timer ");
-            if (secs >= 3600)
-                n += (size_t)snprintf(sh.line + n, sizeof sh.line - n, "%dh", secs / 3600);
-            if (secs / 60 % 60)
-                n += (size_t)snprintf(sh.line + n, sizeof sh.line - n, "%dm", secs / 60 % 60);
-            if (secs % 60)
-                snprintf(sh.line + n, sizeof sh.line - n, "%ds", secs % 60);
-            return 1;
-        }
-        snprintf(sh.line, sizeof sh.line, "timer 10m");
-        return 0;
-    }
-    if (!strcmp(intent, "alarm")) {
-        int h, m;
-        if (words_time(s, &h, &m)) {
-            snprintf(sh.line, sizeof sh.line, "alarm %d:%02d%s", h, m,
-                     strstr(s, "every day") || strstr(s, "every morning") || strstr(s, "daily") ? " daily" : "");
-            return 1;
-        }
-        snprintf(sh.line, sizeof sh.line, "alarm HH:MM");
-        return 0;
-    }
-    if (!strcmp(intent, "find_text")) {
-        find_line(s);
-        return 1;
-    }
-    if (!strcmp(intent, "note")) {
-        rest = after(s, notes);
-        with_text("note", rest ? rest : strstr(s, "note") ? "" : s); /* "open my notes" has nothing to save */
-        return 1; /* without text it opens the notes */
-    }
-    if (!strcmp(intent, "mkdir") && (rest = after(s, names))) {
-        size_t n = (size_t)snprintf(sh.line, sizeof sh.line, "mkdir ");
-        for (; *rest && n + 1 < sizeof sh.line; rest++)
-            if (!strchr("'\"\\>|/", *rest))
-                sh.line[n++] = *rest == ' ' ? '-' : *rest;
-        sh.line[n] = '\0';
-        return 1;
-    }
-    if (!strcmp(intent, "calc")) {
-        if (sum(s))
-            return 1;
-        snprintf(sh.line, sizeof sh.line, "calc 2+2");
-        return 0;
-    }
-    if (!strcmp(intent, "web")) {
-        rest = after(s, searches);
-        const char *dot = strchr(s, '.');
-        if (rest) {
-            with_text("search", rest);
-        } else if (dot && dot > s && dot[1] > ' ') {
-            const char *word = dot;
-            while (word > s && word[-1] != ' ')
-                word--;
-            with_text("web", word);
-            sh.line[4 + strcspn(word, " ")] = '\0';
-        } else {
-            snprintf(sh.line, sizeof sh.line, "web");
-        }
-        return 1;
-    }
-    return -1;
-}
-
-/* Does what nl calls `intent`; the sentence holds the details. */
-static void act(const char *intent, const char *sentence)
-{
-    int app = app_line(intent, sentence);
-    if (app >= 0) {
-        term_puts(app ? "> " : "type: ");
-        term_text(sh.line);
+        term_puts("> ");
+        term_text(p->step[k].line);
         term_putc('\n');
-        if (app)
-            run_line();
-        return;
+        if ((unsure || p->step[k].ask) && !yes(unsure ? "is that what you mean?" : "sure?"))
+            return 1;
+        snprintf(sh.line, sizeof sh.line, "%s", p->step[k].line);
+        run_line();
+        if (term_failed() && i + 1 < n) { /* "copy it and delete the old one": not when the copy failed */
+            term_puts("stopped there\n");
+            return 1;
+        }
     }
-    for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++) {
-        if (strcmp(intent, actions[i].intent))
-            continue;
-        char name[OS_NAME_MAX];
-        const char *file = find_file(sentence, name);
-        int run = actions[i].mode == 1 || (actions[i].mode == 2 && file);
-        snprintf(sh.line, sizeof sh.line, actions[i].line, file ? file : "FILE");
-        term_puts(run ? "> " : "type: ");
-        term_text(sh.line);
-        term_putc('\n');
-        if (run)
-            run_line();
-        return;
-    }
-    term_puts("no action for that yet\n");
+    return 1;
 }
 
-static void say(const char *words)
+/* A line that starts with a command's name: is it that command, or a sentence ("play some music", "find my notes about...")? */
+static int is_sentence(const char *line)
 {
-    char sentence[OS_LINE_MAX];
-    snprintf(sentence, sizeof sentence, "%s", words); /* words is in sh.line, which an action overwrites */
-    const char *intent = NULL;
-    if (words_media(sentence, sh.line, sizeof sh.line))
-        ;
-    else if ((intent = words_intent(sentence)) || (intent = nl_intent(sentence))) {
-        act(intent, sentence);
-        return;
-    } else if (sum(sentence)) {
-        ; /* "what is 20% of 150" */
-    } else {
-        term_puts("not sure what you mean (try help)\n");
-        return;
+    static const char small[] = " the my it a an this that me to for about some all in on and your of please them those what how with from at up is do i no any ";
+    static const char *const always[] = { "clear", "mem", "pwd", "apps", "stopwatch", "exit", "play" }, *const never[] = { "echo", "yt", "music", "pins", "ask", "do", "grep" };
+    char cmd[12] = "", one[OS_NAME_MAX] = "", spaced[OS_NAME_MAX + 3];
+    int count = 0;
+    sscanf(line, "%11s %63s", cmd, one);
+    for (const char *p = line; *p; p += strspn(p, " ")) {
+        p += strcspn(p, " ");
+        count++;
     }
-    term_puts("> ");
-    term_text(sh.line);
-    term_putc('\n');
-    run_line();
+    count--; /* words behind the command */
+    if (!count || strchr(line, '"') || starts(cmd, never, sizeof never / sizeof *never))
+        return 0;
+    if (starts(cmd, always, sizeof always / sizeof *always))
+        return !strstr(line, "https://");
+    snprintf(spaced, sizeof spaced, " %s ", one);
+    int little = strstr(small, spaced) != NULL && (one[1] ? count > 1 || strstr(" it this that them all ", spaced) : count > 2), digit = isdigit((unsigned char)one[0]);
+    plat_info info;
+    int file = fs_resolve(sh.cwd, one, sh.path) == PLAT_OK && plat_stat(sh.path, &info) == PLAT_OK;
+#define IS(name) !strcmp(cmd, name)
+#define ONE(name) !strcmp(one, name)
+    if (IS("note"))
+        return ONE("that") || ONE("down") || ONE("to");
+    if (IS("search") || IS("find"))
+        return little || ONE("youtube") || ONE("google") || strstr(line, " on youtube") || strstr(line, " my ") || strstr(line, "video") || strstr(line, "song") ||
+               strstr(line, "picture") || strstr(line, "photo") || strstr(line, " in ") || strstr(line, " and ") || strstr(line, "artist") || strstr(line, "album");
+    if (IS("timer")) {
+        size_t n = strspn(one, "0123456789");
+        return !digit ? !ONE("rm") : !one[n] && count > 1;
+    }
+    if (IS("alarm"))
+        return !(ONE("rm") || (digit && strchr(one, ':') && !strstr(line, " am") && !strstr(line, " pm") && !strpbrk(one, "amp")));
+    if (IS("date"))
+        return !digit && !ONE("sync");
+    if (IS("cal"))
+        return !ONE("add") || !strpbrk(line, "0123456789") || !strstr(line, "-");
+    if (IS("tz"))
+        return !digit && one[0] != '+' && one[0] != '-';
+    if (IS("brightness"))
+        return !digit;
+    if (IS("calc"))
+        return strstr(line, " times ") || strstr(line, " plus ") || strstr(line, " minus ") || strstr(line, " divided ") || strstr(line, " by ") || strstr(line, " of ");
+    if (IS("wifi"))
+        return little || count > 1;
+    if (IS("bt"))
+        return !(count == 1 && (ONE("pair") || ONE("off") || ONE("sound"))) && !(count == 2 && !strcmp(line, "bt sound off"));
+    if (IS("ssh"))
+        return !strchr(one, '@') && !ONE("key");
+    if (IS("mail"))
+        return !(digit || ONE("thread") || ONE("reply") || ONE("new") || ONE("send") || ONE("login"));
+    if (IS("web") || IS("get"))
+        return !strchr(one, '.') && !strchr(one, ':');
+    if (IS("update"))
+        return !file;
+    if (IS("help"))
+        return little || count > 1;
+    if (IS("more") || IS("head") || IS("wc"))
+        return !file && !digit;
+    if (IS("share") || IS("edit") || IS("run") || IS("ping"))
+        return little || (count > 1 && (file || !IS("run")));
+    return little; /* ls cd cat cp mv rm mkdir tg */
+#undef IS
+#undef ONE
 }
 
 static void cmd_do(void)
 {
-    term_puts("do: say what you want, for example: do am i online\n"); /* only `do` alone: see plain_words */
+    term_puts("just type what you want, for example: play some jazz and set a timer for 10 minutes\n");
 }
 
 static void cmd_clock(void)
@@ -1302,25 +1256,29 @@ static int is_filter(const char *name) /* with a file after it, it can come firs
     return !strcmp(name, "grep") || !strcmp(name, "head") || !strcmp(name, "wc") || !strcmp(name, "more");
 }
 
-/* A line of 2+ words that starts with `do` or with no command is plain language. It is taken before parse(), so that
-   an apostrophe (don't) is not an open quote. */
-/* noinline: run_line stays on the stack while a command runs, these buffers must not */
-__attribute__((noinline)) static int plain_words(void)
+/* A typed line that is plain language, not a command. It is taken before parse(), so that an apostrophe (don't) is not an
+   open quote. The lines it becomes are run as commands, never read as a sentence again. */
+static int plain_words(void)
 {
     const char *p = sh.line + strspn(sh.line, " ");
     size_t n = strcspn(p, " ");
     const char *rest = p + n + strspn(p + n, " ");
-    if (!*rest || strpbrk(p, ">|"))
+    if (!*p || strpbrk(p, ">|"))
         return 0;
-    if (n != 2 || memcmp(p, "do", 2)) {
-        char first[8] = "";
-        if (n < sizeof first)
-            memcpy(first, p, n), first[n] = '\0';
-        if (is_filter(first) || find_command(p, n) >= 0 || find_app(p, n) >= 0)
-            return 0;
-        rest = p;
+    if (n == 2 && !memcmp(p, "do", 2) && *rest) {
+        if (!say(rest, 0))
+            term_puts("not sure what you mean (try help)\n");
+        return 1;
     }
-    say(rest);
+    char first[8] = "";
+    if (n < sizeof first)
+        memcpy(first, p, n), first[n] = '\0';
+    if (is_filter(first) || find_command(p, n) >= 0 || find_app(p, n) >= 0)
+        return is_sentence(p) && say(p, 0);
+    if (!*rest)
+        return say(p, 60); /* one word: "calendar", or a command with a slip in it */
+    if (!say(p, 0))
+        term_puts("not sure what you mean (try help)\n");
     return 1;
 }
 
@@ -1351,7 +1309,7 @@ static int add_filter(int at, int n) /* the words at.. as a filter */
 static void run_line(void)
 {
     static char cat[] = "cat";
-    if (plain_words() || !parse())
+    if (!parse())
         return;
     if (sh.all == 0) {
         if (sh.redirect)
@@ -1440,7 +1398,13 @@ void shell_run(void)
     update_boot(); /* before anything that may save a file */
     clock_load();
     net_bt_alone();
-    while (!sh.quit && read_line())
+    while (!sh.quit && read_line()) {
+        if (plain_words())
+            continue;
+        snprintf(plain.sentence, sizeof plain.sentence, "%s", sh.line); /* parse() cuts sh.line */
         run_line();
+        if (plain.sentence[0])
+            words_remember(&plain.about, plain.sentence); /* "delete it" may come next */
+    }
     term_flush();
 }

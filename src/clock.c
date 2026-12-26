@@ -27,6 +27,7 @@ static struct {
     int loaded; /* the time zone is known */
     int from;   /* who set the clock since the start: 0 nobody, NETWORK or HAND */
     int ringing;
+    int light;  /* the screen's brightness, 0: never set */
     char banner[64];
     char file[ALERTS * (TEXT + 32) + 32];
 } ck;
@@ -424,6 +425,23 @@ static void date_cmd(int argc, char **argv)
     say(when);
 }
 
+/* For words.c: the only timer and the only alarm (0: none or several), and the light. */
+void clock_numbers(int *timer, int *alarm, int *light)
+{
+    int timers = 0, alarms = 0;
+    *timer = *alarm = 0;
+    for (int i = 0; i < ALERTS; i++)
+        if (ck.a[i].used && ck.a[i].kind == TIMER)
+            *timer = i + 1, timers++;
+        else if (ck.a[i].used && ck.a[i].kind != EVENT)
+            *alarm = i + 1, alarms++;
+    if (timers != 1)
+        *timer = 0;
+    if (alarms != 1)
+        *alarm = 0;
+    *light = ck.light ? ck.light : 100;
+}
+
 void clock_cmd(int argc, char **argv)
 {
     const char *cmd = argv[0];
@@ -451,6 +469,8 @@ void clock_cmd(int argc, char **argv)
             say("brightness: a number from 5 to 100");
         else if (plat_brightness(p) != PLAT_OK)
             say("brightness: needs the Pico");
+        else
+            ck.light = p;
     } else if (!strcmp(cmd, "stopwatch")) {
         stopwatch();
     } else if (argc == 3 && !strcmp(argv[1], "rm")) {
