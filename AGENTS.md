@@ -28,7 +28,7 @@ Over SSH the Pico's screen is the terminal: TERM `vt220` (in every Linux terminf
 no alternate screen, `?1049` still works for programs that send it). `console.c` does its sequences and the usual xterm ones; `?` answers (`6n`, `c`) go
 back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` runs the console alone (tests `test_term_*` in `tests/sim.py`, with a fuzz one).
 Sound over Bluetooth: `bt sound` (`off`) pairs headphones or a speaker (nearest audio device; saved in BTstack's flash bank, tag `PSND`; the keyboard's key
-and theirs never replace each other). `play` plays songs on them: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
+and theirs never replace each other). `play` plays songs and videos' sound on them: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
 tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source; needs `pico_btstack_sbc_encoder`). No play or volume keys from
 the headphones. `may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Debug lines on USB start with `sound:`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
@@ -43,8 +43,8 @@ Video, songs, pictures: one app, `play` (repo pico-player, `../player`: `play.c`
 never play together, so they share one block of it (`mem` in `play.c`).
 Video: `play` or `yt` asks what to search (or with WORDS; a number picks one, n and p turn pages, / a new search), `play "LINK"` plays a link (as a phone shares
 them: `ytlink.h`); Esc while loading gives the words back; q stops, b goes back to the list, space pauses, left/right jump 10 s, up/down 60 s. Typed through
-`picoos`. The Pico itself downloads and plays it (144p H.264, whole video; sound on the Mac with mpv, held to the time `play` reports twice a second) as it
-arrives: nothing is saved, core 0 fetches into an 8 KB ring, core 1 decodes; a Mac on the cable adds only the sound. No video sound on headphones.
+`picoos`. The Pico itself downloads and plays it (144p H.264, whole video; sound on the headphones `bt sound` saved, else on the Mac with mpv, held to the time `play` reports twice a second) as it
+arrives: nothing is saved, core 0 fetches into an 8 KB ring, core 1 decodes; a Mac on the cable adds only the sound.
 Sound with no terminal: `picoos sound` (`off`) = a launchd agent running `kbd.py listen`; it leaves the port to a `picoos` in a terminal (`~/.cache/picoos/lock`) and restarts itself when `kbd.py` changes.
 
 Music: `music [WORDS]` = YouTube Music songs, no account: the same 3x3 picture grid as `yt` (covers; moving redraws only the two cells). Its query is marked with
@@ -162,8 +162,7 @@ stay fixed. The radio's interrupt uses the heap too, so the C library's heap loc
 Stack: 4 KB in scratch Y, running on into scratch X (4 KB, kept empty: core 1 is not used; `pico/report.py` fails if something lands there). A command
 stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers out of the frames on that way.
 
-A video's sound on headphones does not fit yet (measured 2026-12-26, yt144.mp4): `play` has 176 bytes free, the decoder 6 KB of its 116 KB, the sound of
-`music` needs about 52 KB. `mem` after a video shows the most heap it used: what the heap never needs is the one place left to take it from.
+`mem` after `yt`, `music` or `pins` also shows the most heap it used, of what was free below it.
 
 ## Checklist
 - [x] 1 shell + files + editor (host)
