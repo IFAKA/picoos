@@ -5,8 +5,17 @@
  * SIM_IDLE=[from:]ms: no key comes before then (from then on). SIM_BT=1: a keyboard answers. SIM_BT_SAVED=1: one is remembered.
  * SIM_BUTTON=ms: the white button is held until then. SIM_TIME=seconds: what the time server says once Wi-Fi is up.
  * Usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]
- * --cut N: power fails during the Nth erase or program (half done), exit 9. */
+ * --cut N: power fails during the Nth erase or program (half done), exit 9.
+ * Built with -DSIM_NET (tests/e2e.py): keys arrive when they are typed, TCP goes to this Mac only, and SIGUSR1 writes
+ * the screen to $SIM_SHOTS.ppm and its text to $SIM_SHOTS.txt. */
 #include <fcntl.h>
+#ifdef SIM_NET
+#include <arpa/inet.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +63,38 @@ static void dump(void) /* the screen when the keys ran out */
     }
     fclose(f);
 }
+
+#ifdef SIM_NET
+/* test code: the driver only asks when the screen is quiet */
+static void shot(int sig)
+{
+    (void)sig;
+    const char *to = getenv("SIM_SHOTS");
+    char name[1024], done_name[1024], row[CON_COLS];
+    if (!to)
+        return;
+    snprintf(name, sizeof name, "%s.tmp", to);
+    FILE *f = fopen(name, "wb");
+    fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
+    for (int y = 0; y < LCD_H; y++)
+        for (int x = 0; x < LCD_W; x++) {
+            unsigned v = (unsigned)screen[y][x][0] << 8 | screen[y][x][1];
+            unsigned char rgb[3] = { (unsigned char)((v >> 11) * 255 / 31), (unsigned char)((v >> 5 & 63) * 255 / 63),
+                                     (unsigned char)((v & 31) * 255 / 31) };
+            fwrite(rgb, 1, 3, f);
+        }
+    fclose(f);
+    snprintf(done_name, sizeof done_name, "%s.ppm", to);
+    rename(name, done_name);
+    f = fopen(name, "wb");
+    for (int r = 0; r < CON_ROWS; r++) {
+        fwrite(row, 1, (size_t)console_row(r, row, CON_COLS), f); /* a code may be '\n': no separators */
+    }
+    fclose(f);
+    snprintf(done_name, sizeof done_name, "%s.txt", to);
+    rename(name, done_name);
+}
+#endif
 
 void lcd_io_reset(void) { memset(screen, 0x5A, sizeof screen); }
 void lcd_io_sleep(int ms) { (void)ms; }
@@ -185,6 +226,100 @@ int plat_read_byte(int timeout_ms) { (void)timeout_ms; return -1; }
 void plat_speed(int fast) { (void)fast; }
 void plat_pixels(const uint8_t *px, size_t n) { (void)px; (void)n; }
 
+#ifdef SIM_NET
+unsigned plat_millis(void);
+/* As plat_pico.c answers, but only this Mac can be reached: every other name is unknown, as with no DNS. */
+static int tcp = -1, listener = -1;
+
+int plat_tcp_open(const char *host, int port)
+{
+    if (wifi != PLAT_WIFI_UP)
+        return PLAT_ENODEV;
+    plat_tcp_close();
+    if (strcmp(host, "127.0.0.1") && strcmp(host, "localhost"))
+        return PLAT_ENOENT;
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons((uint16_t)port) };
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    tcp = socket(AF_INET, SOCK_STREAM, 0);
+    if (tcp < 0 || connect(tcp, (struct sockaddr *)&a, sizeof a)) {
+        plat_tcp_close();
+        return PLAT_ETIMEDOUT;
+    }
+    return PLAT_OK;
+}
+
+int plat_tcp_send(const void *p, size_t n) { return tcp >= 0 && send(tcp, p, n, 0) == (ssize_t)n ? PLAT_OK : PLAT_EIO; }
+
+/* a signal (the screen picture) must not end a wait */
+static int wait_for(int fd, int ms)
+{
+    struct pollfd f = { .fd = fd, .events = POLLIN };
+    unsigned from = plat_millis();
+    for (;;) {
+        int left = ms < 0 ? -1 : ms - (int)(plat_millis() - from);
+        int r = poll(&f, 1, ms < 0 || left > 0 ? left : 0);
+        if (r >= 0)
+            return r > 0;
+    }
+}
+
+long plat_tcp_recv(void *p, size_t n, int ms)
+{
+    if (tcp < 0)
+        return -1;
+    if (!wait_for(tcp, ms))
+        return 0;
+    ssize_t got = recv(tcp, p, n, 0);
+    return got > 0 ? (long)got : -1;
+}
+
+void plat_tcp_close(void)
+{
+    if (tcp >= 0)
+        close(tcp);
+    tcp = -1;
+}
+
+int plat_tcp_listen(int port, char ip[16])
+{
+    struct sockaddr_in a = { .sin_family = AF_INET };
+    socklen_t len = sizeof a;
+    (void)port; /* a free one */
+    ip[0] = '\0';
+    if (wifi != PLAT_WIFI_UP)
+        return PLAT_ENODEV;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener < 0 || bind(listener, (struct sockaddr *)&a, sizeof a) || listen(listener, 4) ||
+        getsockname(listener, (struct sockaddr *)&a, &len))
+        return PLAT_EIO;
+    strcpy(ip, "127.0.0.1");
+    return ntohs(a.sin_port);
+}
+
+int plat_tcp_accept(int ms)
+{
+    plat_tcp_close();
+    if (!wait_for(listener, ms))
+        return 0;
+    tcp = accept(listener, NULL, NULL);
+    return tcp >= 0;
+}
+
+void plat_tcp_unlisten(void)
+{
+    if (listener >= 0)
+        close(listener);
+    listener = -1;
+}
+
+int plat_random(void *p, size_t n) { arc4random_buf(p, n); return PLAT_OK; }
+int plat_poll_byte(void)
+{
+    unsigned char c;
+    return wait_for(0, 0) && read(0, &c, 1) == 1 ? c : -1;
+}
+#else
 int plat_tcp_open(const char *host, int port) { (void)host; (void)port; return PLAT_ENODEV; }
 int plat_tcp_send(const void *p, size_t n) { (void)p; (void)n; return PLAT_EIO; }
 long plat_tcp_recv(void *p, size_t n, int ms) { (void)p; (void)n; (void)ms; return -1; }
@@ -194,6 +329,7 @@ int plat_tcp_accept(int ms) { (void)ms; return 0; }
 void plat_tcp_unlisten(void) {}
 int plat_random(void *p, size_t n) { memset(p, 7, n); return PLAT_OK; }
 int plat_poll_byte(void) { return -1; }
+#endif
 /* SIM_APP=1: slot 1 holds an app named `hello`; starting it prints the words and ends the run. */
 extern const struct guest app_head; /* apps/hello: the app that runs inside, there with SIM_GUEST=1 */
 size_t plat_ram_free(void) { return 0; }
@@ -246,7 +382,20 @@ int plat_video(const char *url)
 void plat_queue_clear(void) { }
 void plat_search(const char *query) { (void)query; }
 void plat_wifi_ip(char ip[16]) { strcpy(ip, "10.0.0.7"); }
+#ifdef SIM_NET
+/* real time on top of the pretend one, so that network time limits end */
+unsigned plat_millis(void)
+{
+    static struct timeval first;
+    struct timeval t;
+    gettimeofday(&t, NULL);
+    if (!first.tv_sec)
+        first = t;
+    return now_ms + (unsigned)((t.tv_sec - first.tv_sec) * 1000 + (t.tv_usec - first.tv_usec) / 1000);
+}
+#else
 unsigned plat_millis(void) { return now_ms; }
+#endif
 void plat_sleep(unsigned ms) { now_ms += ms; }
 
 int plat_ping(const char *host, char ip[16])
@@ -261,6 +410,18 @@ int plat_ping(const char *host, char ip[16])
 static int read_byte(int timeout_ms)
 {
     unsigned char c;
+#ifdef SIM_NET
+    if (timeout_ms < 0) {
+        while (!wait_for(0, 100))
+            net_tick();
+    } else if (!wait_for(0, timeout_ms)) {
+        return -1;
+    }
+    if (read(0, &c, 1) == 1)
+        return c;
+    dump();
+    exit(0);
+#endif
     if (timeout_ms < 0) {
         now_ms += 1000;
         net_tick();
@@ -275,6 +436,12 @@ static int read_byte(int timeout_ms)
 
 int plat_key_ready(int ms)
 {
+#ifdef SIM_NET
+    if (wait_for(0, ms))
+        return 1;
+    net_tick();
+    return 0;
+#endif
     const char *idle = getenv("SIM_IDLE");
     const char *to = idle ? strchr(idle, ':') : NULL;
     if (!idle || (to && now_ms < (unsigned)atol(idle)) || now_ms >= (unsigned)atol(to ? to + 1 : idle))
@@ -289,8 +456,8 @@ int plat_button(void)
     return held && now_ms < (unsigned)atol(held);
 }
 static long long time_base;
-long long plat_time(void) { return time_base + now_ms / 1000; }
-void plat_time_set(long long t) { time_base = t - now_ms / 1000; }
+long long plat_time(void) { return time_base + plat_millis() / 1000; }
+void plat_time_set(long long t) { time_base = t - plat_millis() / 1000; }
 long long plat_net_time(void)
 {
     static int told;
@@ -348,6 +515,11 @@ int main(int argc, char **argv)
     if (fresh)
         memset(flash, 0xFF, FFS_REGION);
     screen_path = argv[2];
+#ifdef SIM_NET
+    struct sigaction act = { .sa_handler = shot, .sa_flags = SA_RESTART };
+    sigaction(SIGUSR1, &act, NULL);
+    signal(SIGPIPE, SIG_IGN);
+#endif
     if (argc == 5)
         cut = atol(argv[4]);
     console_init();

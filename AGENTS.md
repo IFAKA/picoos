@@ -131,6 +131,8 @@ Code: `src/plat.h` is the only door to the machine; `src/plat_posix.c` is the on
 the `src/*_pico.c` files the only ones with Pico SDK headers. Pico screen: `console.c` (53x30 cells, only changed cells are
 sent) over `lcd.c`; files: `flashfs.c`. `tests/sim.c` + `tests/sim.py` run those on the Mac with fake screen and flash
 (screen picture: `build/sim/screen.png`).
+User journeys: `make e2e` (`J="web mail"` for some; 25 s all) types them into the same sim, with real keys and pretend servers, and keeps every screen in
+`build/e2e/JOURNEY/` (`report.txt`, a picture per step). `tests/e2e.py`; not part of `check`. It fails only when an expected text does not come: read the screens.
 
 Pico files: 2 MB of flash at 1 MB, two 1 MB slots (how and why: the top of `flashfs.c`). The slot in use holds a snapshot of all files and a journal behind
 it: a change appends its new data and the whole directory (header page last), so power loss leaves the old or the new files. Only when an entry does not fit,

@@ -49,6 +49,14 @@ build/sim/picoos-sim: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/f
 	@mkdir -p build/sim
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -o $@ $(SIM_SRC) $(MBEDLIB) -lm
 
+# the same with real keys and TCP to this Mac, for the user journeys (tests/e2e.py, not part of `check`)
+build/sim/picoos-e2e: $(SIM_SRC) $(HDR) src/core.h src/console.h src/lcd.h src/flashfs.h src/font5x7.h $(MBEDLIB) Makefile
+	@mkdir -p build/sim
+	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) $(CPPFLAGS) -DSIM_NET -DASK_TEST -o $@ $(SIM_SRC) $(MBEDLIB) -lm
+
+e2e: build/sim/picoos-e2e
+	python3 tests/e2e.py build/sim/picoos-e2e $(J)
+
 build/ytlink-test: tests/ytlink.c src/ytlink.h Makefile
 	@mkdir -p build
 	$(CC) $(filter-out -O2 -Wframe-larger-than=%,$(CFLAGS)) $(SAN) -Isrc -o $@ tests/ytlink.c
@@ -150,4 +158,4 @@ release: browser
 clean:
 	rm -rf build picoos-mac
 
-.PHONY: all run check $(CHECKS) clean pico hello music release browser update-files
+.PHONY: all run check e2e $(CHECKS) clean pico hello music release browser update-files
