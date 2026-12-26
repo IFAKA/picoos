@@ -945,6 +945,7 @@ void __aeabi_unwind_cpp_pr0(void) {}
 
 static char *heap_top;
 static uintptr_t heap_end = GUEST_RAM;
+static size_t heap_most, heap_room; /* while `play` runs: what the heap reached, what it may */
 
 /* The heap (replaces the SDK's _sbrk) ends where the apps' RAM starts, so an open app or editor is never overwritten. */
 void *_sbrk(int incr)
@@ -954,6 +955,8 @@ void *_sbrk(int incr)
     if ((uintptr_t)was + incr > heap_end)
         return (void *)-1;
     heap_top = was + incr;
+    if (heap_end < GUEST_RAM && (size_t)(heap_top - &end) > heap_most)
+        heap_most = (size_t)(heap_top - &end);
     return was;
 }
 
@@ -963,7 +966,18 @@ int plat_app_memory(uintptr_t from)
     if (from < GUEST_RAM_LOW || from > GUEST_RAM || (uintptr_t)sbrk(0) > from)
         return 0;
     heap_end = from;
+    if (from < GUEST_RAM) { /* `play`, which starts lower than the others */
+        extern char end;
+        heap_most = (size_t)((char *)sbrk(0) - &end);
+        heap_room = from - (uintptr_t)&end;
+    }
     return 1;
+}
+
+size_t plat_heap_most(size_t *room)
+{
+    *room = heap_room;
+    return heap_most;
 }
 
 /* What pico/CMakeLists.txt puts together in .bss: nl, lang, find, ssh. */

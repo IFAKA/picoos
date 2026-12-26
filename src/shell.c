@@ -649,6 +649,11 @@ static void cmd_mem(void)
              (unsigned)(shell + term + net + ssh + nlram + clk + lang + files + find + mail_ram() + tg_ram()), (unsigned)edit, (unsigned)web,
              (unsigned)mail_lent(), (unsigned)ask_ram(), (unsigned)tg_lent());
     term_puts(text);
+    size_t room, most = plat_heap_most(&room);
+    if (most) {
+        snprintf(text, sizeof text, "heap in the last video: %u of %u\n", (unsigned)most, (unsigned)room);
+        term_puts(text);
+    }
 }
 
 static void cmd_wifi(void)

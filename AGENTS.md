@@ -162,6 +162,9 @@ stay fixed. The radio's interrupt uses the heap too, so the C library's heap loc
 Stack: 4 KB in scratch Y, running on into scratch X (4 KB, kept empty: core 1 is not used; `pico/report.py` fails if something lands there). A command
 stays under `run_line`'s frame, twice for `ask` > `web` > TLS: keep big buffers out of the frames on that way.
 
+A video's sound on headphones does not fit yet (measured 2026-12-26, yt144.mp4): `play` has 176 bytes free, the decoder 6 KB of its 116 KB, the sound of
+`music` needs about 52 KB. `mem` after a video shows the most heap it used: what the heap never needs is the one place left to take it from.
+
 ## Checklist
 - [x] 1 shell + files + editor (host)
 - [x] 2 own small Claude agent (`ask`; tested on the Mac with a pretend Claude, and up to "key not accepted" on the real one; not on the board yet)

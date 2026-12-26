@@ -133,6 +133,7 @@ int plat_browse(const char *what);
 #define APP_GUEST 2   /* the example */
 #define PLAT_APPS 3
 int plat_app_memory(uintptr_t from);           /* the heap ends at `from` from now; 0 = it is already past it */
+size_t plat_heap_most(size_t *room);           /* the heap's peak in the last `play`, of `room`; 0 = none since the start */
 void *plat_lend(size_t *n);                    /* core.h's lend */
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes);
 void plat_core1_stop(void);

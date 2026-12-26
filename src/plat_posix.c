@@ -416,6 +416,7 @@ int plat_bt_sound_forget(void) { return PLAT_ENODEV; }
 int plat_button(void) { return 0; }
 int plat_app(int slot, struct app_label *out) { (void)slot; (void)out; return 0; }
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
+size_t plat_heap_most(size_t *room) { *room = 0; return 0; }
 void *plat_lend(size_t *n) { *n = 0; return NULL; }
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes) { (void)fn; (void)stack; (void)bytes; return 0; }
 void plat_core1_stop(void) {}
