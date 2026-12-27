@@ -175,7 +175,8 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         follow();
         if (!snd.avrcp) {
             uint16_t cid;
-            avrcp_connect(snd.addr, &cid); /* refused if they called first: then we have it */
+            status = avrcp_connect(snd.addr, &cid); /* refused if they called first: then we have it */
+            printf("sound: volume link asked (0x%02x)\n", status); /* MEASURING */
         }
         break;
     case A2DP_SUBEVENT_STREAM_STARTED:
@@ -223,6 +224,7 @@ static void on_avrcp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
     switch (hci_event_avrcp_meta_get_subevent_code(e)) {
     case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED:
         avrcp_subevent_connection_established_get_bd_addr(e, who);
+        printf("sound: volume link (0x%02x)\n", avrcp_subevent_connection_established_get_status(e)); /* MEASURING */
         if (avrcp_subevent_connection_established_get_status(e) == ERROR_CODE_SUCCESS && !bd_addr_cmp(who, snd.addr)) {
             snd.avrcp = avrcp_subevent_connection_established_get_avrcp_cid(e);
             snd.volume_sent = -1;
@@ -249,8 +251,11 @@ static void on_avrcp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
 static void volume(void)
 {
     int p = ring_percent();
-    if (snd.avrcp && p != snd.volume_sent
-        && avrcp_controller_set_absolute_volume(snd.avrcp, (uint8_t)(p * 127 / 100)) == ERROR_CODE_SUCCESS)
+    if (!snd.avrcp || p == snd.volume_sent)
+        return;
+    uint8_t status = avrcp_controller_set_absolute_volume(snd.avrcp, (uint8_t)(p * 127 / 100));
+    printf("sound: volume %d sent (0x%02x)\n", p, status); /* MEASURING */
+    if (status == ERROR_CODE_SUCCESS)
         snd.volume_sent = p;
 }
 
@@ -273,6 +278,8 @@ static void add_service(void)
     avrcp_register_packet_handler(on_avrcp);
     avrcp_controller_init();
     avrcp_controller_register_packet_handler(on_avrcp);
+    avrcp_target_init(); /* BTstack opens both halves of the link: each needs a handler */
+    avrcp_target_register_packet_handler(on_avrcp);
     avrcp_controller_create_sdp_record(volume_record, sdp_create_service_record_handle(),
         1 << AVRCP_CONTROLLER_SUPPORTED_FEATURE_CATEGORY_MONITOR_OR_AMPLIFIER, NULL, NULL);
     sdp_register_service(volume_record);

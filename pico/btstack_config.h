@@ -11,7 +11,7 @@
 #define MAX_NR_AVDTP_CONNECTIONS 1
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
 #define MAX_NR_SERVICE_RECORD_ITEMS 2
-#define MAX_NR_AVRCP_CONNECTIONS 1
+#define MAX_NR_AVRCP_CONNECTIONS 2 /* one link is two of them: controller and target */
 #define SDP_RESPONSE_BUFFER_SIZE 256 /* what we say about ourselves is under 200 bytes */
 #define MAX_NR_BTSTACK_LINK_KEY_DB_MEMORY_ENTRIES 2
 #define MAX_NR_CONTROLLER_ACL_BUFFERS 3
