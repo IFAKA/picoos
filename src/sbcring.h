@@ -26,7 +26,9 @@ int ring_packet(uint8_t *out, int max, uint32_t *stamp, int *marker);
 /* MEASURING: AAC as it is in place of SBC, from the next ring_init() on. A frame may take several packets; *marker
  * is 1 on its last one (always 0 for SBC). */
 void ring_aac(int on);
-void ring_no_aac(void); /* these headphones have none: SBC from the next ring_init() on */
+void ring_no_aac(void);
+int ring_percent(void);                      /* what sound_volume() last gave */
+void ring_absolute(int on);                  /* 1: the headphones turn themselves down, so SBC is made at full */ /* these headphones have none: SBC from the next ring_init() on */
 int ring_is_aac(void); /* what the ring holds now */
 
 #endif

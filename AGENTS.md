@@ -29,7 +29,7 @@ no alternate screen, `?1049` still works for programs that send it). `console.c`
 back to the server only during ssh (`plat_screen_reply`). `picoos-sim --term` runs the console alone (tests `test_term_*` in `tests/sim.py`, with a fuzz one).
 Sound over Bluetooth: `bt sound` (`off`) pairs headphones or a speaker (nearest audio device; saved in BTstack's flash bank, tag `PSND`; the keyboard's key
 and theirs never replace each other). `play` plays songs and videos' sound on them: `src/sound.h` is its door, `src/sound.c` (no BTstack; SBC ring, volume, pacing;
-tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source; needs `pico_btstack_sbc_encoder`). No play or volume keys from
+tests `tests/sound.py`, decoded with ffmpeg) and `src/sound_pico.c` (A2DP source; needs `pico_btstack_sbc_encoder`). `-`/`=` set the headphones' own volume (AVRCP; SBC is made quieter only if they refuse). No play or volume keys from
 the headphones. A video's sound goes to them as the AAC it is (A2DP, `sound_aac()`; no decoding), by itself; songs, and headphones without AAC,
 get SBC (`bt aac off` turns it off until the next start). While a video plays the processor runs at 200 MHz (rated 150) and the video's download
 takes 16 KB of the decoder's idle memory (`film.h`). Itag 139's 22 kHz core sent as it is played at double speed on the earbuds: do not retry.

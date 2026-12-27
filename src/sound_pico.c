@@ -1,5 +1,5 @@
 /* sound.h on the radio: an A2DP source (BTstack) that sends the ring of sound.c to the headphones `bt sound` paired.
- * BTstack moves from cyw43's interrupt; calls from the program take the lwIP lock. No volume or play keys from the headphones (AVRCP): 12 KB of flash more. */
+ * BTstack moves from cyw43's interrupt; calls from the program take the lwIP lock. * AVRCP only to set the headphones' volume (`-` / `=`); no volume or play keys from them. */
 #include <stdio.h>
 
 #include "btstack.h"
@@ -29,12 +29,15 @@ static struct {
     int bitpool;                   /* as the headphones asked, 0: not yet */
     uint32_t told, packets, failed; /* the report on USB: when, and what went out since */
     void *mem;
+    uint16_t avrcp;                /* 0: no volume link */
+    int volume_sent;               /* percent last asked of the headphones, -1: none */
 } snd;
 static uint8_t codec[4];
 static struct out {
     uint8_t packet[PACKET];
 } *out; /* the end of the memory sound_start() was given */
 static uint8_t record[150]; /* BTstack keeps the pointer: it must outlive the memory an app lends */
+static uint8_t volume_record[150];
 
 static const uint8_t capabilities[] = {
     AVDTP_SBC_44100 << 4 | AVDTP_SBC_JOINT_STEREO,
@@ -170,6 +173,10 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
         snd.state = SOUND_READY;
         printf("sound: ready, %d bytes a packet\n", payload());
         follow();
+        if (!snd.avrcp) {
+            uint16_t cid;
+            avrcp_connect(snd.addr, &cid); /* refused if they called first: then we have it */
+        }
         break;
     case A2DP_SUBEVENT_STREAM_STARTED:
         snd.streaming = 1;
@@ -206,6 +213,47 @@ static void on_a2dp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
     }
 }
 
+static void on_avrcp(uint8_t type, uint16_t channel, uint8_t *e, uint16_t size)
+{
+    bd_addr_t who;
+    (void)channel;
+    (void)size;
+    if (type != HCI_EVENT_PACKET || hci_event_packet_get_type(e) != HCI_EVENT_AVRCP_META)
+        return;
+    switch (hci_event_avrcp_meta_get_subevent_code(e)) {
+    case AVRCP_SUBEVENT_CONNECTION_ESTABLISHED:
+        avrcp_subevent_connection_established_get_bd_addr(e, who);
+        if (avrcp_subevent_connection_established_get_status(e) == ERROR_CODE_SUCCESS && !bd_addr_cmp(who, snd.addr)) {
+            snd.avrcp = avrcp_subevent_connection_established_get_avrcp_cid(e);
+            snd.volume_sent = -1;
+        }
+        break;
+    case AVRCP_SUBEVENT_CONNECTION_RELEASED:
+        if (avrcp_subevent_connection_released_get_avrcp_cid(e) == snd.avrcp) {
+            snd.avrcp = 0;
+            ring_absolute(0);
+        }
+        break;
+    case AVRCP_SUBEVENT_SET_ABSOLUTE_VOLUME_RESPONSE: {
+        int ok = avrcp_subevent_set_absolute_volume_response_get_command_type(e) == AVRCP_CTYPE_RESPONSE_ACCEPTED;
+        ring_absolute(ok);
+        printf("sound: volume %d %s\n", snd.volume_sent, ok ? "taken" : "refused");
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+/* Asks the headphones for the volume sound_volume() gave; a busy link is asked again at the next poll. */
+static void volume(void)
+{
+    int p = ring_percent();
+    if (snd.avrcp && p != snd.volume_sent
+        && avrcp_controller_set_absolute_volume(snd.avrcp, (uint8_t)(p * 127 / 100)) == ERROR_CODE_SUCCESS)
+        snd.volume_sent = p;
+}
+
 static void add_service(void)
 {
     a2dp_source_init();
@@ -221,6 +269,13 @@ static void add_service(void)
     sdp_init();
     a2dp_source_create_sdp_record(record, sdp_create_service_record_handle(), AVDTP_SOURCE_FEATURE_MASK_PLAYER, NULL, NULL);
     sdp_register_service(record);
+    avrcp_init();
+    avrcp_register_packet_handler(on_avrcp);
+    avrcp_controller_init();
+    avrcp_controller_register_packet_handler(on_avrcp);
+    avrcp_controller_create_sdp_record(volume_record, sdp_create_service_record_handle(),
+        1 << AVRCP_CONTROLLER_SUPPORTED_FEATURE_CATEGORY_MONITOR_OR_AMPLIFIER, NULL, NULL);
+    sdp_register_service(volume_record);
     gap_set_class_of_device(0x20041C); /* audio source: some headphones look before they call */
     gap_set_page_timeout(0x2000);      /* 5 s: one radio, Wi-Fi waits while we call */
     gap_set_allow_role_switch(false);  /* we lead both links, keyboard and sound */
@@ -259,6 +314,7 @@ static void step(void)
         snd.urgent = hci_send_cmd(&acl_priority, link->con_handle, 0xFF) == ERROR_CODE_SUCCESS;
     follow();
     ask();
+    volume();
     if (snd.want && now_ms() - snd.told >= 5000) { /* for a silent test: what went to the headphones */
         snd.told = now_ms();
         printf("sound: %s, %u packets sent (%u failed), loudest %d of 32767, %u s played\n", snd.streaming ? "streaming" : "not streaming",
@@ -338,6 +394,11 @@ void sound_poll(void)
 
 void sound_stop(void)
 {
+    if (snd.avrcp) {
+        cyw43_arch_lwip_begin();
+        avrcp_disconnect(snd.avrcp);
+        cyw43_arch_lwip_end();
+    }
     if (snd.cid) {
         cyw43_arch_lwip_begin();
         a2dp_source_disconnect(snd.cid);

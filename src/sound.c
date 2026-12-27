@@ -57,9 +57,15 @@ void ring_bitpool(int bitpool)
     atomic_store(&ring.bitpool, bitpool > SBC_BITPOOL ? SBC_BITPOOL : bitpool < 2 ? 2 : bitpool);
 }
 
+/* Headphones that take a volume (AVRCP) are turned down there, the only way for AAC sent as it is; else SBC is made quieter. */
+static int percent_now = 100, absolute;
+int ring_percent(void) { return percent_now; }
+void ring_absolute(int on) { absolute = on; }
+
 void sound_volume(int percent)
 {
     int p = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    percent_now = p;
     atomic_store(&ring.gain, 10000 - p * p); /* squared: even steps to the ear. Kept as what is taken off: 0 = full */
 }
 
@@ -95,7 +101,7 @@ int sound_room(void)
 void sound_write(const int16_t *lr, int n)
 {
     uint32_t head = atomic_load_explicit(&ring.head, memory_order_relaxed);
-    int gain = 10000 - atomic_load(&ring.gain);
+    int gain = absolute ? 10000 : 10000 - atomic_load(&ring.gain);
     struct ring_work *work = ring.work;
     if (ring.aac)
         return;
