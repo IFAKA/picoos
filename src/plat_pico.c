@@ -24,6 +24,7 @@
 #include "lwip/inet_chksum.h"
 #include "lwip/raw.h"
 #include "lwip/tcp.h"
+#include "lwip/priv/tcp_priv.h" /* nudge() */
 #include "lwip/udp.h"
 #include "pico/rand.h"
 #include "pico/aon_timer.h"
@@ -539,11 +540,26 @@ static err_t tcp_open_done(void *arg, struct tcp_pcb *pcb, err_t err)
     return ERR_OK;
 }
 
+/* A video stands still when its request for the next piece is lost on the way up (the radio is shared with Bluetooth) and
+ * waits for TCP's clock. So while a video plays, what is not answered after a quarter second goes again, 6 times at most. */
+static uint32_t heard, nudged;
+
+static void nudge(void)
+{
+    uint32_t now = to_ms_since_boot(get_absolute_time());
+    if (!fast || !net_tcp.pcb || !net_tcp.pcb->unacked || net_tcp.pcb->nrtx >= 6 || now - heard < 250 || now - nudged < 250)
+        return;
+    nudged = now;
+    tcp_rexmit(net_tcp.pcb);
+    tcp_output(net_tcp.pcb);
+}
+
 static err_t tcp_data(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
     (void)arg;
     (void)pcb;
     (void)err;
+    heard = to_ms_since_boot(get_absolute_time());
     if (!p)
         net_tcp.closed = 1;
     else if (net_tcp.rx)
@@ -655,6 +671,8 @@ long plat_tcp_recv(void *p, size_t n, int ms)
             if (net_tcp.pcb)
                 tcp_recved(net_tcp.pcb, got);
         }
+        if (!got)
+            nudge();
         cyw43_arch_lwip_end();
         if (got)
             return got;
