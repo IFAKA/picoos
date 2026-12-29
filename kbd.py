@@ -9,7 +9,7 @@
 
 Once connected, type `help` to see what the Pico itself can do.
 The sound of a video plays on this computer (needs mpv)."""
-import errno, fcntl, glob, json, os, plistlib, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty
+import base64, errno, fcntl, glob, json, os, plistlib, re, select, shutil, signal, socket, subprocess, sys, tempfile, termios, time, tty, wave
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PORTS = "/dev/cu.usbmodem*"
@@ -356,6 +356,20 @@ class Sound:
         self.playing, self.told, self.heard, self.moved = False, False, 0.0, 0.0
 
 
+def speak(samples):
+    """What `say` sent, out of this computer's speaker. Does not wait."""
+    path = os.path.join(os.path.dirname(LOCK), "say.wav")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as out:
+        out.setparams((1, 2, 16000, 0, "NONE", ""))
+        out.writeframes(samples)
+    player = shutil.which("afplay") or shutil.which("aplay")
+    if player:
+        subprocess.Popen([player, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        print("\r\npicoos: no sound (no afplay)", end="\r\n")
+
+
 class Video:
     """The Pico plays a video by itself: this Mac, when it listens, only plays the sound."""
     SND = re.compile(rb"\x1b\]7777;(snd|alt);([^\x07]{1,300})\x07")  # the Pico plays this video by itself: this Mac only plays the sound
@@ -366,8 +380,11 @@ class Video:
     VOLUME = re.compile(rb"\x1b\]7777;v;([+-])\x07")
     LINK = re.compile(rb"https://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/[A-Za-z0-9_\-/?=&.%]+")
 
+    SAY = re.compile(rb"\x1b\]7777;(say;([A-Za-z0-9+/=]*)|said)\x07")  # `say`: 16 kHz mono 16 bit, in parts
+
     def __init__(self):
         self.run, self.seen, self.sound = None, b"", Sound()
+        self.speech = bytearray()
 
     def watch(self, data, port):
         self.seen += data
@@ -377,6 +394,15 @@ class Video:
         if times := list(self.TIME.finditer(self.seen)):
             self.sound.at(int(times[-1][1]) / 1000)
             self.seen = self.seen[times[-1].end():]
+        while found := self.SAY.search(self.seen):
+            self.seen = self.seen[:found.start()] + self.seen[found.end():]
+            if found[1] == b"said":
+                speak(bytes(self.speech))
+                self.speech.clear()
+            elif found[2]:
+                self.speech += base64.b64decode(found[2])
+            else:
+                self.speech.clear()
         while found := self.VOLUME.search(self.seen):
             self.seen = self.seen[:found.start()] + self.seen[found.end():]
             self.sound.louder(5 if found[1] == b"+" else -5)

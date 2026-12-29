@@ -50,6 +50,8 @@ void plat_banner(const char *text); /* over the top row until NULL */
 void plat_status(const char *text); /* in the top right corner of the Pico's screen until NULL; nothing elsewhere */
 int plat_brightness(int percent);   /* 5..100; PLAT_ENODEV without a backlight */
 void plat_write(const char *s, size_t n);
+/* To the computer on the cable only, not the screen. 0: none listens. */
+int plat_usb_write(const char *s, size_t n);
 void plat_screen_size(int *rows, int *cols);
 /* For ssh, where this screen is the far side's terminal: the answers it asked for (where the cursor is, what terminal
  * this is), and 1 while it wants the arrows as ESC O. A terminal of its own does both itself: 0 there. */

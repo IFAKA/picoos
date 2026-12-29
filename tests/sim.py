@@ -190,6 +190,23 @@ def test_bt_says_headphones(flash):
     assert "bt: music plays on Fake Buds" in out, out
 
 
+def test_say(flash):
+    """`say` sends the Mac what tts() makes of the line, and kbd.py gets the same samples out of it."""
+    text = "hola, como estas? ¿Extraordinariamente? el perro y el carro | \"taxi\" > fin"
+    want = subprocess.run([SIM, "--tts", text], capture_output=True, check=True).stdout
+    sent = flash + ".say"
+    out = run(flash, "say %s\r" % text, SIM_SAY=sent)[1]
+    assert "say:" not in out and len(want) > 32000, out
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import kbd
+    got, data = [], open(sent, "rb").read()
+    kbd.speak, video = got.append, kbd.Video()
+    for at in range(0, len(data), 97):  # it arrives in any pieces
+        video.watch(data[at:at + 97], None)
+    assert got == [want], (len(want), [len(g) for g in got])
+    assert "nowhere to play" in run(flash, "say hola\r")[1]
+
+
 def corner(ppm):
     """How many characters the status in the top right corner has."""
     w = int(ppm.split(b"\n", 3)[1].split()[0])

@@ -34,6 +34,9 @@ the headphones. A video's sound goes to them as the AAC it is (A2DP, `sound_aac(
 get SBC (`bt aac off` turns it off until the next start). While a video plays the processor runs at 200 MHz (rated 150) and the video's download
 takes 16 KB of the decoder's idle memory (`film.h`). Itag 139's 22 kHz core sent as it is played at double speed on the earbuds: do not retry.
 `may_connect()` (`bt_pico.c`): only a saved device, or the one being paired, gets a connection. Debug lines on USB start with `sound:`.
+Speech: `say TEXT` speaks Spanish (`say.c`; `tts.c` + `voice.h` are copied from github.com/IFAKA/tiny-spanish-tts, 16 kHz, integers only; do not
+change their sound). The whole rest of the line is the text (no quotes, pipes or `>`). It plays on the `bt sound` headphones, else the Mac on the
+cable plays it (`ESC ]7777;say;BASE64 BEL` parts, then `said`; `kbd.py`, also `listen`). Its buffers are in the lent RAM. Test: `test_say` in `tests/sim.py`.
 Letters: the font also has ñ Ñ á é í ó ú ü ¿ ¡, box lines, █ ░ · … and arrows (`src/glyphs.h`: codes 1-29 in a cell, pictures in
 `font5x7.h`). Text is UTF-8 everywhere; the console turns it into cells (`text()` in `console.c`: wide characters take 2 cells, marks 0,
 other lines become the plain ones, the rest `term_ascii()`). Alt+n a e i o u y / 1 (Shift+n: Ñ) types them in the prompt, the editor, `play`'s search box and the browser's address and find lines (`keys.c`, `KEY_LETTER`); inside `ssh` Alt stays Alt.

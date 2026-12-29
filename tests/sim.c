@@ -30,6 +30,7 @@
 #include "lcd.h"
 #include "os.h"
 #include "sound.h"
+short *tts(const char *text, short *out);
 
 static uint8_t *flash;
 static uint8_t screen[LCD_H][LCD_W][2];
@@ -217,6 +218,16 @@ void sound_stop(void) {}
 int sound_room(void) { return 0; }
 void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 int sound_aac(const uint8_t *au, int n) { (void)au; (void)n; return 0; }
+/* SIM_SAY=file: a computer is on the cable; what goes to it only lands there */
+int plat_usb_write(const char *s, size_t n)
+{
+    FILE *f = getenv("SIM_SAY") ? fopen(getenv("SIM_SAY"), "ab") : NULL;
+    if (!f)
+        return 0;
+    fwrite(s, 1, n, f);
+    fclose(f);
+    return 1;
+}
 int plat_bt_sound_aac(int on) { (void)on; return PLAT_OK; }
 
 int plat_app_memory(uintptr_t from) { (void)from; return 1; }
@@ -483,6 +494,11 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--term"))
         return terminal();
+    if (argc == 3 && !strcmp(argv[1], "--tts")) { /* what `say` must give: tts() of it all at once */
+        static short out[1 << 20];
+        fwrite(out, 2, (size_t)(tts(argv[2], out) - out), stdout);
+        return 0;
+    }
     if (argc != 3 && !(argc == 5 && !strcmp(argv[3], "--cut")))
         die("usage: picoos-sim FLASHFILE SCREEN.ppm [--cut N]");
     int fd = open(argv[1], O_RDWR | O_CREAT, 0644);

@@ -943,6 +943,14 @@ void plat_write(const char *s, size_t n)
     console_write(s, n);
 }
 
+int plat_usb_write(const char *s, size_t n)
+{
+    if (!stdio_usb_connected())
+        return 0;
+    stdio_put_string(s, (int)n, false, false);
+    return 1;
+}
+
 void plat_screen_size(int *rows, int *cols)
 {
     *rows = CON_ROWS;

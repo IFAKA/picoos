@@ -372,6 +372,7 @@ const char shell_help[] =
     "alarm HH:MM [daily] [TEXT]   alarm rm N\n"
     "cal [add YYYY-MM-DD HH:MM TEXT]\n"
     "stopwatch            space lap, q stop\n"
+    "say TEXT             speak Spanish (Esc stops)\n"
     "note [TEXT]          add a line, or edit notes\n"
     "calc 2*(3+4)         calculator\n"
     "web [ADDRESS]        read a page as text\n"
@@ -396,7 +397,7 @@ static const char help_short[] =
     "        find WORDS\n"
     "Write   edit FILE  note [TEXT]  COMMAND > FILE\n"
     "Web     web ADDRESS  search WORDS  get ADDRESS\n"
-    "Talk    mail  tg  ssh NAME@HOST  share\n"
+    "Talk    mail  tg  ssh NAME@HOST  share  say TEXT\n"
     "Watch   play WORDS  music WORDS  pins WORDS\n"
     "Time    date  timer 10m  alarm 7:30  cal  stopwatch\n"
     "Ask     ask WORDS (Claude), or type what you want\n"
@@ -869,7 +870,7 @@ static int say(const char *words, int guess)
 static int is_sentence(const char *line)
 {
     static const char small[] = " the my it a an this that me to for about some all in on and your of please them those what how with from at up is do i no any ";
-    static const char *const always[] = { "clear", "mem", "pwd", "apps", "stopwatch", "exit", "play" }, *const never[] = { "echo", "yt", "music", "pins", "ask", "do", "grep" };
+    static const char *const always[] = { "clear", "mem", "pwd", "apps", "stopwatch", "exit", "play" }, *const never[] = { "echo", "say", "yt", "music", "pins", "ask", "do", "grep" };
     char cmd[12] = "", one[OS_NAME_MAX] = "", spaced[OS_NAME_MAX + 3];
     int count = 0;
     sscanf(line, "%11s %63s", cmd, one);
@@ -935,6 +936,13 @@ static int is_sentence(const char *line)
 static void cmd_do(void)
 {
     term_puts("just type what you want, for example: play some jazz and set a timer for 10 minutes\n");
+}
+
+static void cmd_say(void) /* a quoted "say"; the plain one takes its line whole, in run_line() */
+{
+    char text[OS_LINE_MAX] = "";
+    join_words(text, sizeof text);
+    say_cmd(text);
 }
 
 static void cmd_clock(void)
@@ -1116,7 +1124,7 @@ static const struct {
     { "cal", cmd_clock, '1' }, { "stopwatch", cmd_clock, '!' }, { "brightness", cmd_clock, ' ' }, { "note", cmd_note, ' ' },
     { "find", cmd_find, '-' }, { "web", cmd_web, ' ' }, { "search", cmd_web, ' ' }, { "get", cmd_get, ' ' },
     { "mail", cmd_mail, ' ' }, { "share", cmd_share, '!' }, { "update", cmd_update, '!' },
-    { "calc", cmd_calc, '-' }, { "run", cmd_script, ' ' },
+    { "calc", cmd_calc, '-' }, { "say", cmd_say, '!' }, { "run", cmd_script, ' ' },
 };
 enum { COMMANDS = sizeof commands / sizeof commands[0] };
 
@@ -1311,6 +1319,11 @@ static int add_filter(int at, int n) /* the words at.. as a filter */
 static void run_line(void)
 {
     static char cat[] = "cat";
+    const char *p = sh.line + strspn(sh.line, " ");
+    if (!strncmp(p, "say", 3) && (p[3] == ' ' || !p[3])) {
+        say_cmd(p + 3); /* all of it is spoken: no quotes, no |, no > */
+        return;
+    }
     if (!parse())
         return;
     if (sh.all == 0) {

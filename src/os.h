@@ -75,6 +75,9 @@ int mail_reads(int argc, char **argv); /* 0: this one writes, sends or asks for 
 size_t mail_ram(void);                 /* static */
 size_t mail_lent(void);
 
+/* say.c */
+void say_cmd(const char *text);
+
 /* clock.c: date, alerts (timers, alarms, calendar) and the apps around them */
 void clock_load(void);
 int alerts_tick(void);    /* 1 while a banner is up */

@@ -23,6 +23,7 @@
 
 #include "keys.h"
 #include "plat.h"
+#include "sound.h"
 
 static int root_fd = -1;
 static struct termios saved_tty;
@@ -421,6 +422,18 @@ size_t plat_heap_most(size_t *room) { *room = 0; return 0; }
 void *plat_lend(size_t *n) { *n = 0; return NULL; }
 int plat_core1_start(void (*fn)(void), uint32_t *stack, size_t bytes) { (void)fn; (void)stack; (void)bytes; return 0; }
 void plat_core1_stop(void) {}
+/* `say`: no headphones and no cable here */
+int plat_usb_write(const char *s, size_t n) { (void)s; (void)n; return 0; }
+void sound_start(void *mem, int size) { (void)mem; (void)size; }
+int sound_state(void) { return SOUND_NONE; }
+void sound_play(int on) { (void)on; }
+void sound_drop(void) {}
+uint32_t sound_played(void) { return 0; }
+void sound_poll(void) {}
+void sound_volume(int percent) { (void)percent; }
+void sound_stop(void) {}
+int sound_room(void) { return 0; }
+void sound_write(const int16_t *lr, int n) { (void)lr; (void)n; }
 int plat_read_byte(int timeout_ms) { (void)timeout_ms; return -1; }
 void plat_speed(int fast) { (void)fast; }
 void plat_pixels(const uint8_t *px, size_t n) { (void)px; (void)n; }
